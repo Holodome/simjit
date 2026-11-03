@@ -30,7 +30,7 @@ cmake -S . -B build/install-jit \
   -DCMAKE_INSTALL_PREFIX=/path/to/prefix
 
 cmake --build build/install-jit --target install
-````
+```
 
 Consumers can use the installed package through CMake:
 

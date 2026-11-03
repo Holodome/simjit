@@ -69,6 +69,17 @@ DUCKDB_BENCHMARK_ENVIRONMENT = {
         },
     ],
 }
+REPO_URL = "https://github.com/Holodome/simjit"
+REPO_LINKS = {
+    "home": REPO_URL,
+    "license": f"{REPO_URL}/blob/master/LICENSE",
+    "install": f"{REPO_URL}#install",
+    "quick_start": f"{REPO_URL}#quick-start",
+    "issues": f"{REPO_URL}/issues",
+    "bench_python": f"{REPO_URL}/tree/master/benchmarks/python",
+    "bench_arrow_gandiva": f"{REPO_URL}/tree/master/benchmarks/arrow-gandiva",
+    "bench_duckdb": f"{REPO_URL}/tree/master/benchmarks/duckdb",
+}
 PROJECT_LINKS = {
     "asmjit": "https://asmjit.com/",
     "arrow": "https://arrow.apache.org/",
@@ -890,6 +901,7 @@ def demo_context() -> dict:
         "python_benchmark_environment": PYTHON_BENCHMARK_ENVIRONMENT,
         "duckdb_benchmark_environment": DUCKDB_BENCHMARK_ENVIRONMENT,
         "project_links": PROJECT_LINKS,
+        "repo_links": REPO_LINKS,
         "python_panel": python,
         "cpp_panel": cpp,
         "scope_panel": _scope_context(),

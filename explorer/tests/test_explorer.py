@@ -1141,6 +1141,24 @@ def test_run_benchmark_rejects_unknown_target():
         targets_module.clear_target_caches()
 
 
+def test_demo_page_links_open_source_repo():
+    if importlib.util.find_spec("fastapi") is None:
+        pytest.skip("fastapi is not installed")
+
+    from fastapi.testclient import TestClient
+
+    import explorer.app as app_module
+    from explorer.app.demo_data import REPO_LINKS
+
+    page = TestClient(app_module.app).get("/demo")
+    assert page.status_code == 200
+    html = page.text
+    assert "open source software released under" in html
+    assert 'id="build"' in html
+    for key in ("home", "license", "install", "quick_start", "bench_python", "bench_arrow_gandiva", "bench_duckdb"):
+        assert f'href="{REPO_LINKS[key]}"' in html, key
+
+
 def test_routes_render_success_and_errors_when_fastapi_is_available():
     if os.environ.get("SIMJIT_EXPLORER_TEST_ROUTES") != "1":
         pytest.skip("route tests are disabled")

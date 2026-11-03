@@ -12,6 +12,8 @@
         {% endfor %} {% endfor %}
     </div>
 </div>
+{%- endmacro %} {% macro benchmark_source(href) -%}
+<a class="benchmark-source" href="{{ href }}" target="_blank" rel="noreferrer">Source</a>
 {%- endmacro %} {% macro project_link(href, label) -%}
 <a class="project-link" href="{{ href }}" target="_blank" rel="noreferrer"
     >{{ label }}</a
@@ -70,6 +72,8 @@
                 <a class="button button-secondary button-small" href="#python">Python library</a>
                 <a class="button button-secondary button-small" href="#cpp">C++ library</a>
                 <a class="button button-secondary button-small" href="#scope">Scope</a>
+                <a class="button button-secondary button-small" href="#build">Building &amp; Using</a>
+                <a class="button button-secondary button-small" href="{{ repo_links.home }}" target="_blank" rel="noreferrer">GitHub</a>
                 <button
                     type="button"
                     class="button button-secondary button-small theme-toggle"
@@ -86,6 +90,12 @@
                 <div class="demo-hero-copy">
                     <h1>{{ hero_title }}</h1>
                     <p class="demo-hero-description">{{ hero_description }}</p>
+                    <p class="demo-hero-license">
+                        Simjit library is open source software released under
+                        the {{ project_link(repo_links.license, "Zlib license")
+                        }} and can be used safely in any open-source or
+                        commercial product.
+                    </p>
                 </div>
                 <div
                     class="demo-hero-visual pipeline-diagram"
@@ -179,6 +189,7 @@
                                 <i aria-hidden="true"></i>
                                 <span>Simjit</span>
                             </div>
+                            {{ benchmark_source(repo_links.bench_python) }}
                             {{ benchmark_info(python_benchmark_environment) }}
                         </div>
                     </div>
@@ -260,9 +271,12 @@
                                 higher is better.
                             </p>
                         </div>
-                        {{
-                        benchmark_info(cpp_panel.engine_benchmark_environment)
-                        }}
+                        <div class="chart-heading-actions">
+                            {{ benchmark_source(repo_links.bench_arrow_gandiva) }}
+                            {{
+                            benchmark_info(cpp_panel.engine_benchmark_environment)
+                            }}
+                        </div>
                     </div>
                     <div
                         class="comparison-chart"
@@ -402,7 +416,10 @@
                                 fragments.
                             </p>
                         </div>
-                        {{ benchmark_info(duckdb_benchmark_environment) }}
+                        <div class="chart-heading-actions">
+                            {{ benchmark_source(repo_links.bench_duckdb) }}
+                            {{ benchmark_info(duckdb_benchmark_environment) }}
+                        </div>
                     </div>
 
                     <div
@@ -474,11 +491,40 @@
                     {% endfor %}
                 </div>
             </section>
+            <section id="build" class="demo-band build-band">
+                <div class="demo-section-heading">
+                    <h2>
+                        <span class="section-title-prefix"
+                            >Building &amp; Using:</span
+                        >
+                        a CMake package and a Python extension.
+                    </h2>
+                    <p>
+                        Simjit builds with CMake 3.20+ and a C++17 compiler, and
+                        installs as a CMake package or embeds through
+                        <code>add_subdirectory</code>. The Python package needs
+                        Python 3.10+. See {{ project_link(repo_links.install,
+                        "Install") }} and {{
+                        project_link(repo_links.quick_start, "Quick Start") }}
+                        in the {{ project_link(repo_links.home, "README") }}.
+                    </p>
+                </div>
+            </section>
         </main>
 
         <footer class="demo-footer">
             <span>Simjit 2024-2026 Ilya Vinogradov.</span>
-            <span>Active development.</span>
+            <span
+                ><a href="{{ repo_links.home }}" target="_blank" rel="noreferrer"
+                    >Source on GitHub</a
+                >,
+                <a href="{{ repo_links.license }}" target="_blank" rel="noreferrer"
+                    >Zlib license</a
+                >,
+                <a href="{{ repo_links.issues }}" target="_blank" rel="noreferrer"
+                    >report an issue</a
+                >.</span
+            >
             <span
                 >Contact
                 <a href="mailto:holodmoose@gmail.com">holodmoose@gmail.com</a>

@@ -42,7 +42,7 @@ from .samples import DEFAULT_SAMPLE_ID, SAMPLE_GROUPS, SAMPLES_BY_ID
 
 
 ROOT = Path(__file__).resolve().parent
-STATIC_VERSION = "system-css-400"
+STATIC_VERSION = "system-css-401"
 
 app = FastAPI(title="Simjit Explorer")
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
