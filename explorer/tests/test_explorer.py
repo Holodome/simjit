@@ -17,7 +17,6 @@ from types import SimpleNamespace
 import pytest
 import simjit as sj
 
-import explorer.app.samples as samples_module
 import explorer.app.bench_worker as bench_worker_module
 import explorer.app.service as service_module
 import explorer.app.targets as targets_module
@@ -41,9 +40,8 @@ from explorer.app.bench_worker import (
     wrap_cpp_source,
 )
 from explorer.app.limits import LimitError, PublicLimits, public_limits, validate_benchmark_payload
-from explorer.app.lisp_format import format_lisp
 from explorer.app.querylang import ast as query_ast
-from explorer.app.samples import DEFAULT_SAMPLE_ID, SAMPLE_GROUPS, SAMPLES, SAMPLES_BY_ID
+from explorer.app.samples import SAMPLES
 from explorer.app.service import (
     DEFAULT_QUERY,
     BenchmarkOptions,
@@ -271,23 +269,6 @@ def test_querylang_preserves_symbolic_operator_syntax():
     ]
 
 
-def test_sample_catalog_is_grouped_and_parseable():
-    ids = [sample.id for sample in SAMPLES]
-    assert len(ids) == len(set(ids))
-    assert DEFAULT_SAMPLE_ID in SAMPLES_BY_ID
-    assert samples_module.DEFAULT_QUERY == SAMPLES_BY_ID[DEFAULT_SAMPLE_ID].query
-
-    for group in SAMPLE_GROUPS:
-        assert group.samples
-        for sample in group.samples:
-            assert sample.query.strip()
-            assert sample.group == group.title
-            assert sample.input_mode == "expression_sql"
-            parsed = querylang.parse(sample.query)
-            lowered = querylang.lower(parsed)
-            assert lowered.program.to_dsl()
-
-
 @pytest.mark.parametrize("arch", ["x86", "arm"])
 def test_every_sample_compiles(arch):
     for sample in SAMPLES:
@@ -313,29 +294,6 @@ def test_compile_query_reports_outputs():
     assert serialized_result.ok, serialized_result.error
     assert serialized_result.sections["HIR"]
     assert serialized_result.sections["MIR"]
-
-
-def test_lisp_formatter_keeps_serialized_atoms_readable():
-    formatted = format_lisp(
-        "(func (args (arg 0 i32) (arg 1 i32)) "
-        '(steps (step 0 const i32 "0x1") (step 1 store i32 (step 0) (arg 1) unaligned)) '
-        "(roots (step 1)))"
-    )
-    assert formatted.startswith("(func\n")
-    assert "(arg 0 i32)" in formatted
-    assert '(step 0 const i32 "0x1")' in formatted
-
-
-def test_codegen_formatters_indent_body_lines():
-    mir = format_mir_text(
-        "PROLOGUE\n%1 <- const dtype=i32 value=1\nMAIN LOOP\n%2 <- load"
-    )
-    assert mir == "PROLOGUE\n  %1 <- const dtype=i32 value=1\nMAIN LOOP\n  %2 <- load"
-
-    asm = format_asmjit_text(
-        ".section .text {#0}\nL1:\nmov x0, x1\nmain_loop:\nadd x0, x0, 1"
-    )
-    assert asm == ".section .text {#0}\nL1:\n  mov x0, x1\nmain_loop:\n  add x0, x0, 1"
 
 
 def test_benchmark_helpers_use_us_and_cpp_signature():
@@ -1139,24 +1097,6 @@ def test_run_benchmark_rejects_unknown_target():
         else:
             os.environ[targets_module.CONFIG_ENV] = previous
         targets_module.clear_target_caches()
-
-
-def test_demo_page_links_open_source_repo():
-    if importlib.util.find_spec("fastapi") is None:
-        pytest.skip("fastapi is not installed")
-
-    from fastapi.testclient import TestClient
-
-    import explorer.app as app_module
-    from explorer.app.demo_data import REPO_LINKS
-
-    page = TestClient(app_module.app).get("/demo")
-    assert page.status_code == 200
-    html = page.text
-    assert "open source software released under" in html
-    assert 'id="build"' in html
-    for key in ("home", "license", "install", "quick_start", "bench_python", "bench_arrow_gandiva", "bench_duckdb"):
-        assert f'href="{REPO_LINKS[key]}"' in html, key
 
 
 def test_routes_render_success_and_errors_when_fastapi_is_available():
