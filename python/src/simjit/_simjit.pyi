@@ -10,7 +10,7 @@ from __future__ import annotations
 import builtins
 import simjit.ir
 import typing
-__all__: list[str] = ['ArithBinaryOp', 'ArithUnaryOp', 'CodeTransformations', 'CompareOp', 'CompilePolicy', 'DebugOptions', 'DebugSnapshot', 'DebugStage', 'FpClassFlags', 'FunctionName', 'IntCastKind', 'LoadStoreKind', 'PredicateBinaryOp', 'PreparedKernel', 'PreparedProgram', 'SafetyCheckFailed', 'Session', 'Statistics', 'benchmark_hir_jit_compile', 'inspect_program', 'inspect_schema', 'inspect_serialized', 'run_native', 'run_program']
+__all__: list[str] = ['ArithBinaryOp', 'ArithUnaryOp', 'CodeTransformations', 'CompareOp', 'CompilePolicy', 'DebugCapture', 'DebugSnapshot', 'DebugStage', 'FpClassFlags', 'FunctionName', 'IntCastKind', 'LoadStoreKind', 'PredicateBinaryOp', 'PreparedKernel', 'PreparedProgram', 'SafetyCheckFailed', 'Session', 'Statistics', 'benchmark_hir_jit_compile', 'inspect_program', 'inspect_schema', 'inspect_serialized', 'run_native', 'run_program']
 class ArithBinaryOp:
     """
     Members:
@@ -129,7 +129,7 @@ class ArithUnaryOp:
       Lzcnt
     
       Tzcnt
-
+    
       Popcount
     
       RoundNearest
@@ -221,7 +221,7 @@ class CodeTransformations:
       All
     """
     AccSplit: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.AccSplit: 32>
-    All: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.All: 32767>
+    All: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.All: 131071>
     BetweenPeephole: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.BetweenPeephole: 8>
     FmaInst: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.FmaInst: 256>
     LogicalPeephole: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.LogicalPeephole: 4>
@@ -231,7 +231,7 @@ class CodeTransformations:
     No: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.No: 0>
     TernarylogicInst: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.TernarylogicInst: 128>
     Unroll: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.Unroll: 16>
-    __members__: typing.ClassVar[dict[str, CodeTransformations]]  # value = {'No': <CodeTransformations.No: 0>, 'MuldqInst': <CodeTransformations.MuldqInst: 1>, 'MulConstPeephole': <CodeTransformations.MulConstPeephole: 2>, 'LogicalPeephole': <CodeTransformations.LogicalPeephole: 4>, 'BetweenPeephole': <CodeTransformations.BetweenPeephole: 8>, 'Unroll': <CodeTransformations.Unroll: 16>, 'AccSplit': <CodeTransformations.AccSplit: 32>, 'MaskCombine': <CodeTransformations.MaskCombine: 64>, 'TernarylogicInst': <CodeTransformations.TernarylogicInst: 128>, 'FmaInst': <CodeTransformations.FmaInst: 256>, 'All': <CodeTransformations.All: 32767>}
+    __members__: typing.ClassVar[dict[str, CodeTransformations]]  # value = {'No': <CodeTransformations.No: 0>, 'MuldqInst': <CodeTransformations.MuldqInst: 1>, 'MulConstPeephole': <CodeTransformations.MulConstPeephole: 2>, 'LogicalPeephole': <CodeTransformations.LogicalPeephole: 4>, 'BetweenPeephole': <CodeTransformations.BetweenPeephole: 8>, 'Unroll': <CodeTransformations.Unroll: 16>, 'AccSplit': <CodeTransformations.AccSplit: 32>, 'MaskCombine': <CodeTransformations.MaskCombine: 64>, 'TernarylogicInst': <CodeTransformations.TernarylogicInst: 128>, 'FmaInst': <CodeTransformations.FmaInst: 256>, 'All': <CodeTransformations.All: 131071>}
     @typing.overload
     def __eq__(self, other: CodeTransformations) -> bool:
         ...
@@ -371,10 +371,9 @@ class CompilePolicy:
     @property
     def value(self) -> int:
         ...
-class DebugOptions:
+class DebugCapture:
     capture_on_error: bool
     capture_on_success: bool
-    record_vectorization_fail_exception: bool
     stages: DebugStage
     def __init__(self) -> None:
         ...
@@ -415,7 +414,7 @@ class DebugStage:
       MachineCode
     
       Serialized
-
+    
       All
     """
     ASM: typing.ClassVar[DebugStage]  # value = <DebugStage.ASM: 8>
@@ -804,7 +803,7 @@ class Session:
     def statistics(self) -> Statistics:
         ...
     @property
-    def debug_options(self) -> DebugOptions:
+    def debug_options(self) -> DebugCapture:
         ...
     @property
     def debug_snapshot(self) -> DebugSnapshot:
@@ -842,15 +841,6 @@ class Statistics:
         ...
     @property
     def jit_used_memory(self) -> int:
-        ...
-    @property
-    def last_compilation_arena_reserved_memory(self) -> int:
-        ...
-    @property
-    def last_compilation_arena_used_memory(self) -> int:
-        ...
-    @property
-    def last_compilation_ns(self) -> int:
         ...
 def _infer_native_length(buffers: dict[str, simjit.ir.BufferHandle], outputs: typing.Sequence[tuple[str, simjit.ir.Expr]]) -> int:
     ...

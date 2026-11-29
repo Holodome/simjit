@@ -633,15 +633,16 @@ static NameMap<PyBufferHandle> parse_buffers(const py::dict &buffers) {
         py::buffer_info info = buf.request();
         if (ty.dtype == sj::ScalarDataType::I128) {
             if (info.itemsize == 16) {
-                if (info.ndim != 1) { throw py::value_error(sj::format("i128 buffer %.*s must be a 1D buffer", SV(key))); }
+                if (info.ndim != 1) {
+                    throw py::value_error(sj::format("i128 buffer %.*s must be a 1D buffer", SV(key)));
+                }
                 if (!info.strides.empty() && info.shape[0] > 1 && info.strides[0] != info.itemsize) {
                     throw py::value_error(sj::format("i128 buffer %.*s must be C-contiguous", SV(key)));
                 }
             } else if (info.itemsize == 1) {
                 // Raw byte carrier (Arrow data buffers): element count comes only from the explicit length.
                 if (v.attr("length").is_none()) {
-                    throw py::value_error(
-                        sj::format("i128 byte buffer %.*s requires an explicit length", SV(key)));
+                    throw py::value_error(sj::format("i128 byte buffer %.*s requires an explicit length", SV(key)));
                 }
             } else {
                 throw py::value_error(sj::format("i128 buffer %.*s must have 16-byte elements, got %zd", SV(key),
@@ -994,9 +995,9 @@ static LogicalType arrow_type_to_ir(std::string_view name, py::handle arrow_type
         }
         int scale = arrow_type.attr("scale").cast<int>();
         if (scale != 0) {
-            throw py::type_error(sj::format(
-                "input %.*s uses unsupported Arrow type %s: only scale-0 decimal128 maps to i128", SV(name),
-                py::str(arrow_type).cast<std::string>().c_str()));
+            throw py::type_error(
+                sj::format("input %.*s uses unsupported Arrow type %s: only scale-0 decimal128 maps to i128", SV(name),
+                           py::str(arrow_type).cast<std::string>().c_str()));
         }
         return LogicalType::simple(sj::ScalarDataType::I128);
     }
@@ -1095,8 +1096,6 @@ static py::dict normalize_native_runtime_inputs(py::handle inputs) {
 
 static void configure_jit_context(sj::jit::JitContext &jit) {
     jit.set_policy(sj::jit::CompilePolicy::BestEffort);
-    sj::jit::DebugOptions &debug_opts = jit.debug_options();
-    debug_opts.stages = sj::jit::DebugStage::HIR;
 }
 
 static sj::jit::CompilePolicy parse_compile_policy(std::string_view value) {
@@ -1489,11 +1488,24 @@ build_resolved_native_pointer_table(const py::dict &buffers, const DslProgram &p
 }
 
 static void *build_resolved_native_function(sj::jit::JitContext &jit, const py::dict &buffers,
-                                            const DslProgram &program, size_t n, const std::string &identifier) {
+                                            const DslProgram &program, size_t n, const std::string &identifier,
+                                            const sj::jit::DebugCapture *capture = nullptr,
+                                            sj::jit::DebugSnapshot *captured = nullptr) {
     NameMap<BufferDesc> buffer_descs = parse_buffer_descs(buffers);
-    return jit.build_and_compile(identifier, [&](sj::FunctionBuilder &builder) {
-        lower_resolved_native_and_collect_pointer_plan(buffer_descs, program, n, builder);
-    });
+    if (captured != nullptr) { *captured = sj::jit::DebugSnapshot{}; }
+    auto result = jit.compile_function(
+        identifier,
+        [&](sj::FunctionBuilder &builder) {
+            lower_resolved_native_and_collect_pointer_plan(buffer_descs, program, n, builder);
+        },
+        nullptr, capture, captured);
+    if (!result) {
+        if (capture != nullptr && capture->on_error && captured != nullptr) {
+            *captured = std::move(result.error().snapshot);
+        }
+        throw sj::SimjitException(result.error().info);
+    }
+    return result->fn;
 }
 
 #if SIMJIT_ASMJIT_BACKEND
@@ -2115,7 +2127,8 @@ prepare_native_runtime_program_state(std::shared_ptr<SessionState> session_state
     sj::CodeTransformations transformations = session_state->jit.transformations();
     std::string identifier = make_resolved_native_function_identifier(
         plan.program, plan.buffers, pointer_plan, plan.output_kind, compile_policy, transformations);
-    void *fn = build_resolved_native_function(session_state->jit, plan.buffers, plan.program, plan.n, identifier);
+    void *fn = build_resolved_native_function(session_state->jit, plan.buffers, plan.program, plan.n, identifier,
+                                              &session_state->capture, &session_state->last_snapshot);
 
     auto prepared = std::make_shared<PreparedProgramState>();
     prepared->session_state = std::move(session_state);
@@ -2267,7 +2280,8 @@ void run_explicit_native(SessionState &state, const py::dict &buffers, py::handl
     std::string identifier = make_resolved_native_function_identifier(program, bound_buffers, pointer_plan,
                                                                       NativeRuntimeOutputKind::Explicit,
                                                                       state.jit.policy(), state.jit.transformations());
-    void *fn = build_resolved_native_function(state.jit, bound_buffers, program, n, identifier);
+    void *fn = build_resolved_native_function(state.jit, bound_buffers, program, n, identifier, &state.capture,
+                                              &state.last_snapshot);
     execute_function(fn, n, ptrs);
     if (has_safety_check) { check_native_safety_check(safety_check_buffer); }
 }

@@ -184,13 +184,11 @@ PYBIND11_MODULE(_simjit, m) {
         .value("NullIf", DslFunctionKind::NullIf)
         .value("IsNull", DslFunctionKind::IsNull)
         .value("IsNotNull", DslFunctionKind::IsNotNull);
-    py::class_<sj::jit::DebugOptions>(m, "DebugOptions")
+    py::class_<sj::jit::DebugCapture>(m, "DebugCapture")
         .def(py::init<>())
-        .def_readwrite("capture_on_error", &sj::jit::DebugOptions::capture_on_error)
-        .def_readwrite("capture_on_success", &sj::jit::DebugOptions::capture_on_success)
-        .def_readwrite("record_vectorization_fail_exception",
-                       &sj::jit::DebugOptions::record_vectorization_fail_exception)
-        .def_readwrite("stages", &sj::jit::DebugOptions::stages);
+        .def_readwrite("capture_on_error", &sj::jit::DebugCapture::on_error)
+        .def_readwrite("capture_on_success", &sj::jit::DebugCapture::on_success)
+        .def_readwrite("stages", &sj::jit::DebugCapture::stages);
     py::class_<sj::jit::DebugSnapshot>(m, "DebugSnapshot")
         .def_readonly("vectorization_exception", &sj::jit::DebugSnapshot::vectorization_exception)
         .def_readonly("hir", &sj::jit::DebugSnapshot::hir)
@@ -206,10 +204,6 @@ PYBIND11_MODULE(_simjit, m) {
         .def_readonly("compilation_attempts", &sj::jit::Statistics::compilation_attempts)
         .def_readonly("compilation_successes", &sj::jit::Statistics::compilation_successes)
         .def_readonly("compilation_failures", &sj::jit::Statistics::compilation_failures)
-        .def_readonly("last_compilation_ns", &sj::jit::Statistics::last_compilation_ns)
-        .def_readonly("last_compilation_arena_used_memory", &sj::jit::Statistics::last_compilation_arena_used_memory)
-        .def_readonly("last_compilation_arena_reserved_memory",
-                      &sj::jit::Statistics::last_compilation_arena_reserved_memory)
         .def_readonly("jit_memory_block_count", &sj::jit::Statistics::jit_memory_block_count)
         .def_readonly("jit_memory_allocation_count", &sj::jit::Statistics::jit_memory_allocation_count)
         .def_readonly("jit_used_memory", &sj::jit::Statistics::jit_used_memory)
@@ -255,13 +249,16 @@ PYBIND11_MODULE(_simjit, m) {
             "transformations", [](const Session &self) { return self.state->jit.transformations(); },
             [](Session &self, sj::CodeTransformations opts) { self.state->jit.set_transformations(opts); })
         .def_property_readonly(
-            "debug_options", [](Session &self) { return &self.state->jit.debug_options(); },
+            "debug_options", [](Session &self) { return &self.state->capture; },
             py::return_value_policy::reference_internal)
         .def_property_readonly(
-            "debug_snapshot", [](const Session &self) { return &self.state->jit.debug_snapshot(); },
+            "debug_snapshot", [](const Session &self) { return &self.state->last_snapshot; },
             py::return_value_policy::reference_internal)
         .def("statistics", [](const Session &self) { return self.state->jit.statistics(); })
-        .def("bug_report", [](const Session &self) { return self.state->jit.bug_report(); })
+        .def("bug_report",
+             [](const Session &self) {
+                 return self.state->jit.bug_report() + sj::jit::snapshot_report(self.state->last_snapshot);
+             })
         .def("function_identifiers", [](const Session &self) { return self.state->jit.function_identifiers(); })
         .def("release", &Session::release)
         .def("clear", &Session::clear);

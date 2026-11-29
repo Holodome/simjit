@@ -53,13 +53,15 @@ enum class JitArgumentRole : uint8_t {
     OutputSafetyCheck,
 };
 
-struct DebugOptions {
-    bool capture_on_error = false;
-    bool capture_on_success = false;
-    bool record_vectorization_fail_exception = false;
+// Per-call capture parameters. When a capture is provided, the vectorization fallback reason is always recorded
+// into the produced snapshot (vectorization_exception); stages gates full stage capture and may be empty for
+// reason-only capture.
+struct DebugCapture {
+    bool on_error = true;
+    bool on_success = false;
     DebugStage stages = DebugStage::HIR;
 
-    constexpr bool enabled() const noexcept { return capture_on_error || capture_on_success; }
+    constexpr bool enabled() const noexcept { return on_error || on_success; }
 };
 
 struct DebugSnapshot {
@@ -70,6 +72,22 @@ struct DebugSnapshot {
     std::string mir{};
     std::string asm_code{};
     std::vector<uint8_t> machine_code{};
+};
+
+// Success value of compile_function. vectorized reports which lowering path produced the function; duration_ns
+// covers the whole cache-miss compile.
+struct CompileOutcome {
+    void *fn = nullptr;
+    bool vectorized = false;
+    uint64_t duration_ns = 0;
+};
+
+// Failure value of compile_function. snapshot holds the requested stage output when capture->on_error was set;
+// duration_ns covers the failed cache-miss compile.
+struct FailedCompile {
+    ErrorInfo info{};
+    DebugSnapshot snapshot{};
+    uint64_t duration_ns = 0;
 };
 
 struct CallerInfo {
@@ -88,13 +106,6 @@ struct Statistics {
     size_t compilation_successes;
     size_t compilation_failures;
 
-    // Wall-clock latency of the most recent cache-miss compilation attempt, in nanoseconds.
-    uint64_t last_compilation_ns;
-
-    // Compilation memory arena reserved memory size.
-    size_t last_compilation_arena_used_memory;
-    // Compilation memory arena reserved memory size.
-    size_t last_compilation_arena_reserved_memory;
     // Information from asmjit::JitAllocator::Statistics.
     // https://asmjit.com/doc/structasmjit_1_1JitAllocator_1_1Statistics.html
     size_t jit_memory_block_count;
@@ -135,10 +146,6 @@ public:
     void set_build_limits(const BuildLimits &x) noexcept;
     const BuildLimits &build_limits() const noexcept;
 
-    DebugOptions &debug_options() noexcept;
-    // DebugSnapshot always contains the result of the most recent compilation attempt on this JitContext.
-    const DebugSnapshot &debug_snapshot() const noexcept;
-
     Statistics statistics() const noexcept;
     std::vector<std::string> function_identifiers() const;
     std::string bug_report() const;
@@ -150,6 +157,15 @@ public:
     bool delete_cached_function(std::string_view identifier);
     void clear();
 
+    // Non-throwing compile entry. Returns the compiled function with per-call lowering metadata, or structured
+    // failure information with captured stage output when capture->on_error is set. Foreign std exceptions from
+    // build_fn are converted to FailedCompile with ErrorSubKind::ExternalFailure; exceptions not derived from
+    // std::exception propagate. captured receives the stage output on success when capture->on_success is set.
+    nonstd::expected<CompileOutcome, FailedCompile>
+    compile_function(std::string_view identifier, const function_ref<void(FunctionBuilder &)> &build_fn,
+                     const CallerInfo *caller = nullptr, const DebugCapture *capture = nullptr,
+                     DebugSnapshot *captured = nullptr);
+
     // identifier is the cache key. On cache hit, the stored function is reused without rebuilding the expression or
     // comparing it with build_fn. If caller is provided, only the declared argument count, roles, and types are
     // checked. Use stable, unique identifiers for distinct expressions.
@@ -159,6 +175,9 @@ public:
 private:
     JitContextImpl *impl_ = nullptr;
 };
+
+std::string snapshot_report(const DebugSnapshot &snapshot);
+std::string failure_report(const FailedCompile &failure);
 
 // Create special type to indicate bit array. This is made so that library user has to cast his array to (Bitmask *)
 // when using it with input/output array. Because size is computed differently (8 bits per byte), this has to be done
@@ -206,23 +225,27 @@ template <typename... Types> struct FunctionHolder {
     FnPtr fn = nullptr;
 };
 
+template <typename... Args> inline CallerInfo vectorized_caller_info() {
+    static constexpr ScalarDataType mapped_types[] = {Args::scalar...};
+    static constexpr JitArgumentRole roles[] = {Args::role...};
+    return CallerInfo{mapped_types, roles, sizeof...(Args)};
+}
+
 template <typename... Args, typename BuildFn>
-inline FunctionHolder<typename Args::type...> vectorized_function(JitContext &ctx, std::string_view identifier,
-                                                                  BuildFn build_fn) {
-    constexpr ScalarDataType mapped_types[] = {Args::scalar...};
-    constexpr JitArgumentRole roles[] = {Args::role...};
-    CallerInfo caller{mapped_types, roles, sizeof...(Args)};
-    void *fn = ctx.build_and_compile(identifier, build_fn, &caller);
+inline FunctionHolder<typename Args::type...>
+vectorized_function(JitContext &ctx, std::string_view identifier, BuildFn build_fn,
+                    const DebugCapture *capture = nullptr, DebugSnapshot *captured = nullptr) {
+    CallerInfo caller = vectorized_caller_info<Args...>();
+    auto result = ctx.compile_function(identifier, build_fn, &caller, capture, captured);
+    if (!result) { throw SimjitException(result.error().info); }
     using Holder = FunctionHolder<typename Args::type...>;
-    return Holder{(typename Holder::FnPtr)fn};
+    return Holder{(typename Holder::FnPtr)result->fn};
 }
 
 template <typename... Args>
 inline std::optional<FunctionHolder<typename Args::type...>> find_vectorized_function(JitContext &ctx,
                                                                                       std::string_view identifier) {
-    constexpr ScalarDataType mapped_types[] = {Args::scalar...};
-    constexpr JitArgumentRole roles[] = {Args::role...};
-    CallerInfo caller{mapped_types, roles, sizeof...(Args)};
+    CallerInfo caller = vectorized_caller_info<Args...>();
     void *fn = ctx.find_cached_function(identifier, &caller);
     if (fn == nullptr) return {};
     using Holder = FunctionHolder<typename Args::type...>;
@@ -234,17 +257,14 @@ inline std::optional<FunctionHolder<typename Args::type...>> find_vectorized_fun
 #define SIMJIT_UNIQUE_FUNCTION_IDENTIFIER __FILE__ ":" SIMJIT_TOSTRING(__LINE__) ":" SIMJIT_TOSTRING(__COUNTER__)
 
 template <typename... Args, typename BuildFn>
-inline simjit::nonstd::expected<FunctionHolder<typename Args::type...>, ErrorInfo>
-try_vectorized_function(JitContext &ctx, std::string_view identifier, BuildFn build_fn) {
-    try {
-        auto fn = vectorized_function<Args...>(ctx, identifier, build_fn);
-        return {fn};
-    } catch (const SimjitException &e) {
-        return simjit::nonstd::unexpected<ErrorInfo>(e.info());
-    } catch (const std::exception &e) { //
-        return simjit::nonstd::unexpected<ErrorInfo>(
-            ErrorInfo{ErrorModule::Generic, ErrorKind::InternalInvariant, ErrorSubKind::ExternalFailure, e.what()});
-    }
+inline simjit::nonstd::expected<FunctionHolder<typename Args::type...>, FailedCompile>
+try_vectorized_function(JitContext &ctx, std::string_view identifier, BuildFn build_fn,
+                        const DebugCapture *capture = nullptr, DebugSnapshot *captured = nullptr) {
+    CallerInfo caller = vectorized_caller_info<Args...>();
+    auto result = ctx.compile_function(identifier, build_fn, &caller, capture, captured);
+    if (!result) { return simjit::nonstd::unexpected<FailedCompile>(std::move(result).error()); }
+    using Holder = FunctionHolder<typename Args::type...>;
+    return Holder{(typename Holder::FnPtr)result->fn};
 }
 
 } // namespace jit

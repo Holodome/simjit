@@ -751,14 +751,12 @@ struct FunctionBuilderImpl {
                 SIMJIT_ASSERT(((1llu << first_shift) | (1llu << second_shift)) == n);
                 SIMJIT_ASSERT(first_shift < bit_count);
                 SIMJIT_ASSERT(second_shift < bit_count);
-                Step *first_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
-                                 dtype);
-                Step *second_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
-                                 dtype);
+                Step *first_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                    sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
+                                                   dtype);
+                Step *second_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                     sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
+                                                    dtype);
                 return sm.arith_bin({ArithBinaryOp::Add, first_shift_s, second_shift_s}, dtype);
             }
             // 2^n - 2 => (x << n) - x - x
@@ -766,10 +764,9 @@ struct FunctionBuilderImpl {
                 size_t count = nonzero_log2(n + 2);
                 if (count >= bit_count) { return nullptr; }
                 SIMJIT_ASSERT(count < bit_count);
-                Step *shifted =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg, sm.con(ConstData::i64((int64_t)count), dtype),
-                                  shift_flags},
-                                 dtype);
+                Step *shifted = sm.arith_bin(
+                    {ArithBinaryOp::ShiftLeftLogical, arg, sm.con(ConstData::i64((int64_t)count), dtype), shift_flags},
+                    dtype);
                 Step *tmp = sm.arith_bin({ArithBinaryOp::Add, arg, arg}, dtype);
                 return sm.arith_bin({ArithBinaryOp::Sub, shifted, tmp}, dtype);
             }
@@ -780,14 +777,12 @@ struct FunctionBuilderImpl {
                 SIMJIT_ASSERT(((1llu << first_shift) | (1llu << second_shift) | 1llu) == n);
                 SIMJIT_ASSERT(first_shift < bit_count);
                 SIMJIT_ASSERT(second_shift < bit_count);
-                Step *first_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
-                                 dtype);
-                Step *second_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
-                                 dtype);
+                Step *first_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                    sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
+                                                   dtype);
+                Step *second_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                     sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
+                                                    dtype);
                 Step *tmp = sm.arith_bin({ArithBinaryOp::Add, first_shift_s, second_shift_s}, dtype);
                 return sm.arith_bin({ArithBinaryOp::Add, tmp, arg}, dtype);
             }
@@ -801,19 +796,16 @@ struct FunctionBuilderImpl {
                 SIMJIT_ASSERT(first_shift < bit_count);
                 SIMJIT_ASSERT(second_shift < bit_count);
                 SIMJIT_ASSERT(third_shift < bit_count);
-                Step *first_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
-                                 dtype);
-                Step *second_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
-                                 dtype);
+                Step *first_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                    sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
+                                                   dtype);
+                Step *second_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                     sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
+                                                    dtype);
                 Step *first_sum_s = sm.arith_bin({ArithBinaryOp::Add, first_shift_s, second_shift_s}, dtype);
-                Step *third_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)third_shift), dtype), shift_flags},
-                                 dtype);
+                Step *third_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                    sm.con(ConstData::i64((int64_t)third_shift), dtype), shift_flags},
+                                                   dtype);
                 return sm.arith_bin({ArithBinaryOp::Add, first_sum_s, third_shift_s}, dtype);
             }
             return nullptr;

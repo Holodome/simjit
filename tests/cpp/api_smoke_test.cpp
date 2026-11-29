@@ -201,15 +201,22 @@ static void api_smoke_special_op_capabilities() {
 static void api_smoke_sum() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
-    require_api_smoke(ctx.statistics().last_compilation_ns == 0, "initial compilation timing");
+
+    auto outcome = ctx.compile_function("api-smoke-sum", api_smoke_build_sum_i32);
+    require_api_smoke(outcome.has_value(), "core miss compile");
+    require_api_smoke(outcome->fn != nullptr, "core miss function");
+    require_api_smoke(outcome->duration_ns > 0, "successful compilation timing");
 
     auto func = vectorized_function<InputArr<I32>, OutputScalar<I32>>(ctx, "api-smoke-sum", api_smoke_build_sum_i32);
-    const uint64_t compilation_ns = ctx.statistics().last_compilation_ns;
-    require_api_smoke(compilation_ns > 0, "successful compilation timing");
+    (void)func;
 
     auto cached = find_vectorized_function<InputArr<I32>, OutputScalar<I32>>(ctx, "api-smoke-sum");
     require_api_smoke(cached.has_value(), "sum cache hit");
-    require_api_smoke(ctx.statistics().last_compilation_ns == compilation_ns, "cache hit preserves compilation timing");
+
+    auto hit = ctx.compile_function("api-smoke-sum", api_smoke_build_sum_i32);
+    require_api_smoke(hit.has_value(), "core cache hit");
+    require_api_smoke(hit->fn == outcome->fn, "core cache hit function");
+    require_api_smoke(hit->duration_ns == 0, "cache hit skips compile timing");
 
     int32_t input[1000];
     for (int32_t i = 0; i < 1000; ++i) {
@@ -224,25 +231,32 @@ static void api_smoke_sum() {
 static void api_smoke_try_compile_and_debug() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
-    ctx.debug_options().capture_on_error = true;
-    ctx.debug_options().stages = DebugStage::HIR;
+
+    DebugCapture capture{};
+    capture.on_error = true;
+    capture.stages = DebugStage::HIR;
 
     auto wrong_arg_count =
-        try_vectorized_function<InputArr<I32>>(ctx, "api-smoke-wrong-count", api_smoke_build_sum_i32);
+        try_vectorized_function<InputArr<I32>>(ctx, "api-smoke-wrong-count", api_smoke_build_sum_i32, &capture);
     require_api_smoke(!wrong_arg_count, "wrong prototype should fail");
-    require_api_smoke(!ctx.debug_snapshot().hir.empty(), "debug HIR should be captured on error");
+    require_api_smoke_error_info(wrong_arg_count.error().info, ErrorModule::JIT, ErrorKind::JitFailure,
+                                 ErrorSubKind::ArgumentMismatch, "wrong prototype error info");
+    require_api_smoke(!wrong_arg_count.error().snapshot.hir.empty(), "debug HIR should be captured on error");
 }
 
 static void api_smoke_serialized_debug_stage() {
 #if SIMJIT_ENABLE_SERIALIZATION
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
-    ctx.debug_options().capture_on_success = true;
-    ctx.debug_options().stages = DebugStage::Serialized;
 
-    (void)vectorized_function<InputArr<I32>, OutputScalar<I32>>(ctx, "api-smoke-serialized-debug-stage",
-                                                                api_smoke_build_sum_i32);
-    const DebugSnapshot &snapshot = ctx.debug_snapshot();
+    DebugCapture capture{};
+    capture.on_success = true;
+    capture.stages = DebugStage::Serialized;
+
+    DebugSnapshot snapshot;
+    auto outcome =
+        ctx.compile_function("api-smoke-serialized-debug-stage", api_smoke_build_sum_i32, nullptr, &capture, &snapshot);
+    require_api_smoke(outcome.has_value(), "serialized debug stage compile");
     require_api_smoke(snapshot.hir.empty(), "serialized debug stage does not capture HIR");
     require_api_smoke(!snapshot.serialized.empty(), "serialized debug stage captures serialized HIR");
 #endif
@@ -256,15 +270,14 @@ static void api_smoke_try_compile_generic_error() {
         ctx, "api-smoke-std-exception", [](FunctionBuilder &) { throw std::runtime_error("builder exploded"); });
 
     require_api_smoke(!result, "std::exception should be returned as expected error");
-    require_api_smoke_error_info(result.error(), ErrorModule::Generic, ErrorKind::InternalInvariant,
+    require_api_smoke_error_info(result.error().info, ErrorModule::Generic, ErrorKind::InternalInvariant,
                                  ErrorSubKind::ExternalFailure, "std::exception error info");
-    require_api_smoke_contains(result.error().message, "builder exploded", "std::exception message");
+    require_api_smoke_contains(result.error().info.message, "builder exploded", "std::exception message");
 
     Statistics stats = ctx.statistics();
     require_api_smoke(stats.compilation_attempts == 1, "std::exception attempt count");
     require_api_smoke(stats.compilation_failures == 1, "std::exception failure count");
     require_api_smoke(stats.compilation_successes == 0, "std::exception success count");
-    require_api_smoke(stats.last_compilation_ns > 0, "std::exception compilation timing");
 }
 
 static void api_smoke_cache_and_casts() {
@@ -377,17 +390,22 @@ static void api_smoke_vectorized_policy_error() {
 
 static void api_smoke_best_effort_records_vectorization_error() {
     JitContext ctx{};
-    ctx.debug_options().record_vectorization_fail_exception = true;
 
-    void *fn = ctx.build_and_compile("api-smoke-best-effort-vectorization-error", api_smoke_build_many_outputs);
-    require_api_smoke(fn != nullptr, "best-effort fallback compile");
+    DebugCapture capture{};
+    capture.on_success = true;
+    capture.stages = static_cast<DebugStage>(0);
+
+    DebugSnapshot snapshot;
+    auto outcome = ctx.compile_function("api-smoke-best-effort-vectorization-error", api_smoke_build_many_outputs,
+                                        nullptr, &capture, &snapshot);
+    require_api_smoke(outcome.has_value(), "best-effort fallback compile");
+    require_api_smoke(outcome->fn != nullptr, "best-effort fallback function pointer");
     if (api_smoke_host_supports_vectorization()) {
-        require_api_smoke(!ctx.debug_snapshot().vectorization_exception.empty(), "recorded vectorization error");
-        require_api_smoke_contains(ctx.debug_snapshot().vectorization_exception, "too many roots",
-                                   "vectorization error details");
+        require_api_smoke(!outcome->vectorized, "too-many-roots fallback is scalar");
+        require_api_smoke(!snapshot.vectorization_exception.empty(), "recorded vectorization error");
+        require_api_smoke_contains(snapshot.vectorization_exception, "too many roots", "vectorization error details");
     } else {
-        require_api_smoke(ctx.debug_snapshot().vectorization_exception.empty(),
-                          "no vectorization attempt without host support");
+        require_api_smoke(snapshot.vectorization_exception.empty(), "no vectorization attempt without host support");
     }
 }
 
@@ -407,7 +425,8 @@ static void api_smoke_bug_report() {
     std::string empty_report = empty_ctx.bug_report();
     require_api_smoke_contains(empty_report, "policy: best-effort", "empty bug report policy");
     require_api_smoke_contains(empty_report, "function_identifiers: <empty>", "empty bug report identifiers");
-    require_api_smoke_contains(empty_report, "=== HIR ===\n<empty>", "empty bug report section");
+    require_api_smoke_contains(snapshot_report(DebugSnapshot{}), "=== HIR ===\n<empty>",
+                               "empty snapshot report section");
 
     if (api_smoke_host_supports_vectorization()) {
         JitContext vectorized_ctx{};
@@ -417,14 +436,14 @@ static void api_smoke_bug_report() {
 
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
-    ctx.debug_options().capture_on_success = true;
-    ctx.debug_options().stages = DebugStage::All;
 
-    auto func =
-        vectorized_function<InputArr<I32>, OutputScalar<I32>>(ctx, "api-smoke-bug-report", api_smoke_build_sum_i32);
-    (void)func;
+    DebugCapture capture{};
+    capture.on_success = true;
+    capture.stages = DebugStage::All;
 
-    const DebugSnapshot &snapshot = ctx.debug_snapshot();
+    DebugSnapshot snapshot;
+    auto outcome = ctx.compile_function("api-smoke-bug-report", api_smoke_build_sum_i32, nullptr, &capture, &snapshot);
+    require_api_smoke(outcome.has_value(), "bug report compile");
     require_api_smoke(!snapshot.hir.empty(), "bug report HIR capture");
 #if SIMJIT_ENABLE_SERIALIZATION
     require_api_smoke(!snapshot.serialized.empty(), "bug report serialized HIR capture");
@@ -436,10 +455,46 @@ static void api_smoke_bug_report() {
     std::string report = ctx.bug_report();
     require_api_smoke_contains(report, "policy: scalar", "bug report scalar policy");
     require_api_smoke_contains(report, "- api-smoke-bug-report", "bug report identifier");
-    require_api_smoke_contains(report, "=== HIR ===", "bug report HIR section");
-    require_api_smoke_contains(report, "=== MIR ===", "bug report MIR section");
-    require_api_smoke_contains(report, "=== ASM ===", "bug report ASM section");
-    require_api_smoke_contains(report, "=== machine code ===", "bug report machine code section");
+
+    std::string snapshot_text = snapshot_report(snapshot);
+    require_api_smoke_contains(snapshot_text, "=== HIR ===", "snapshot report HIR section");
+    require_api_smoke_contains(snapshot_text, "=== MIR ===", "snapshot report MIR section");
+    require_api_smoke_contains(snapshot_text, "=== ASM ===", "snapshot report ASM section");
+    require_api_smoke_contains(snapshot_text, "=== machine code ===", "snapshot report machine code section");
+
+    DebugCapture error_capture{};
+    error_capture.on_error = true;
+    error_capture.stages = DebugStage::HIR;
+    ScalarDataType types[] = {I32};
+    JitArgumentRole roles[] = {JitArgumentRole::InputArray};
+    CallerInfo caller{types, roles, 1};
+    auto failed =
+        ctx.compile_function("api-smoke-bug-report-failure", api_smoke_build_sum_i32, &caller, &error_capture);
+    require_api_smoke(!failed, "bug report failure compile");
+    std::string failure_text = failure_report(failed.error());
+    require_api_smoke_contains(failure_text, "=== error ===", "failure report error section");
+    require_api_smoke_contains(failure_text, "=== HIR ===", "failure report HIR section");
+}
+
+static void api_smoke_core_error_parity() {
+    JitContext ctx{};
+    ctx.set_policy(CompilePolicy::Scalar);
+
+    ScalarDataType types[] = {I32};
+    JitArgumentRole roles[] = {JitArgumentRole::InputArray};
+    CallerInfo caller{types, roles, 2};
+
+    ErrorInfo thrown_info = expect_api_smoke_simjit_error(
+        [&]() { (void)ctx.build_and_compile("api-smoke-parity", api_smoke_build_sum_i32, &caller); }, ErrorModule::JIT,
+        ErrorKind::JitFailure, ErrorSubKind::ArgumentMismatch, "throwing flavor error");
+
+    auto failed = ctx.compile_function("api-smoke-parity", api_smoke_build_sum_i32, &caller);
+    require_api_smoke(!failed, "core flavor error");
+    require_api_smoke_error_info(failed.error().info, ErrorModule::JIT, ErrorKind::JitFailure,
+                                 ErrorSubKind::ArgumentMismatch, "core flavor error info");
+    require_api_smoke(thrown_info.message == failed.error().info.message, "parity error message");
+    require_api_smoke(failed.error().duration_ns > 0, "failure compilation timing");
+    require_api_smoke(failed.error().snapshot.hir.empty(), "no capture leaves failure snapshot empty");
 }
 
 static void api_smoke_jit_context_arch_constructor() {
@@ -468,25 +523,18 @@ static void api_smoke_jit_context_move_constructor() {
     BuildLimits limits = source.build_limits();
     limits.max_cached_functions = 4;
     source.set_build_limits(limits);
-    source.debug_options().capture_on_success = true;
-    source.debug_options().stages = DebugStage::HIR;
 
     auto original =
         vectorized_function<InputArr<I32>, OutputScalar<I32>>(source, "api-smoke-move-ctor", api_smoke_build_sum_i32);
     (void)original;
     require_api_smoke(source.statistics().function_count == 1, "move ctor source function count before move");
-    require_api_smoke(!source.debug_snapshot().hir.empty(), "move ctor source debug snapshot before move");
 
     JitContext moved{std::move(source)};
 
     require_api_smoke(moved.policy() == CompilePolicy::Scalar, "move ctor policy");
     require_api_smoke(moved.transformations() == CodeTransformations::No, "move ctor transformations");
     require_api_smoke(moved.build_limits().max_cached_functions == 4, "move ctor build limits");
-    require_api_smoke(moved.debug_options().capture_on_success, "move ctor debug options");
-    require_api_smoke(moved.debug_options().stages == DebugStage::HIR, "move ctor debug stages");
-    require_api_smoke(!moved.debug_snapshot().hir.empty(), "move ctor debug snapshot");
     require_api_smoke(moved.statistics().function_count == 1, "move ctor moved function count");
-    require_api_smoke(moved.statistics().last_compilation_ns > 0, "move ctor compilation timing");
     require_api_smoke_identifier(moved.function_identifiers(), "api-smoke-move-ctor", "move ctor function identifier");
 
     auto cached = find_vectorized_function<InputArr<I32>, OutputScalar<I32>>(moved, "api-smoke-move-ctor");
@@ -510,19 +558,13 @@ static void api_smoke_jit_context_move_assignment() {
 
     JitContext source{};
     source.set_policy(CompilePolicy::Scalar);
-    source.debug_options().capture_on_success = true;
-    source.debug_options().stages = DebugStage::All;
     (void)vectorized_function<InputArr<I32>, OutputScalar<I32>>(source, "api-smoke-move-assign-new",
                                                                 api_smoke_build_sum_i32);
     require_api_smoke(source.statistics().function_count == 1, "move assignment source function count before move");
-    require_api_smoke(!source.debug_snapshot().asm_code.empty(), "move assignment source ASM snapshot before move");
 
     old_owner = std::move(source);
 
     require_api_smoke(old_owner.policy() == CompilePolicy::Scalar, "move assignment policy");
-    require_api_smoke(old_owner.debug_options().capture_on_success, "move assignment debug options");
-    require_api_smoke(old_owner.debug_options().stages == DebugStage::All, "move assignment debug stages");
-    require_api_smoke(!old_owner.debug_snapshot().asm_code.empty(), "move assignment debug snapshot");
     require_api_smoke(old_owner.statistics().function_count == 1, "move assignment moved function count");
     require_api_smoke_identifier(old_owner.function_identifiers(), "api-smoke-move-assign-new",
                                  "move assignment new function identifier");
@@ -545,10 +587,7 @@ static void api_smoke_jit_context_move_assignment() {
 
     old_owner.clear();
     require_api_smoke(old_owner.policy() == CompilePolicy::Scalar, "move assignment clear preserves policy");
-    require_api_smoke(old_owner.debug_options().capture_on_success, "move assignment clear preserves debug options");
     require_api_smoke(old_owner.statistics().function_count == 0, "move assignment clear function count");
-    require_api_smoke(old_owner.statistics().last_compilation_ns == 0,
-                      "move assignment clear resets compilation timing");
 }
 
 static void api_smoke_bitmask_roundtrip() {
@@ -1203,6 +1242,7 @@ static void run_public_api_smoke_tests() {
     api_smoke_best_effort_records_vectorization_error();
     api_smoke_raw_call_errors();
     api_smoke_bug_report();
+    api_smoke_core_error_parity();
     api_smoke_jit_context_arch_constructor();
     api_smoke_jit_context_move_constructor();
     api_smoke_jit_context_move_assignment();

@@ -29,6 +29,8 @@ public:
 struct SessionState {
     py::module_ mod;
     sj::jit::JitContext jit;
+    sj::jit::DebugCapture capture{false, false, sj::jit::DebugStage::HIR};
+    sj::jit::DebugSnapshot last_snapshot{};
     size_t generation = 0;
 
     explicit SessionState(const py::module_ &mod);

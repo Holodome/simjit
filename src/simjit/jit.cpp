@@ -35,9 +35,22 @@ static bool can_jit_target_on_host(Arch target, Arch host) {
 
 struct FunctionRecord {
     void *fn_ptr{};
+    bool vectorized = false;
     std::vector<ArgumentDecl> args;
     std::vector<hir::ArgumentUsage> usages;
     std::string identifier;
+};
+
+struct CaptureSink {
+    DebugStage stages = DebugStage::HIR;
+    DebugSnapshot *snapshot = nullptr;
+
+    bool captures(DebugStage stage) const noexcept { return snapshot != nullptr && bool(stages & stage); }
+};
+
+struct CompiledFn {
+    void *fn = nullptr;
+    bool vectorized = false;
 };
 
 class FunctionCache {
@@ -144,6 +157,11 @@ static bool can_best_effort_fallback(const ErrorInfo &error) {
     return vectorizer_rejection || backend_rejection;
 }
 
+static uint64_t elapsed_ns(std::chrono::steady_clock::time_point start) {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+}
+
 static void typecheck_function(std::string_view identifier, size_t decl_count, const ArgumentDecl *decls,
                                const hir::ArgumentUsage *usages, const CallerInfo *caller) {
     if (caller == nullptr) { return; }
@@ -239,29 +257,27 @@ public:
         SIMJIT_UNREACHABLE();
     }
 
-    void *lower_and_compile_function(const hir::Function *fn) {
+    CompiledFn lower_and_compile_function(const hir::Function *fn, const CaptureSink &sink) {
         switch (policy_) {
         case CompilePolicy::BestEffort:
             if (host_supports_vectorization_ && !fn->is_scalar_only()) {
                 auto vectorized = try_lower_vectorized(fn);
                 if (vectorized) {
                     try {
-                        return compile(vectorized.value());
+                        return {compile(vectorized.value()), true};
                     } catch (const SimjitException &e) {
                         if (!can_best_effort_fallback(e.info())) { throw; }
-                        if (debug_options_.record_vectorization_fail_exception) {
-                            debug_snapshot_.vectorization_exception = e.info().verbose();
-                        }
+                        if (sink.snapshot != nullptr) { sink.snapshot->vectorization_exception = e.info().verbose(); }
                     }
                 } else if (can_best_effort_fallback(vectorized.error())) {
-                    if (debug_options_.record_vectorization_fail_exception) {
-                        debug_snapshot_.vectorization_exception = vectorized.error().verbose();
+                    if (sink.snapshot != nullptr) {
+                        sink.snapshot->vectorization_exception = vectorized.error().verbose();
                     }
                 } else {
                     throw SimjitException(std::move(vectorized.error()));
                 }
             }
-            return compile(lower_scalar(fn));
+            return {compile(lower_scalar(fn)), false};
         case CompilePolicy::Vectorized:
             require_host_vectorization();
             if (fn->is_scalar_only()) {
@@ -273,34 +289,35 @@ public:
                 jit_failure(ErrorSubKind::UnsupportedFeature,
                             "Failed to compile vectorized: function is marked as only scalar");
             }
-            return compile(lower_vectorized(fn));
-        case CompilePolicy::Scalar: return compile(lower_scalar(fn));
+            return {compile(lower_vectorized(fn)), true};
+        case CompilePolicy::Scalar: return {compile(lower_scalar(fn)), false};
         }
         SIMJIT_UNREACHABLE();
     }
 
-    void *find_and_typecheck_function(std::string_view identifier, const CallerInfo *caller) {
+    const FunctionRecord *find_and_typecheck_function(std::string_view identifier, const CallerInfo *caller) {
         if (const FunctionRecord *record = funcs_.find(identifier)) {
             typecheck_function(identifier, record->args.size(), record->args.data(), record->usages.data(), caller);
-            return record->fn_ptr;
+            return record;
         }
         return nullptr;
     }
 
-    void save_function(const hir::Function *fn, std::string_view identifier, void *fn_ptr) {
-        FunctionRecord record{fn_ptr, {}, {}, {}};
+    void save_function(const hir::Function *fn, std::string_view identifier, const CompiledFn &compiled) {
+        FunctionRecord record{compiled.fn, compiled.vectorized, {}, {}, {}};
         record.args.insert(record.args.end(), fn->args.begin(), fn->args.end());
         record.usages.assign(fn->argument_usage.begin(), fn->argument_usage.end());
         funcs_.insert_or_assign(identifier, std::move(record));
     }
 
-    void *compile_internal(std::string_view identifier, const hir::Function *hir, const CallerInfo *caller) {
+    CompiledFn compile_internal(std::string_view identifier, const hir::Function *hir, const CallerInfo *caller,
+                                const CaptureSink &sink) {
         typecheck_function(identifier, hir->args.size(), hir->args.data(), hir->argument_usage.data(), caller);
         if (funcs_.size() >= ctx_.build_limits.max_cached_functions) {
             jit_failure(ErrorSubKind::CacheLimitExceeded, "JIT function cache is full (%zu >= %zu)", funcs_.size(),
                         ctx_.build_limits.max_cached_functions);
         }
-        void *result = lower_and_compile_function(hir);
+        CompiledFn result = lower_and_compile_function(hir, sink);
         save_function(hir, identifier, result);
         return result;
     }
@@ -308,14 +325,11 @@ public:
     Statistics statistics() const {
         Statistics s;
         s.function_count = funcs_.size();
-        s.last_compilation_arena_used_memory = arena_.total_bytes_used();
-        s.last_compilation_arena_reserved_memory = arena_.total_bytes_allocated();
         s.cache_hits = cache_hits_;
         s.cache_misses = cache_misses_;
         s.compilation_attempts = compilation_attempts_;
         s.compilation_failures = compilation_failures_;
         s.compilation_successes = compilation_successes_;
-        s.last_compilation_ns = last_compilation_ns_;
 
         auto inner = session_.allocator_statistics();
         s.jit_memory_allocation_count = inner.allocation_count;
@@ -328,11 +342,11 @@ public:
     }
 
     void *find_cached_function(std::string_view identifier, const CallerInfo *caller);
-    void *build_and_compile(std::string_view identifier, const function_ref<void(FunctionBuilder &)> &build_fn,
-                            const CallerInfo *caller);
-    void capture_debug_information(const hir::Function *fn) noexcept;
-    void reset_current_compilation();
-    hir::Function *build_hir(const function_ref<void(FunctionBuilder &)> &build_fn);
+    nonstd::expected<CompileOutcome, FailedCompile>
+    compile_function(std::string_view identifier, const function_ref<void(FunctionBuilder &)> &build_fn,
+                     const CallerInfo *caller, const DebugCapture *capture, DebugSnapshot *captured);
+    void capture_debug_information(const hir::Function *fn, const CaptureSink &sink, DebugSnapshot &snapshot) noexcept;
+    hir::Function *build_hir(const function_ref<void(FunctionBuilder &)> &build_fn, const CaptureSink &sink);
     std::string bug_report() const;
 
     bool release(std::string_view identifier) {
@@ -354,14 +368,11 @@ private:
 
     bool host_supports_vectorization_ = false;
     CompilePolicy policy_ = CompilePolicy::BestEffort;
-    DebugOptions debug_options_{};
-    DebugSnapshot debug_snapshot_{};
     size_t cache_hits_ = 0;
     size_t cache_misses_ = 0;
     size_t compilation_attempts_ = 0;
     size_t compilation_successes_ = 0;
     size_t compilation_failures_ = 0;
-    uint64_t last_compilation_ns_ = 0;
 
     friend class JitContext;
 };
@@ -405,14 +416,6 @@ const BuildLimits &JitContext::build_limits() const noexcept {
     return impl_->ctx_.build_limits;
 }
 
-DebugOptions &JitContext::debug_options() noexcept {
-    return impl_->debug_options_;
-}
-
-const DebugSnapshot &JitContext::debug_snapshot() const noexcept {
-    return impl_->debug_snapshot_;
-}
-
 JitContext &JitContext::operator=(JitContext &&other) noexcept {
     if (this != &other) {
         delete impl_;
@@ -428,57 +431,48 @@ static void capture_asmjit(const mir::Function *func, bool emit_machine_code, bo
     compile_asmjit(func, opts, result);
 }
 
-void JitContextImpl::capture_debug_information(const hir::Function *fn) noexcept {
+void JitContextImpl::capture_debug_information(const hir::Function *fn, const CaptureSink &sink,
+                                               DebugSnapshot &snapshot) noexcept {
     // HIR is captured independently. If it failed, nothing to do.
     if (fn == nullptr) { return; }
 
-    if (bool(debug_options_.stages & DebugStage::HIR)) {
+    if (sink.captures(DebugStage::HIR)) {
         try {
-            debug_snapshot_.hir = hir::print_function(fn);
+            snapshot.hir = hir::print_function(fn);
         } catch (...) {}
     }
 #if SIMJIT_ENABLE_SERIALIZATION
-    if (bool(debug_options_.stages & DebugStage::Serialized)) {
+    if (sink.captures(DebugStage::Serialized)) {
         try {
-            debug_snapshot_.serialized = serialize(fn);
+            snapshot.serialized = serialize(fn);
         } catch (...) {}
     }
 #endif
-    if (bool(debug_options_.stages & DebugStage::Vectorizer) && policy_ != CompilePolicy::Scalar) {
+    if (sink.captures(DebugStage::Vectorizer) && policy_ != CompilePolicy::Scalar) {
         try {
             const auto *vec_result = vect::hir_to_vect(fn);
-            debug_snapshot_.vectorizer = vect::print_function(vec_result);
+            snapshot.vectorizer = vect::print_function(vec_result);
         } catch (...) {}
     }
-    if (bool(debug_options_.stages & DebugStage::MIR)) {
+    if (sink.captures(DebugStage::MIR)) {
         try {
             const auto *mir = lower_function(fn);
-            debug_snapshot_.mir = mir::print_function(mir);
+            snapshot.mir = mir::print_function(mir);
         } catch (...) {}
     }
-    if (bool(debug_options_.stages & DebugStage::ASM) || bool(debug_options_.stages & DebugStage::MachineCode)) {
+    if (sink.captures(DebugStage::ASM) || sink.captures(DebugStage::MachineCode)) {
         try {
             const auto *mir = lower_function(fn);
             AsmjitCompileResult result{};
-            capture_asmjit(mir, bool(debug_options_.stages & DebugStage::MachineCode),
-                           bool(debug_options_.stages & DebugStage::ASM), result);
-            debug_snapshot_.asm_code = std::move(result.asm_code);
-            debug_snapshot_.machine_code = std::move(result.machine_code);
+            capture_asmjit(mir, sink.captures(DebugStage::MachineCode), sink.captures(DebugStage::ASM), result);
+            snapshot.asm_code = std::move(result.asm_code);
+            snapshot.machine_code = std::move(result.machine_code);
         } catch (...) {}
     }
 }
 
-void JitContextImpl::reset_current_compilation() {
-    arena_.clear();
-    debug_snapshot_ = {};
-}
-
-hir::Function *JitContextImpl::build_hir(const function_ref<void(FunctionBuilder &)> &build_fn) {
-    bool capture_hir = debug_options_.enabled() && bool(debug_options_.stages & DebugStage::HIR);
-#if SIMJIT_ENABLE_SERIALIZATION
-    bool capture_serialized = debug_options_.enabled() && bool(debug_options_.stages & DebugStage::Serialized);
-#endif
-
+hir::Function *JitContextImpl::build_hir(const function_ref<void(FunctionBuilder &)> &build_fn,
+                                         const CaptureSink &sink) {
     FunctionBuilder builder{ctx_};
     build_fn(builder);
     hir::Function *fn = builder.build();
@@ -486,54 +480,72 @@ hir::Function *JitContextImpl::build_hir(const function_ref<void(FunctionBuilder
     // Eager capture for HIR info. This makes sure we have enough debug information available to easily reproduce
     // the error. Obviously, this has non-zero overhead. However, we don't expect debug information to be enabled
     // always.
-    if (capture_hir) { debug_snapshot_.hir = hir::print_function(fn); }
+    if (sink.captures(DebugStage::HIR)) { sink.snapshot->hir = hir::print_function(fn); }
 #if SIMJIT_ENABLE_SERIALIZATION
-    if (capture_serialized) { debug_snapshot_.serialized = serialize(fn); }
+    if (sink.captures(DebugStage::Serialized)) { sink.snapshot->serialized = serialize(fn); }
 #endif
     return fn;
 }
 
 void *JitContextImpl::find_cached_function(std::string_view identifier, const CallerInfo *caller) {
-    if (void *result = find_and_typecheck_function(identifier, caller)) {
+    if (const FunctionRecord *record = find_and_typecheck_function(identifier, caller)) {
         ++cache_hits_;
-        return result;
+        return record->fn_ptr;
     }
     ++cache_misses_;
     return nullptr;
 }
 
-void *JitContextImpl::build_and_compile(std::string_view identifier,
-                                        const function_ref<void(FunctionBuilder &)> &build_fn,
-                                        const CallerInfo *caller) {
-    if (auto result = find_and_typecheck_function(identifier, caller)) {
+nonstd::expected<CompileOutcome, FailedCompile>
+JitContextImpl::compile_function(std::string_view identifier, const function_ref<void(FunctionBuilder &)> &build_fn,
+                                 const CallerInfo *caller, const DebugCapture *capture, DebugSnapshot *captured) {
+    if (const FunctionRecord *record = find_and_typecheck_function(identifier, caller)) {
         ++cache_hits_;
-        return result;
+        return CompileOutcome{record->fn_ptr, record->vectorized, 0};
     }
 
     ++cache_misses_;
     ++compilation_attempts_;
     const auto compilation_start = std::chrono::steady_clock::now();
 
-    void *result = nullptr;
-    hir::Function *hir = nullptr;
-    try {
-        reset_current_compilation();
-        hir = build_hir(build_fn);
-        result = compile_internal(identifier, hir, caller);
-    } catch (...) {
-        last_compilation_ns_ = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - compilation_start)
-                .count());
-        ++compilation_failures_;
-        if (debug_options_.capture_on_error) { capture_debug_information(hir); }
-        throw;
+    DebugSnapshot captured_snapshot{};
+    CaptureSink sink{};
+    if (capture != nullptr && capture->enabled()) {
+        sink.stages = capture->stages;
+        sink.snapshot = &captured_snapshot;
     }
-    last_compilation_ns_ = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - compilation_start)
-            .count());
-    if (debug_options_.capture_on_success) { capture_debug_information(hir); }
+
+    CompileOutcome outcome{};
+    hir::Function *hir = nullptr;
+    auto fail = [&](ErrorInfo info) -> nonstd::expected<CompileOutcome, FailedCompile> {
+        ++compilation_failures_;
+        FailedCompile failure{};
+        failure.info = std::move(info);
+        failure.duration_ns = elapsed_ns(compilation_start);
+        if (capture != nullptr && capture->on_error) {
+            failure.snapshot = std::move(captured_snapshot);
+            capture_debug_information(hir, sink, failure.snapshot);
+        }
+        return nonstd::unexpected<FailedCompile>(std::move(failure));
+    };
+
+    try {
+        arena_.clear();
+        hir = build_hir(build_fn, sink);
+        CompiledFn compiled = compile_internal(identifier, hir, caller, sink);
+        outcome.fn = compiled.fn;
+        outcome.vectorized = compiled.vectorized;
+    } catch (const SimjitException &e) { return fail(e.info()); } catch (const std::exception &e) {
+        return fail(
+            ErrorInfo{ErrorModule::Generic, ErrorKind::InternalInvariant, ErrorSubKind::ExternalFailure, e.what()});
+    }
+    outcome.duration_ns = elapsed_ns(compilation_start);
+    if (capture != nullptr && capture->on_success && captured != nullptr) {
+        *captured = std::move(captured_snapshot);
+        capture_debug_information(hir, sink, *captured);
+    }
     ++compilation_successes_;
-    return result;
+    return outcome;
 }
 
 static void append_section(std::string &out, const char *name, std::string_view content) {
@@ -561,6 +573,30 @@ static std::string hex_bytes(const std::vector<uint8_t> &bytes) {
     return out;
 }
 
+std::string snapshot_report(const DebugSnapshot &snapshot) {
+    std::string out;
+    append_section(out, "vectorization exception", snapshot.vectorization_exception);
+    append_section(out, "HIR", snapshot.hir);
+#if SIMJIT_ENABLE_SERIALIZATION
+    append_section(out, "serialized HIR", snapshot.serialized);
+#endif
+    append_section(out, "vectorizer", snapshot.vectorizer);
+    append_section(out, "MIR", snapshot.mir);
+    append_section(out, "ASM", snapshot.asm_code);
+    out += "=== machine code ===\n";
+    out += simjit::format("size: %zu\n", snapshot.machine_code.size());
+    if (!snapshot.machine_code.empty()) { out += hex_bytes(snapshot.machine_code) + '\n'; }
+    return out;
+}
+
+std::string failure_report(const FailedCompile &failure) {
+    std::string out = "=== error ===\n";
+    out += failure.info.verbose();
+    out += '\n';
+    out += snapshot_report(failure.snapshot);
+    return out;
+}
+
 std::string JitContextImpl::bug_report() const {
     std::string out;
     out.reserve(4096);
@@ -570,20 +606,12 @@ std::string JitContextImpl::bug_report() const {
     out += "=== context ===\n";
     simjit::format_to(out, "policy: %s\n", policy_name(policy_));
     simjit::format_to(out, "transformations: 0x%llx\n", (unsigned long long)ctx_.transformations);
-    simjit::format_to(out, "debug_stages: 0x%llx\n", (unsigned long long)debug_options_.stages);
-    simjit::format_to(out, "capture_on_success: %s\n", debug_options_.capture_on_success ? "true" : "false");
-    simjit::format_to(out, "capture_on_error: %s\n", debug_options_.capture_on_error ? "true" : "false");
-    simjit::format_to(out, "record_vectorization_fail_exception: %s\n",
-                      debug_options_.record_vectorization_fail_exception ? "true" : "false");
     simjit::format_to(out, "function_count: %zu\n", s.function_count);
     simjit::format_to(out, "cache_hits: %zu\n", s.cache_hits);
     simjit::format_to(out, "cache_misses: %zu\n", s.cache_misses);
     simjit::format_to(out, "compilation_attempts: %zu\n", s.compilation_attempts);
     simjit::format_to(out, "compilation_successes: %zu\n", s.compilation_successes);
     simjit::format_to(out, "compilation_failures: %zu\n", s.compilation_failures);
-    simjit::format_to(out, "last_compilation_ns: %llu\n", (unsigned long long)s.last_compilation_ns);
-    simjit::format_to(out, "last_compilation_arena_used_memory: %zu\n", s.last_compilation_arena_used_memory);
-    simjit::format_to(out, "last_compilation_arena_reserved_memory: %zu\n", s.last_compilation_arena_reserved_memory);
     simjit::format_to(out, "jit_memory_block_count: %zu\n", s.jit_memory_block_count);
     simjit::format_to(out, "jit_memory_allocation_count: %zu\n", s.jit_memory_allocation_count);
     simjit::format_to(out, "jit_used_memory: %zu\n", s.jit_used_memory);
@@ -601,18 +629,6 @@ std::string JitContextImpl::bug_report() const {
             out += '\n';
         }
     }
-
-    append_section(out, "vectorization exception", debug_snapshot_.vectorization_exception);
-    append_section(out, "HIR", debug_snapshot_.hir);
-#if SIMJIT_ENABLE_SERIALIZATION
-    append_section(out, "serialized HIR", debug_snapshot_.serialized);
-#endif
-    append_section(out, "vectorizer", debug_snapshot_.vectorizer);
-    append_section(out, "MIR", debug_snapshot_.mir);
-    append_section(out, "ASM", debug_snapshot_.asm_code);
-    out += "=== machine code ===\n";
-    out += simjit::format("size: %zu\n", debug_snapshot_.machine_code.size());
-    if (!debug_snapshot_.machine_code.empty()) { out += hex_bytes(debug_snapshot_.machine_code) + '\n'; }
     return out;
 }
 
@@ -620,9 +636,17 @@ void *JitContext::find_cached_function(std::string_view identifier, const Caller
     return impl_->find_cached_function(identifier, caller);
 }
 
+nonstd::expected<CompileOutcome, FailedCompile>
+JitContext::compile_function(std::string_view identifier, const function_ref<void(FunctionBuilder &)> &build_fn,
+                             const CallerInfo *caller, const DebugCapture *capture, DebugSnapshot *captured) {
+    return impl_->compile_function(identifier, build_fn, caller, capture, captured);
+}
+
 void *JitContext::build_and_compile(std::string_view identifier, const function_ref<void(FunctionBuilder &)> &build_fn,
                                     const CallerInfo *caller) {
-    return impl_->build_and_compile(identifier, build_fn, caller);
+    auto result = impl_->compile_function(identifier, build_fn, caller, nullptr, nullptr);
+    if (!result) { throw SimjitException(result.error().info); }
+    return result->fn;
 }
 
 Statistics JitContext::statistics() const noexcept {
@@ -643,7 +667,6 @@ bool JitContext::delete_cached_function(std::string_view identifier) {
 
 void JitContext::clear() {
     CompilePolicy saved_policy = impl_->policy_;
-    DebugOptions saved_debug_options = impl_->debug_options_;
     CodeTransformations saved_transformations = impl_->ctx_.transformations;
     BuildLimits saved_build_limits = impl_->ctx_.build_limits;
     Arch saved_arch = impl_->ctx_.arch;
@@ -651,7 +674,6 @@ void JitContext::clear() {
     delete impl_;
     impl_ = new JitContextImpl(saved_arch);
     impl_->policy_ = saved_policy;
-    impl_->debug_options_ = saved_debug_options;
     impl_->ctx_.transformations = saved_transformations;
     impl_->ctx_.build_limits = saved_build_limits;
 }
