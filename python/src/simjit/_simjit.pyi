@@ -218,11 +218,14 @@ class CodeTransformations:
     
       FmaInst
     
-      All
+      FastMulOverflow
+    
+      Default
     """
     AccSplit: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.AccSplit: 32>
-    All: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.All: 131071>
     BetweenPeephole: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.BetweenPeephole: 8>
+    Default: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.Default: 131071>
+    FastMulOverflow: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.FastMulOverflow: 131072>
     FmaInst: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.FmaInst: 256>
     LogicalPeephole: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.LogicalPeephole: 4>
     MaskCombine: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.MaskCombine: 64>
@@ -231,7 +234,7 @@ class CodeTransformations:
     No: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.No: 0>
     TernarylogicInst: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.TernarylogicInst: 128>
     Unroll: typing.ClassVar[CodeTransformations]  # value = <CodeTransformations.Unroll: 16>
-    __members__: typing.ClassVar[dict[str, CodeTransformations]]  # value = {'No': <CodeTransformations.No: 0>, 'MuldqInst': <CodeTransformations.MuldqInst: 1>, 'MulConstPeephole': <CodeTransformations.MulConstPeephole: 2>, 'LogicalPeephole': <CodeTransformations.LogicalPeephole: 4>, 'BetweenPeephole': <CodeTransformations.BetweenPeephole: 8>, 'Unroll': <CodeTransformations.Unroll: 16>, 'AccSplit': <CodeTransformations.AccSplit: 32>, 'MaskCombine': <CodeTransformations.MaskCombine: 64>, 'TernarylogicInst': <CodeTransformations.TernarylogicInst: 128>, 'FmaInst': <CodeTransformations.FmaInst: 256>, 'All': <CodeTransformations.All: 131071>}
+    __members__: typing.ClassVar[dict[str, CodeTransformations]]  # value = {'No': <CodeTransformations.No: 0>, 'MuldqInst': <CodeTransformations.MuldqInst: 1>, 'MulConstPeephole': <CodeTransformations.MulConstPeephole: 2>, 'LogicalPeephole': <CodeTransformations.LogicalPeephole: 4>, 'BetweenPeephole': <CodeTransformations.BetweenPeephole: 8>, 'Unroll': <CodeTransformations.Unroll: 16>, 'AccSplit': <CodeTransformations.AccSplit: 32>, 'MaskCombine': <CodeTransformations.MaskCombine: 64>, 'TernarylogicInst': <CodeTransformations.TernarylogicInst: 128>, 'FmaInst': <CodeTransformations.FmaInst: 256>, 'FastMulOverflow': <CodeTransformations.FastMulOverflow: 131072>, 'Default': <CodeTransformations.Default: 131071>}
     @typing.overload
     def __eq__(self, other: CodeTransformations) -> bool:
         ...

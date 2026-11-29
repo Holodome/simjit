@@ -773,8 +773,8 @@ Prepared prepare_simjit(const std::shared_ptr<Data> &d, Workload w, simjit::jit:
                         simjit::hir::Function *hir = nullptr, std::shared_ptr<simjit::MemoryArena> arena = nullptr,
                         std::shared_ptr<simjit::AsmjitSession> session = nullptr, void *compiled = nullptr) {
     if (!arena) arena = std::make_shared<simjit::MemoryArena>();
-    auto context =
-        std::make_shared<simjit::Context>(*arena, "external", simjit::CodeTransformations::All, simjit::Arch::Native);
+    auto context = std::make_shared<simjit::Context>(*arena, "external", simjit::CodeTransformations::Default,
+                                                     simjit::Arch::Native);
     if (!hir) hir = build_simjit_hir(*context, w);
     if (!session) session = std::make_shared<simjit::AsmjitSession>(simjit::Arch::Native);
     if (!compiled) compiled = simjit::compile_asmjit_from_hir(hir, *session, policy);
@@ -949,8 +949,8 @@ double compile_sample(Backend backend, Workload workload, int64_t rows, uint64_t
         return std::chrono::duration<double, std::micro>(end - begin).count();
     }
     auto arena = std::make_shared<simjit::MemoryArena>();
-    auto context =
-        std::make_shared<simjit::Context>(*arena, "external", simjit::CodeTransformations::All, simjit::Arch::Native);
+    auto context = std::make_shared<simjit::Context>(*arena, "external", simjit::CodeTransformations::Default,
+                                                     simjit::Arch::Native);
     auto *hir = build_simjit_hir(*context, workload);
     auto session = std::make_shared<simjit::AsmjitSession>(simjit::Arch::Native);
     auto policy =
@@ -996,7 +996,7 @@ int verify_x86_vectorization() {
     int cases = 0;
     for (Workload workload : Workloads) {
         simjit::MemoryArena arena;
-        simjit::Context context(arena, "external-x86-check", simjit::CodeTransformations::All,
+        simjit::Context context(arena, "external-x86-check", simjit::CodeTransformations::Default,
                                 simjit::Arch::Amd64_AVX512);
         auto *hir = build_simjit_hir(context, workload);
         auto *mir = simjit::lower_vectorized(hir);

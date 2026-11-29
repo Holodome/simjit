@@ -99,7 +99,7 @@ PYBIND11_MODULE(_simjit, m) {
         .value("TernarylogicInst", sj::CodeTransformations::TernarylogicInst)
         .value("FmaInst", sj::CodeTransformations::FmaInst)
         .value("FastMulOverflow", sj::CodeTransformations::FastMulOverflow)
-        .value("All", sj::CodeTransformations::All);
+        .value("Default", sj::CodeTransformations::Default);
     py::enum_<sj::LoadStoreKind>(m, "LoadStoreKind")
         .value("Aligned", sj::LoadStoreKind::Aligned)
         .value("Unaligned", sj::LoadStoreKind::Unaligned);

@@ -1621,7 +1621,7 @@ py::dict inspect_native_function(const py::dict &buffers, py::handle outputs, si
                                  std::string_view arch_name) {
     sj::MemoryArena arena{};
     sj::Arch arch = parse_arch(arch_name);
-    sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+    sj::Context ctx(arena, "expr", sj::CodeTransformations::Default, arch);
     sj::FunctionBuilder builder(ctx);
     DslProgram program = import_and_resolve_native_program(outputs, buffers);
     lower_resolved_native_and_collect_pointer_plan(parse_buffer_descs(buffers), program, n, builder);
@@ -1636,7 +1636,7 @@ py::dict inspect_serialized_function(std::string_view serialized, std::string_vi
 #if SIMJIT_ENABLE_SERIALIZATION
     sj::MemoryArena arena{};
     sj::Arch arch = parse_arch(arch_name);
-    sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+    sj::Context ctx(arena, "expr", sj::CodeTransformations::Default, arch);
     sj::FunctionBuilder builder(ctx);
     sj::deserialize(serialized, builder);
     sj::hir::Function *hir = builder.build();
@@ -1926,7 +1926,7 @@ static py::dict inspect_native_runtime_plan(const NativeRuntimePlan &plan, std::
                                             std::string_view arch_name) {
     sj::MemoryArena arena{};
     sj::Arch arch = parse_arch(arch_name);
-    sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+    sj::Context ctx(arena, "expr", sj::CodeTransformations::Default, arch);
     sj::FunctionBuilder builder(ctx);
     lower_resolved_native_and_collect_pointer_plan(parse_buffer_descs(plan.buffers), plan.program, plan.n, builder);
 
@@ -1982,7 +1982,7 @@ py::dict inspect_schema_function(py::handle outputs, py::handle schema, std::str
 
     sj::MemoryArena arena{};
     sj::Arch arch = parse_arch(arch_name);
-    sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+    sj::Context ctx(arena, "expr", sj::CodeTransformations::Default, arch);
     sj::FunctionBuilder builder(ctx);
     lower_resolved_native_and_collect_pointer_plan(buffer_descs_from_handles(buffers), program, n, builder);
 
@@ -2004,7 +2004,7 @@ py::dict benchmark_hir_jit_compile(py::handle outputs, py::handle inputs, std::s
 
     auto measure_once = [&]() -> double {
         sj::MemoryArena arena{};
-        sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+        sj::Context ctx(arena, "expr", sj::CodeTransformations::Default, arch);
         sj::FunctionBuilder builder(ctx);
         lower_resolved_native_and_collect_pointer_plan(parse_buffer_descs(plan.buffers), plan.program, plan.n, builder);
         sj::hir::Function *hir = builder.build();
@@ -2105,7 +2105,7 @@ struct PreparedProgramState {
     bool has_safety_check = false;
     NativeRuntimeOutputKind output_kind = NativeRuntimeOutputKind::Numpy;
     sj::jit::CompilePolicy compile_policy = sj::jit::CompilePolicy::BestEffort;
-    sj::CodeTransformations transformations = sj::CodeTransformations::All;
+    sj::CodeTransformations transformations = sj::CodeTransformations::Default;
     std::string identifier{};
 };
 

@@ -132,7 +132,7 @@ template <typename BuildFn>
 static void require_api_smoke_cascade_scalar_special_op(hir::SpecialOp expected, BuildFn build_fn,
                                                         const char *message) {
     MemoryArena arena{};
-    Context context{arena, "cascade-lake", CodeTransformations::All, Arch::Amd64_AVX512};
+    Context context{arena, "cascade-lake", CodeTransformations::Default, Arch::Amd64_AVX512};
     hir::SpecialOp ice_lake = hir::supported_vector_special_ops_for_arch(Arch::Amd64_AVX512);
     context.host_supported_vector_special_ops =
         ice_lake & ~(hir::SpecialOp::SmallPack | hir::SpecialOp::ArbitraryBitPermute | hir::SpecialOp::I8ConstantShift |
@@ -160,7 +160,7 @@ static void api_smoke_special_op_capabilities() {
     require_api_smoke(!bool(arm & SpecialOp::ArbitraryBitPermute), "Arm arbitrary bit permute capability");
 
     MemoryArena scalar_arena{};
-    Context scalar_context{scalar_arena, "cascade-lake", CodeTransformations::All, Arch::Amd64_AVX512};
+    Context scalar_context{scalar_arena, "cascade-lake", CodeTransformations::Default, Arch::Amd64_AVX512};
     // Synthetic Cascade Lake host mask: retain the AVX-512 baseline but exclude the Ice Lake extensions.
     scalar_context.host_supported_vector_special_ops =
         ice_lake & ~(SpecialOp::SmallPack | SpecialOp::ArbitraryBitPermute | SpecialOp::I8ConstantShift |
@@ -190,7 +190,7 @@ static void api_smoke_special_op_capabilities() {
         "Cascade i8 constant shift forces scalar");
 
     MemoryArena vector_arena{};
-    Context vector_context{vector_arena, "cascade-lake", CodeTransformations::All, Arch::Amd64_AVX512};
+    Context vector_context{vector_arena, "cascade-lake", CodeTransformations::Default, Arch::Amd64_AVX512};
     vector_context.host_supported_vector_special_ops = scalar_context.host_supported_vector_special_ops;
     FunctionBuilder vector_builder{vector_context};
     vector_builder.output_arg(vector_builder.input_arg(I32));
@@ -680,7 +680,7 @@ static void api_smoke_load_deinterleave() {
     // interleaved-half declaration.
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument src = builder.arg_interleaved(I32);
         DeinterleavedPair first = builder.load2(src);
@@ -713,7 +713,7 @@ static void api_smoke_load_deinterleave() {
         SpecialOp x86_ops = hir::supported_vector_special_ops_for_arch(Arch::Amd64_AVX512);
         require_api_smoke(bool(x86_ops & SpecialOp::SmallDeinterleave), "x86 small deinterleave capability");
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Amd64_AVX512};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
         FunctionBuilder builder{context};
         DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
         builder.store(pair.even, builder.arg(I32));
@@ -725,7 +725,7 @@ static void api_smoke_load_deinterleave() {
     // i8 lanes require VBMI; hosts without it stage them to scalar while wider lanes stay vectorized.
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Amd64_AVX512};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
         context.host_supported_vector_special_ops =
             hir::supported_vector_special_ops_for_arch(Arch::Amd64_AVX512) & ~SpecialOp::SmallDeinterleave;
         FunctionBuilder builder{context};
@@ -743,7 +743,7 @@ static void api_smoke_load_deinterleave() {
     // A gather fed by a deinterleave lane marks the interleaved input as a bounded index source.
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument pairs = builder.arg_interleaved(I32);
         DeinterleavedPair lanes = builder.load2(pairs);
@@ -757,7 +757,7 @@ static void api_smoke_load_deinterleave() {
     // The single-lane API produces the same leaves as the pair API (cross-API CSE).
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument src = builder.arg_interleaved(I32);
         Value single = builder.load2_1(src);
@@ -778,7 +778,7 @@ static void api_smoke_load_deinterleave() {
     expect_api_smoke_simjit_error(
         [&] {
             MemoryArena arena{};
-            Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+            Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
             FunctionBuilder builder{context};
             builder.load_deinterleave(builder.arg_interleaved(I32), 2, 2);
         },
@@ -788,7 +788,7 @@ static void api_smoke_load_deinterleave() {
     expect_api_smoke_simjit_error(
         [&] {
             MemoryArena arena{};
-            Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+            Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
             FunctionBuilder builder{context};
             builder.load_deinterleave(builder.arg_interleaved(I32), 3, 0);
         },
@@ -798,14 +798,14 @@ static void api_smoke_load_deinterleave() {
     expect_api_smoke_simjit_error(
         [&] {
             MemoryArena arena{};
-            Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+            Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
             FunctionBuilder builder{context};
             builder.load2(builder.arg(I32));
         },
         ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError, "unmarked deinterleave is rejected");
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument arg = builder.arg(I128);
         builder.mark_arg_interleave(arg, I64);
@@ -817,7 +817,7 @@ static void api_smoke_load_deinterleave() {
     // carrier accesses remain legal on the same argument.
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument dst = builder.arg_interleaved(I32);
         DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
@@ -829,7 +829,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument dst = builder.arg_interleaved(I32);
         DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
@@ -845,7 +845,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument dst = builder.arg_interleaved(I32);
         DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
@@ -857,7 +857,7 @@ static void api_smoke_load_deinterleave() {
     expect_api_smoke_simjit_error(
         [&] {
             MemoryArena arena{};
-            Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+            Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
             FunctionBuilder builder{context};
             builder.store_interleave(builder.arg(I32), builder.i32(0), builder.i32(1));
         },
@@ -865,7 +865,7 @@ static void api_smoke_load_deinterleave() {
     expect_api_smoke_simjit_error(
         [&] {
             MemoryArena arena{};
-            Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+            Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
             FunctionBuilder builder{context};
             Argument dst = builder.arg_interleaved(I64);
             builder.store_interleave(dst, builder.i32(0), builder.i32(1));
@@ -873,7 +873,7 @@ static void api_smoke_load_deinterleave() {
         ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError, "mismatched interleave half is rejected");
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument mixed_src = builder.arg_interleaved(I32);
         Argument raw_dst = builder.arg(I64);
@@ -890,7 +890,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument left = builder.arg(I128);
         Argument right = builder.arg(I128);
@@ -920,7 +920,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument left = builder.arg(I128);
         Argument right = builder.arg(I128);
@@ -958,7 +958,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         builder.store(builder.udiv(builder.input_arg(I128), builder.con(7, I128)), builder.arg(I128));
         require_api_smoke(builder.build()->is_scalar_only(),
@@ -966,7 +966,8 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All & ~CodeTransformations::I128Rewrite, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::I128Rewrite,
+                        Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         builder.store(builder.div(builder.input_arg(I128), builder.input_arg(I128)), builder.arg(I128));
         expect_api_smoke_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
@@ -975,7 +976,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Value value = builder.input_arg(I128);
         Predicate cond = builder.input_predicate_arg();
@@ -1002,7 +1003,8 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All & ~CodeTransformations::I128Rewrite, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::I128Rewrite,
+                        Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         builder.min_agg(builder.input_arg(I128), builder.arg(I128));
         expect_api_smoke_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
@@ -1011,7 +1013,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         builder.sum(builder.input_arg(I8), builder.arg(I16));
         builder.sum(builder.input_arg(I16), builder.arg(I32));
@@ -1036,7 +1038,8 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All & ~CodeTransformations::SumAutoSext, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::SumAutoSext,
+                        Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         expect_api_smoke_simjit_error([&] { builder.sum(builder.input_arg(I32), builder.arg(I64)); }, ErrorModule::HIR,
                                       ErrorKind::Unsupported, ErrorSubKind::UnsupportedFeature,
@@ -1044,7 +1047,8 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All & ~CodeTransformations::SumAutoSext, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::SumAutoSext,
+                        Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         builder.sum(builder.sext(builder.input_arg(I32), I64), builder.arg(I64));
         require_api_smoke(builder.build()->step_roots[0]->is(hir::StepKind::AccArithBinary),
@@ -1052,7 +1056,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument src = builder.arg(I128);
         builder.store(builder.rotl(builder.load(src), builder.con(64, I128)), builder.arg(I128));
@@ -1069,7 +1073,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument src = builder.arg(I128);
         Argument count = builder.arg(I128);
@@ -1088,7 +1092,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument left = builder.arg(I128);
         Argument right = builder.arg(I128);
@@ -1109,7 +1113,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument src = builder.arg(I128);
         builder.store(builder.float_cast(builder.load(src), F64, true), builder.arg(F64));
@@ -1130,7 +1134,7 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument src = builder.arg(F32);
         builder.store(builder.float_cast(builder.load(src), I128), builder.arg(I128));
@@ -1156,7 +1160,8 @@ static void api_smoke_load_deinterleave() {
     }
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All & ~CodeTransformations::I128Rewrite, Arch::Arm64_NEON};
+        Context context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::I128Rewrite,
+                        Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         Argument src = builder.arg(I128);
         builder.store(builder.float_cast(builder.load(src), F64), builder.arg(F64));
@@ -1179,7 +1184,7 @@ static void api_smoke_funnel_shift() {
     // x86 vectorizes funnel shifts through vpshldv, and the special op is recorded.
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Amd64_AVX512};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
         FunctionBuilder builder{context};
         Value y = builder.input_arg(I32);
         Value z = builder.input_arg(I32);
@@ -1193,7 +1198,7 @@ static void api_smoke_funnel_shift() {
     // Hosts without VBMI2 stage funnel shift functions to scalar.
     {
         MemoryArena arena{};
-        Context context{arena, "expr", CodeTransformations::All, Arch::Amd64_AVX512};
+        Context context{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
         context.host_supported_vector_special_ops =
             hir::supported_vector_special_ops_for_arch(Arch::Amd64_AVX512) & ~SpecialOp::FunnelShift;
         FunctionBuilder builder{context};
@@ -1210,7 +1215,7 @@ static void api_smoke_funnel_shift() {
     expect_api_smoke_simjit_error(
         [&] {
             MemoryArena arena{};
-            Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+            Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
             FunctionBuilder builder{context};
             builder.funnel_shift_left(builder.i8(1), builder.i8(2), builder.i8(3));
         },
@@ -1218,7 +1223,7 @@ static void api_smoke_funnel_shift() {
     expect_api_smoke_simjit_error(
         [&] {
             MemoryArena arena{};
-            Context context{arena, "expr", CodeTransformations::All, Arch::Arm64_NEON};
+            Context context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
             FunctionBuilder builder{context};
             builder.funnel_shift_right(builder.i64(1), builder.i32(2), builder.i64(3));
         },

@@ -26,6 +26,7 @@ help:
 		'  make py-lint               Run Ruff on the Python package' \
 		'  make py-e2e                Run Python e2e tests' \
 		'  make py-release            Build release wheel' \
+		'  make regen-pyi             Regenerate _simjit.pyi' \
 		'' \
 		'Test workflows:' \
 		'  make run-min-tests         Run compiler test cases without runtime checking' \

@@ -189,7 +189,7 @@ static void typecheck_function(std::string_view identifier, size_t decl_count, c
 class JitContextImpl {
 public:
     JitContextImpl() = delete;
-    explicit JitContextImpl(Arch arch) : ctx_(arena_, "expr", CodeTransformations::All, arch), session_(arch) {
+    explicit JitContextImpl(Arch arch) : ctx_(arena_, "expr", CodeTransformations::Default, arch), session_(arch) {
         Arch host_arch = session_.host_arch();
         if (!can_jit_target_on_host(ctx_.arch, host_arch)) {
             jit_failure(ErrorSubKind::UnsupportedHostFeature,

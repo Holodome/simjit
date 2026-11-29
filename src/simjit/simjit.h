@@ -445,7 +445,7 @@ enum class CodeTransformations : uint32_t {
     // computes wider products and the overflow flag is exact.
     FastMulOverflow = 0x20000,
 
-    All = MuldqInst | MulConstPeephole | LogicalPeephole | BetweenPeephole | Unroll | AccSplit | MaskCombine |
+    Default = MuldqInst | MulConstPeephole | LogicalPeephole | BetweenPeephole | Unroll | AccSplit | MaskCombine |
         TernarylogicInst | FmaInst | CastPeephole | ProactiveUnroll | CastDecomposition | BinaryIdentityPeephole |
         ConstantConditionPeephole | I128Rewrite |
         SumAutoSext

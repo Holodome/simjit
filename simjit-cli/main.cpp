@@ -23,7 +23,7 @@
 #endif
 
 simjit::MemoryArena arena{};
-simjit::Context opts{arena, "expr", simjit::CodeTransformations::All, simjit::Arch::Native};
+simjit::Context opts{arena, "expr", simjit::CodeTransformations::Default, simjit::Arch::Native};
 
 struct CliOptions {
     std::string input{};

@@ -65,7 +65,7 @@ struct Context {
     // Function name/symbol name in binary
     std::string symbol_name = "expr";
 
-    CodeTransformations transformations = CodeTransformations::All;
+    CodeTransformations transformations = CodeTransformations::Default;
 
     Arch arch = Arch::Native;
 
