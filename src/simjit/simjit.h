@@ -441,6 +441,9 @@ enum class CodeTransformations : uint32_t {
     I128Rewrite = 0x8000,
     // Automatically sign-extend narrower integer inputs for widening sums, including i64-to-i128.
     SumAutoSext = 0x10000,
+    // Use the approximate leading-zero-sum vectorized multiplication overflow check. Without this, vector checked mul
+    // computes wider products and the overflow flag is exact.
+    FastMulOverflow = 0x20000,
 
     All = MuldqInst | MulConstPeephole | LogicalPeephole | BetweenPeephole | Unroll | AccSplit | MaskCombine |
         TernarylogicInst | FmaInst | CastPeephole | ProactiveUnroll | CastDecomposition | BinaryIdentityPeephole |

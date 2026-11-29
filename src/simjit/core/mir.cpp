@@ -274,7 +274,7 @@ enum class SafetyCheckKind : uint8_t {
     // Add and sub on ternarylogic targets store the safety check flag in the sign bit and defer mask construction to
     // the epilogue.
     InSignBit,
-    // Multiplication safety check is more compilcated than others - we store maxiumum number
+    // FastMulOverflow vectorized multiplication safety check - stores the minimum leading-zero sum
     Mul,
     // Just a mask (can remove Simple here)
     SimpleMask,
@@ -580,6 +580,8 @@ struct ArchTraits {
     bool i8_gfni_shift = false;
     bool i8_ops = false;
     bool small_lzcnt = false;
+    // Vector i64 lanes have a direct multiply instruction.
+    bool has_vec_i64_mul = false;
     // false = backend has no refine, implement in MIR. true = backend handles, do nothing in MIR
     bool reciprocal_refine = false;
 };
@@ -598,6 +600,7 @@ static ArchTraits get_arch_traits(Arch arch) {
         traits.i8_gfni_shift = true;
         traits.i8_ops = false;
         traits.small_lzcnt = false;
+        traits.has_vec_i64_mul = true;
         traits.reciprocal_refine = false;
         return traits;
     }
@@ -2031,10 +2034,15 @@ struct MirConstructState {
             break;
         }
         case ArithBinaryOp::Mul: {
-            // See Hackers Delight 2-13 Overflow Detection. This gives approximation with possibility of false
-            // positives. However, these false positives are expected to be rare, and in vectorized execution we assume
-            // that values are kind of similar to each other, so we can expect real overflow to happen in same data set.
-            // This requires double-checking, however.
+            if (vdtype.elem == VecElemType::I64 &&
+                !bool(hir->ctx->transformations & CodeTransformations::FastMulOverflow)) {
+                add_vec_mul64_overflow_check(left, right, result, active_mask);
+                break;
+            }
+            // See Hackers Delight 2-13 Overflow Detection. FastMulOverflow opts into this approximation, which has
+            // the possibility of false positives. However, these false positives are expected to be rare, and in
+            // vectorized execution we assume that values are kind of similar to each other, so we can expect real
+            // overflow to happen in same data set. This requires double-checking, however.
             AccId acc = add_new_special_acc(nullptr, AccKind::OverflowMul, vdtype);
             Step *m = sm.arith_un({left, ArithUnaryOp::Abs}, vdtype);
             m = sm.arith_un({m, ArithUnaryOp::Lzcnt}, vdtype);
@@ -2072,18 +2080,56 @@ struct MirConstructState {
         }
     }
 
+    Step *make_vec_mul64_low(Step *left, Step *right) {
+        VecDataType dtype = left->dtype.as_vec();
+        SIMJIT_ASSERT(dtype.elem == VecElemType::I64);
+        Step *mask32 = make_const(ConstData::u64(0xffffffffull), dtype);
+        Step *left_lo = sm.arith_bin({left, mask32, ArithBinaryOp::And}, dtype);
+        Step *right_lo = sm.arith_bin({right, mask32, ArithBinaryOp::And}, dtype);
+        Step *left_hi = sm.arith_bin({left, make_const(32, dtype), ArithBinaryOp::ShiftRightLogical}, dtype);
+        Step *right_hi = sm.arith_bin({right, make_const(32, dtype), ArithBinaryOp::ShiftRightLogical}, dtype);
+        Step *x0y0 = sm.arith_bin({left_lo, right_lo, ArithBinaryOp::Mul64ZE}, dtype);
+        Step *x0y1 = sm.arith_bin({left_lo, right_hi, ArithBinaryOp::Mul64ZE}, dtype);
+        Step *x1y0 = sm.arith_bin({left_hi, right_lo, ArithBinaryOp::Mul64ZE}, dtype);
+        Step *mid = sm.arith_bin({x0y1, x1y0, ArithBinaryOp::Add}, dtype);
+        return sm.arith_bin({x0y0, sm.arith_bin({mid, make_const(32, dtype), ArithBinaryOp::ShiftLeftLogical}, dtype),
+                             ArithBinaryOp::Add},
+                            dtype);
+    }
+
+    void add_vec_mul64_overflow_check(Step *left, Step *right, Step *result, Step *active_mask) {
+        VecDataType vdtype = left->dtype.as_vec();
+        SIMJIT_ASSERT(vdtype.elem == VecElemType::I64);
+        SIMJIT_ASSERT(result->dtype == left->dtype);
+        MaskDataType mdtype = vdtype.mask();
+        Step *high = mulhi_u64(left, right);
+        Step *zero = make_const(0, vdtype);
+        Step *left_negative = sm.cmp({left, zero, CmpOp::Less}, mdtype);
+        Step *right_negative = sm.cmp({right, zero, CmpOp::Less}, mdtype);
+        high = sm.arith_bin({high, sm.select({left_negative, right, zero}, vdtype), ArithBinaryOp::Sub}, vdtype);
+        high = sm.arith_bin({high, sm.select({right_negative, left, zero}, vdtype), ArithBinaryOp::Sub}, vdtype);
+        Step *sign = sm.arith_bin({result, make_const(63, vdtype), ArithBinaryOp::ShiftRightArith}, vdtype);
+        Step *overflow = sm.cmp({high, sign, CmpOp::NotEqual}, mdtype);
+        if (active_mask != nullptr) { overflow = sm.mask_bin({overflow, active_mask, PredicateBinaryOp::And}, mdtype); }
+        add_vec_mask_overflow_check(overflow);
+    }
+
     Step *make_small_vec_mul_with_overflow_check(Step *left, Step *right, VecDataType vdtype,
                                                  Step *active_mask = nullptr) {
-        SIMJIT_ASSERT(vdtype.elem == VecElemType::I8 || vdtype.elem == VecElemType::I16);
-        VecElemType wide_elem = vdtype.elem == VecElemType::I8 ? VecElemType::I16 : VecElemType::I32;
+        SIMJIT_ASSERT(vdtype.elem == VecElemType::I8 || vdtype.elem == VecElemType::I16 ||
+                      vdtype.elem == VecElemType::I32);
+        VecElemType wide_elem = vdtype.elem == VecElemType::I8    ? VecElemType::I16
+                                : vdtype.elem == VecElemType::I16 ? VecElemType::I32
+                                                                  : VecElemType::I64;
         VecDataType wide_dtype = widened_half_dtype(vdtype, wide_elem);
 
         Step *left_low = sm.widen_lo({left, false}, wide_dtype);
         Step *left_high = sm.widen_hi({left, false}, wide_dtype);
         Step *right_low = sm.widen_lo({right, false}, wide_dtype);
         Step *right_high = sm.widen_hi({right, false}, wide_dtype);
-        Step *low = sm.arith_bin({left_low, right_low, ArithBinaryOp::Mul}, wide_dtype);
-        Step *high = sm.arith_bin({left_high, right_high, ArithBinaryOp::Mul}, wide_dtype);
+        ArithBinaryOp wide_mul = wide_elem == VecElemType::I64 ? ArithBinaryOp::Mul64SE : ArithBinaryOp::Mul;
+        Step *low = sm.arith_bin({left_low, right_low, wide_mul}, wide_dtype);
+        Step *high = sm.arith_bin({left_high, right_high, wide_mul}, wide_dtype);
         Step *result = sm.vec_narrow_combine({low, high}, vdtype);
 
         Step *low_overflow = vec_cast_overflow_condition(low, vdtype);
@@ -2695,14 +2741,21 @@ struct MirConstructState {
                         checked_steps.push_back(result);
                         return result;
                     }
-                    if (checked_op == ArithBinaryOp::Mul &&
-                        (vdtype.elem == VecElemType::I8 || vdtype.elem == VecElemType::I16)) {
+                    if (checked_op == ArithBinaryOp::Mul && vdtype.elem != VecElemType::I64 &&
+                        !(vdtype.elem == VecElemType::I32 &&
+                          bool(hir->ctx->transformations & CodeTransformations::FastMulOverflow))) {
                         Step *result = make_small_vec_mul_with_overflow_check(left, right, vdtype, active_mask);
                         checked_steps.push_back(result);
                         return result;
                     }
 
-                    Step *result = make_vec_arith_bin(left, right, checked_op, vdtype);
+                    Step *result = nullptr;
+                    if (checked_op == ArithBinaryOp::Mul && vdtype.elem == VecElemType::I64 &&
+                        !arch_traits.has_vec_i64_mul) {
+                        result = make_vec_mul64_low(left, right);
+                    } else {
+                        result = make_vec_arith_bin(left, right, checked_op, vdtype);
+                    }
                     add_vec_binary_safety_check(left, right, result, checked_op, active_mask);
                     checked_steps.push_back(result);
                     return result;

@@ -75,12 +75,11 @@ std::vector<Test> tpcds_tests{
         b.sum(b.mul(b.sext(cs_quantity, I64), b.sext(cs_list_price, I64)), b.arg(I64));
     }},
     {[](FunctionBuilder &b) {
-         b.arg_safety_check();
-         Value cs_quantity = b.input_arg(I32);
-         Value cs_list_price = b.input_arg(I32);
-         b.sum(b.mul_checked(cs_quantity, cs_list_price), b.arg(I32));
-     },
-     test_meta().unstable(TestVariant::All)},
+        b.arg_safety_check();
+        Value cs_quantity = b.input_arg(I32);
+        Value cs_list_price = b.input_arg(I32);
+        b.sum(b.mul_checked(cs_quantity, cs_list_price), b.arg(I32));
+    }},
     {[](FunctionBuilder &b) {
          Value cs_quantity = b.input_arg(I32);
          Value cs_list_price = b.input_arg(I32);

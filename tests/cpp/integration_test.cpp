@@ -202,6 +202,51 @@ static bool mir_has_arith_op(mir::Function *fn, ArithBinaryOp op) {
     });
 }
 
+static void add_fast_mul_overflow_tests(std::vector<IntegrationTest> &tests) {
+    auto has_lzcnt = [](mir::Function *fn) {
+        return mir_has_step(fn, [](mir::Step *step) {
+            return step->is(mir::StepKind::ArithUnary) &&
+                   step->step_data<mir::StepKind::ArithUnary>().op == ArithUnaryOp::Lzcnt;
+        });
+    };
+
+    for (auto dtype : {I32, I64}) {
+        tests.emplace_back([dtype, has_lzcnt] {
+            MemoryArena arena;
+            Context precise_ctx{arena, "expr", CodeTransformations::All, Arch::Amd64_AVX512};
+            FunctionBuilder precise_builder{precise_ctx};
+            precise_builder.arg_safety_check();
+            Value x = precise_builder.input_arg(dtype);
+            Value y = precise_builder.input_arg(dtype);
+            precise_builder.store(precise_builder.mul_checked(x, y), precise_builder.arg(dtype));
+            mir::Function *precise = lower_vectorized(precise_builder.build());
+            SIMJIT_ASSERT(!has_lzcnt(precise));
+
+            Context fast_ctx{arena, "expr", CodeTransformations::All | CodeTransformations::FastMulOverflow,
+                             Arch::Amd64_AVX512};
+            FunctionBuilder fast_builder{fast_ctx};
+            fast_builder.arg_safety_check();
+            Value fx = fast_builder.input_arg(dtype);
+            Value fy = fast_builder.input_arg(dtype);
+            fast_builder.store(fast_builder.mul_checked(fx, fy), fast_builder.arg(dtype));
+            mir::Function *fast = lower_vectorized(fast_builder.build());
+            SIMJIT_ASSERT(has_lzcnt(fast));
+        });
+    }
+
+    tests.emplace_back([] {
+        MemoryArena arena;
+        Context precise_ctx{arena, "expr", CodeTransformations::All, Arch::Amd64_AVX512};
+        FunctionBuilder builder{precise_ctx};
+        builder.arg_safety_check();
+        Value x = builder.input_arg(I32);
+        Value y = builder.input_arg(I32);
+        builder.store(builder.mul_checked(x, y), builder.arg(I32));
+        mir::Function *precise = lower_vectorized(builder.build());
+        SIMJIT_ASSERT(mir_has_step(precise, [](mir::Step *step) { return step->is(mir::StepKind::VecNarrowCombine); }));
+    });
+}
+
 #if SIMJIT_LLVM_BACKEND
 static size_t count_substrings(std::string_view haystack, std::string_view needle) {
     size_t result = 0;
@@ -292,10 +337,9 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
                 check(overflow_left, overflow_right, true, true, wrapped);
                 if (op == ArithBinaryOp::Mul) {
                     check(123, 456, true, false, 56088);
-                    // The vector check uses operand bit widths as a conservative filter. 32768 * 32768 fits in i32,
-                    // but has the same widths as some overflowing products. Exact scalar lowering reports no overflow;
-                    // the vector filter conservatively reports one.
-                    check(32768, 32768, true, policy == jit::CompilePolicy::Vectorized, 1073741824);
+                    // 32768 * 32768 fits in i32 and shares operand bit widths with some overflowing products. The
+                    // precise widening check reports no overflow, matching scalar lowering.
+                    check(32768, 32768, true, false, 1073741824);
                 }
             });
         }
@@ -3023,6 +3067,7 @@ static std::vector<IntegrationTest> make_integration_tests() {
     add_argument_usage_tests(tests);
     add_pack_tests(tests);
     add_checked_op_shape_tests(tests);
+    add_fast_mul_overflow_tests(tests);
     add_commutative_cse_tests(tests);
     add_i128_hir_peephole_shape_tests(tests);
     add_const_div_quotient_cache_tests(tests);

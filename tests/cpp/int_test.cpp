@@ -5567,24 +5567,75 @@ def func(n, x, y, dst, dsts):
              b.store(b.checked_op(b.mul(x, y)), b.arg(I64));
          },
          LIMIT_ARM_VECTOR.vectorization_failure(TestVariant::ArmVector, simjit::ErrorSubKind::UnsupportedSpecialOps)},
-    // {
-    //     [](FunctionBuilder &b) {
-    //         b.arg_safety_check();
-    //         Value x = b.input_arg(I32);
-    //         Value y = b.input_arg(I32);
-    //         Argument dst = b.arg(I32);
-    //         b.store(b.mul_checked(x, y), dst);
-    //     },
-    // },
-    // {
-    //     [](FunctionBuilder &b) {
-    //         b.arg_safety_check();
-    //         Value x = b.input_arg(I64);
-    //         Value y = b.input_arg(I64);
-    //         Argument dst = b.arg(I64);
-    //         b.store(b.mul_checked(x, y), dst);
-    //     },
-    // },
+    Test{[](FunctionBuilder &b) {
+        b.arg_safety_check();
+        Value x = b.input_arg(I32);
+        Value y = b.input_arg(I32);
+        Argument dst = b.arg(I32);
+        b.store(b.mul_checked(x, y), dst);
+    }},
+    Test{[](FunctionBuilder &b) {
+             b.arg_safety_check();
+             Value x = b.input_arg(I64);
+             Value y = b.input_arg(I64);
+             Argument dst = b.arg(I64);
+             b.store(b.mul_checked(x, y), dst);
+         },
+         LIMIT_ARM_VECTOR.vectorization_failure(TestVariant::ArmVector, simjit::ErrorSubKind::UnsupportedSpecialOps)},
+    Test{[](FunctionBuilder &b) {
+             b.arg_safety_check();
+             Argument dst = b.arg(I32);
+             Value x = b.input_arg(I32);
+             Value lhs = b.select(b.cmp_eq(x, x), b.i32(INT32_MIN), x);
+             Value rhs = b.add(b.sub(x, x), b.i32(1));
+             b.store(b.mul_checked(lhs, rhs), dst);
+         },
+         PASS_ALL},
+    Test{[](FunctionBuilder &b) {
+             b.arg_safety_check();
+             Argument dst = b.arg(I32);
+             Value x = b.input_arg(I32);
+             Value lhs = b.select(b.cmp_eq(x, x), b.i32(INT32_MIN), x);
+             Value rhs = b.sub(b.sub(x, x), b.i32(1));
+             b.store(b.mul_checked(lhs, rhs), dst);
+         },
+         PASS_ALL},
+    Test{[](FunctionBuilder &b) {
+             b.arg_safety_check();
+             Argument dst = b.arg(I32);
+             Value x = b.input_arg(I32);
+             Value lhs = b.select(b.cmp_eq(x, x), b.i32(INT32_MAX), x);
+             Value rhs = b.select(b.cmp_eq(x, x), b.i32(INT32_MAX), x);
+             b.store(b.mul_checked(lhs, rhs), dst);
+         },
+         PASS_ALL},
+    Test{[](FunctionBuilder &b) {
+             b.arg_safety_check();
+             Argument dst = b.arg(I64);
+             Value x = b.input_arg(I64);
+             Value lhs = b.select(b.cmp_eq(x, x), b.i64(INT64_MIN), x);
+             Value rhs = b.add(b.sub(x, x), b.i64(1));
+             b.store(b.mul_checked(lhs, rhs), dst);
+         },
+         LIMIT_ARM_VECTOR.vectorization_failure(TestVariant::ArmVector, simjit::ErrorSubKind::UnsupportedSpecialOps)},
+    Test{[](FunctionBuilder &b) {
+             b.arg_safety_check();
+             Argument dst = b.arg(I64);
+             Value x = b.input_arg(I64);
+             Value lhs = b.select(b.cmp_eq(x, x), b.i64(INT64_MIN), x);
+             Value rhs = b.sub(b.sub(x, x), b.i64(1));
+             b.store(b.mul_checked(lhs, rhs), dst);
+         },
+         LIMIT_ARM_VECTOR.vectorization_failure(TestVariant::ArmVector, simjit::ErrorSubKind::UnsupportedSpecialOps)},
+    Test{[](FunctionBuilder &b) {
+             b.arg_safety_check();
+             Argument dst = b.arg(I64);
+             Value x = b.input_arg(I64);
+             Value lhs = b.select(b.cmp_eq(x, x), b.i64(INT64_MAX), x);
+             Value rhs = b.select(b.cmp_eq(x, x), b.i64(INT64_MAX), x);
+             b.store(b.mul_checked(lhs, rhs), dst);
+         },
+         LIMIT_ARM_VECTOR.vectorization_failure(TestVariant::ArmVector, simjit::ErrorSubKind::UnsupportedSpecialOps)},
     // trunc safety check
     Test{[](FunctionBuilder &b) {
         b.arg_safety_check();
