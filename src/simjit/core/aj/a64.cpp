@@ -1634,8 +1634,8 @@ struct CompileState {
                     }
                     case ArithUnaryOp::Sqrt: cc.fsqrt(result, arg); break;
                     case ArithUnaryOp::Rsqrt: {
-                        // This also provides more precision than avx512
-                        // Do two NR iterations to provide precision comparable to 1/sqrt
+                        // Two NR iterations for F32 and three for F64 stay within the 3 ULP runtime comparison
+                        // tolerance of the division-based 1/sqrt result; bit-exact match is not expected.
                         cc.frsqrte(result, arg);
                         VecR tmp = create_float_reg(sdtype);
                         // 1 NR
@@ -2985,7 +2985,8 @@ struct CompileState {
                     case ArithUnaryOp::RoundUp: cc.frintp(result, arg); break;
                     case ArithUnaryOp::RoundTruncate: cc.frintz(result, arg); break;
                     case ArithUnaryOp::Rcp: {
-                        // This provides 22-24 bits of precision, more than avx512 version
+                        // Two NR iterations for F32 and three for F64 stay within the 3 ULP runtime comparison
+                        // tolerance of the division-based 1/x result; bit-exact match is not expected.
                         cc.frecpe(result, arg);
                         VecR tmp = create_vec_reg(vdtype);
                         // 1 NR
@@ -3003,7 +3004,7 @@ struct CompileState {
                     }
                     case ArithUnaryOp::Sqrt: cc.fsqrt(result, arg); break;
                     case ArithUnaryOp::Rsqrt: {
-                        // This also provides more precision than avx512
+                        // Same accuracy note as Rcp above.
                         cc.frsqrte(result, arg);
                         VecR tmp = create_vec_reg(vdtype);
                         // 1 NR

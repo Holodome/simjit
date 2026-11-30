@@ -316,9 +316,9 @@ enum class ArithUnaryOp : uint8_t {
     RoundDown,     // round to -inf
     RoundUp,       // round to +inf
     RoundTruncate, // round to lower abs value
-    Rcp,           // 1 / x, 0.5 ULP
-    Sqrt,          // sqrt(x), 0.5 ULP
-    Rsqrt,         // 1 / sqrt(x), 0.5 ULP
+    Rcp,           // 1 / x; error within 3 ULP
+    Sqrt,          // sqrt(x); error within 0.5 ULP
+    Rsqrt,         // 1 / sqrt(x); error within 3 ULP
 };
 
 enum class ArithBinaryOp : uint8_t {

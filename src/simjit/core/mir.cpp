@@ -933,7 +933,9 @@ struct MirConstructState {
                 y = sm.fma({y, r, y, FmaKind::FMA}, dtype);
                 return;
             };
-            // x86-64 estimates provide 14 bits. One iteration recovers full F32 precision. F64 needs two.
+            // x86-64 estimates provide 14 bits. One iteration for F32 and two for F64 stay within the 3 ULP
+            // runtime comparison tolerance of the division result; further iterations do not remove the
+            // remaining per-step rounding difference.
             refine_once();
             if (scalar_dtype == ScalarDataType::F64) { refine_once(); }
         } else {
