@@ -148,6 +148,7 @@ int main() {
         return 1;
     }
 
+    simjit::tsjit::context().init();
     auto ts_func = simjit::tsjit::vectorized_function<InputArr<I32>, OutputScalar<I32>>(
         simjit::tsjit::context(), "install-smoke-tsjit-sum", build_sum_i32);
     output = 0;

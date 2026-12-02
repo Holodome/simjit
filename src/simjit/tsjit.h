@@ -25,14 +25,20 @@ struct ContextImpl;
 
 class Context {
 public:
-    Context();
-    explicit Context(Arch arch);
-    ~Context();
+    struct EagerInit {};
+    struct DeferredInit {};
+
+    Context() = delete;
+    explicit Context(EagerInit);
+    explicit Context(DeferredInit) noexcept;
+    ~Context() noexcept;
 
     Context(const Context &) = delete;
     Context &operator=(const Context &) = delete;
     Context(Context &&) = delete;
     Context &operator=(Context &&) = delete;
+
+    void init();
 
     void *find_cached_function(std::string_view identifier, const jit::CallerInfo *caller = nullptr);
     nonstd::expected<jit::CompileOutcome, jit::FailedCompile>
@@ -58,20 +64,20 @@ private:
 };
 
 inline Context &context() {
-    static Context *instance = new Context();
+    static Context *instance = new Context(Context::DeferredInit{});
     return *instance;
 }
 
 class SimjitFunctionBase {
 public:
-    SimjitFunctionBase(const SimjitFunctionBase &other);
-    SimjitFunctionBase &operator=(const SimjitFunctionBase &other);
+    SimjitFunctionBase(const SimjitFunctionBase &other) noexcept;
+    SimjitFunctionBase &operator=(const SimjitFunctionBase &other) noexcept;
     SimjitFunctionBase(SimjitFunctionBase &&other) noexcept;
     SimjitFunctionBase &operator=(SimjitFunctionBase &&other) noexcept;
-    ~SimjitFunctionBase();
+    ~SimjitFunctionBase() noexcept;
 
 protected:
-    SimjitFunctionBase(Context &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &));
+    SimjitFunctionBase(Context &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &)) noexcept;
 
     uintptr_t load_state() const noexcept { return state_.load(std::memory_order_acquire); }
     static bool is_resolved(uintptr_t state) noexcept { return (state & ~kStateFailed) != 0; }

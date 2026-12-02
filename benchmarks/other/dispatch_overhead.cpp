@@ -63,7 +63,7 @@ struct Fixtures {
     std::mutex mutex;
     std::unordered_map<std::string_view, void *, StringViewHash> cache;
 
-    tsjit::Context ts_ctx;
+    tsjit::Context ts_ctx{tsjit::Context::EagerInit{}};
     tsjit::SimjitFunction<InputArr<I32>, OutputArr<I32>> ts_func{ts_ctx, kTsKey, bench_build_add};
 
     Fixtures() {
@@ -258,7 +258,7 @@ BENCHMARK(BM_TsContextCompileHit);
 void BM_TsCompileFunction(benchmark::State &state) {
     size_t counter = 0;
     for (auto _ : state) {
-        tsjit::Context ctx;
+        tsjit::Context ctx{tsjit::Context::EagerInit{}};
         ctx.set_policy(CompilePolicy::Scalar);
         CallerInfo caller{kBenchTypes, kBenchRoles, 2};
         std::string name = "tsjit-bench-compile-" + std::to_string(counter++);

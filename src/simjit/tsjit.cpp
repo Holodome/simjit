@@ -5,6 +5,8 @@
 
 #include "simjit/tsjit.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <utility>
 
@@ -14,21 +16,29 @@ namespace tsjit {
 struct ContextImpl {
     jit::JitContext jit_ctx;
     std::mutex mutex;
-
-    ContextImpl() = default;
-    explicit ContextImpl(Arch arch) : jit_ctx(arch) {}
 };
 
-SimjitFunctionBase::SimjitFunctionBase(Context &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &))
+[[noreturn]] static void tsjit_fatal(const char *message) noexcept {
+    std::fprintf(stderr, "simjit::tsjit: %s\n", message);
+    std::abort();
+}
+
+static ContextImpl &require_impl(const std::unique_ptr<ContextImpl> &impl) noexcept {
+    if (!impl) { tsjit_fatal("context is not initialized; call init() first"); }
+    return *impl;
+}
+
+SimjitFunctionBase::SimjitFunctionBase(Context &ctx, std::string_view identifier,
+                                       void (*builder)(FunctionBuilder &)) noexcept
     : jit_ctx_(&ctx), identifier_(identifier), builder_(builder) {
 }
 
-SimjitFunctionBase::SimjitFunctionBase(const SimjitFunctionBase &other)
+SimjitFunctionBase::SimjitFunctionBase(const SimjitFunctionBase &other) noexcept
     : jit_ctx_(other.jit_ctx_), identifier_(other.identifier_), builder_(other.builder_),
       state_(other.state_.load(std::memory_order_acquire)) {
 }
 
-SimjitFunctionBase &SimjitFunctionBase::operator=(const SimjitFunctionBase &other) {
+SimjitFunctionBase &SimjitFunctionBase::operator=(const SimjitFunctionBase &other) noexcept {
     if (this != &other) {
         state_.store(other.state_.load(std::memory_order_acquire), std::memory_order_release);
         jit_ctx_ = other.jit_ctx_;
@@ -53,7 +63,7 @@ SimjitFunctionBase &SimjitFunctionBase::operator=(SimjitFunctionBase &&other) no
     return *this;
 }
 
-SimjitFunctionBase::~SimjitFunctionBase() = default;
+SimjitFunctionBase::~SimjitFunctionBase() noexcept = default;
 
 uintptr_t SimjitFunctionBase::ensure_ready(uintptr_t state, const jit::CallerInfo &caller) {
     if (state == kStateFailed) { throw_sticky(); }
@@ -87,86 +97,105 @@ void SimjitFunctionBase::publish(uintptr_t fn) noexcept {
     throw SimjitException(ErrorInfo{ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::None, std::move(message)});
 }
 
-Context::Context() : impl_(std::make_unique<ContextImpl>()) {
+Context::Context(EagerInit) : impl_(std::make_unique<ContextImpl>()) {
 }
 
-Context::Context(Arch arch) : impl_(std::make_unique<ContextImpl>(arch)) {
+Context::Context(DeferredInit) noexcept : impl_(nullptr) {
 }
 
-Context::~Context() = default;
+Context::~Context() noexcept = default;
+
+void Context::init() {
+    if (impl_) { tsjit_fatal("context is already initialized"); }
+    impl_ = std::make_unique<ContextImpl>();
+}
 
 void *Context::find_cached_function(std::string_view identifier, const jit::CallerInfo *caller) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.find_cached_function(identifier, caller);
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.find_cached_function(identifier, caller);
 }
 
 nonstd::expected<jit::CompileOutcome, jit::FailedCompile>
 Context::compile_function(std::string_view identifier, const function_ref<void(FunctionBuilder &)> &build_fn,
                           const jit::CallerInfo *caller, const jit::DebugCapture *capture,
                           jit::DebugSnapshot *captured) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.compile_function(identifier, build_fn, caller, capture, captured);
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.compile_function(identifier, build_fn, caller, capture, captured);
 }
 
 void *Context::build_and_compile(std::string_view identifier, const function_ref<void(FunctionBuilder &)> &build_fn,
                                  const jit::CallerInfo *caller) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.build_and_compile(identifier, build_fn, caller);
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.build_and_compile(identifier, build_fn, caller);
 }
 
 bool Context::delete_cached_function(std::string_view identifier) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.delete_cached_function(identifier);
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.delete_cached_function(identifier);
 }
 
 void Context::clear() {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->jit_ctx.clear();
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    impl.jit_ctx.clear();
 }
 
 jit::Statistics Context::statistics() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.statistics();
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.statistics();
 }
 
 std::vector<std::string> Context::function_identifiers() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.function_identifiers();
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.function_identifiers();
 }
 
 std::string Context::bug_report() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.bug_report();
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.bug_report();
 }
 
 void Context::set_policy(jit::CompilePolicy policy) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->jit_ctx.set_policy(policy);
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    impl.jit_ctx.set_policy(policy);
 }
 
 jit::CompilePolicy Context::policy() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.policy();
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.policy();
 }
 
 void Context::set_transformations(CodeTransformations transformations) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->jit_ctx.set_transformations(transformations);
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    impl.jit_ctx.set_transformations(transformations);
 }
 
 CodeTransformations Context::transformations() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.transformations();
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.transformations();
 }
 
 void Context::set_build_limits(const BuildLimits &limits) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->jit_ctx.set_build_limits(limits);
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    impl.jit_ctx.set_build_limits(limits);
 }
 
 BuildLimits Context::build_limits() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->jit_ctx.build_limits();
+    ContextImpl &impl = require_impl(impl_);
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    return impl.jit_ctx.build_limits();
 }
 
 } // namespace tsjit
