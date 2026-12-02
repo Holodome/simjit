@@ -116,6 +116,7 @@ CMAKE
 #include <simjit/dynamic_value.h>
 #include <simjit/jit.h>
 #include <simjit/nullable.h>
+#include <simjit/tsjit.h>
 
 #include <cstdint>
 
@@ -145,6 +146,14 @@ int main() {
 
     if (output != 499500) {
         return 1;
+    }
+
+    auto ts_func = simjit::tsjit::vectorized_function<InputArr<I32>, OutputScalar<I32>>(
+        simjit::tsjit::context(), "install-smoke-tsjit-sum", build_sum_i32);
+    output = 0;
+    ts_func(1000, input, &output);
+    if (output != 499500) {
+        return 3;
     }
 
     DynamicValue dynamic{};

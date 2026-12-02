@@ -55,7 +55,7 @@ help:
 		'  PY_LLVM=1 / PY_CPP=1       Enable optional Python inspection emitters' \
 		'  NO_LTO=1                   Disable LTO' \
 		'  LTO_MODE=THIN|FULL|AUTO    Choose LTO flavor' \
-		'  ASAN=1 UBSAN=1 COVERAGE=1  Enable sanitizer or coverage flags' \
+		'  ASAN=1 UBSAN=1 TSAN=1 COVERAGE=1  Enable sanitizer or coverage flags' \
 		'  SIMJIT_PYTHON=/path/python Override Python interpreter' \
 		'' \
 		'Optional benchmarks and Explorer commands: scripts/dev --help'
@@ -79,6 +79,7 @@ GENERATOR ?=
 FORCE_COLOR ?=
 ASAN_FLAG ?=
 UBSAN_FLAG ?=
+TSAN_FLAG ?=
 COVERAGE_FLAG ?=
 LLVM_FLAG ?=
 ASMJIT_FLAG ?=
@@ -105,6 +106,9 @@ ifeq (${ASAN}, 1)
 endif
 ifeq (${UBSAN}, 1)
 	UBSAN_FLAG=-DSIMJIT_ENABLE_UBSAN=ON
+endif
+ifeq (${TSAN}, 1)
+	TSAN_FLAG=-DSIMJIT_ENABLE_TSAN=ON
 endif
 ifeq (${COVERAGE}, 1)
 	COVERAGE_FLAG=-DSIMJIT_ENABLE_COVERAGE=ON
@@ -136,7 +140,7 @@ endif
 ifneq ($(LTO_MODE),)
 	LTO_FLAG += -DSIMJIT_LTO_MODE=$(LTO_MODE)
 endif
-ALL_FLAGS:=$(GENERATOR) $(FORCE_COLOR) $(ASAN_FLAG) $(UBSAN_FLAG) $(COVERAGE_FLAG) $(LLVM_FLAG) $(ASMJIT_FLAG) $(CPP_FLAG) $(SERIALIZATION_FLAG) $(LTO_FLAG)
+ALL_FLAGS:=$(GENERATOR) $(FORCE_COLOR) $(ASAN_FLAG) $(UBSAN_FLAG) $(TSAN_FLAG) $(COVERAGE_FLAG) $(LLVM_FLAG) $(ASMJIT_FLAG) $(CPP_FLAG) $(SERIALIZATION_FLAG) $(LTO_FLAG)
 ifeq (${PY_LLVM},1)
 	PYTHON_BACKEND_FLAGS += -DSIMJIT_PYTHON_ENABLE_LLVM=ON
 else

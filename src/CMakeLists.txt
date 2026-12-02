@@ -14,6 +14,7 @@ option(SIMJIT_ENABLE_NATIVE_ARCH "Build simjit itself with native CPU flags" OFF
 option(SIMJIT_ENABLE_COVERAGE "Enable coverage reporting" OFF)
 option(SIMJIT_ENABLE_ASAN "Enable ASAN" OFF)
 option(SIMJIT_ENABLE_UBSAN "Enable UBSAN" OFF)
+option(SIMJIT_ENABLE_TSAN "Enable TSAN" OFF)
 option(SIMJIT_ENABLE_LTO "Enable LTO/IPO for release-style builds" ON)
 set(SIMJIT_LTO_MODE "AUTO" CACHE STRING "LTO mode: AUTO, THIN, or FULL")
 set_property(CACHE SIMJIT_LTO_MODE PROPERTY STRINGS AUTO THIN FULL)
@@ -218,9 +219,18 @@ endfunction()
 function(simjit_apply_sanitizers target)
   get_target_property(target_type ${target} TYPE)
 
+  if(SIMJIT_ENABLE_TSAN AND SIMJIT_ENABLE_ASAN)
+    message(FATAL_ERROR "SIMJIT_ENABLE_TSAN and SIMJIT_ENABLE_ASAN are mutually exclusive")
+  endif()
+
   if(SIMJIT_ENABLE_ASAN)
     target_link_libraries(${target} PRIVATE -fsanitize=address)
     target_compile_options(${target} PRIVATE -fsanitize=address)
+  endif()
+
+  if(SIMJIT_ENABLE_TSAN)
+    target_link_libraries(${target} PRIVATE -fsanitize=thread)
+    target_compile_options(${target} PRIVATE -fsanitize=thread)
   endif()
 
   if(SIMJIT_ENABLE_UBSAN)
@@ -443,7 +453,8 @@ endif()
 if(SIMJIT_ENABLE_ASMJIT)
   list(APPEND simjit_sources
     "${SIMJIT_SOURCE_ROOT}/src/simjit/asmjit.cpp"
-    "${SIMJIT_SOURCE_ROOT}/src/simjit/jit.cpp")
+    "${SIMJIT_SOURCE_ROOT}/src/simjit/jit.cpp"
+    "${SIMJIT_SOURCE_ROOT}/src/simjit/tsjit.cpp")
 
   set(ASMJIT_DIR "${SIMJIT_SOURCE_ROOT}/thirdparty/asmjit")
   set(ASMJIT_STATIC ON CACHE BOOL "Build 'asmjit' as a static library" FORCE)
@@ -598,6 +609,7 @@ set(simjit_jit_install_headers
   errors.h
   compiler.h
   jit.h
+  tsjit.h
   nullable.h
   dynamic_value.h
   detail/arena.h

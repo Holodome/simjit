@@ -482,7 +482,7 @@ static void api_smoke_core_error_parity() {
 
     ScalarDataType types[] = {I32};
     JitArgumentRole roles[] = {JitArgumentRole::InputArray};
-    CallerInfo caller{types, roles, 2};
+    CallerInfo caller{types, roles, 1};
 
     ErrorInfo thrown_info = expect_api_smoke_simjit_error(
         [&]() { (void)ctx.build_and_compile("api-smoke-parity", api_smoke_build_sum_i32, &caller); }, ErrorModule::JIT,

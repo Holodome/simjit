@@ -42,6 +42,7 @@
 #include "nullable_test.cpp"
 #include "ternarylogic_test.cpp"
 #include "tpcds_test.cpp"
+#include "tsjit_test.cpp"
 
 using namespace simjit;
 
@@ -1752,6 +1753,7 @@ int main(int argc, char **argv) {
     try {
         TestRunConfig config = parse_config(argc, argv);
         run_public_api_smoke_tests();
+        run_tsjit_tests();
         std::vector<RegisteredTest> all_tests = register_tests();
 
         size_t registered_in_selected_suites = 0;

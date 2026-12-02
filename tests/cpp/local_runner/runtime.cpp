@@ -232,6 +232,10 @@ template <typename T> UIntOfT<T> ulp_distance(T a, T b) {
     return ua > ub ? ua - ub : ub - ua;
 }
 
+// rcp and rsqrt are lowered to estimate + Newton sequences on hardware backends and to correctly rounded
+// division composites in the reference backends. Measured divergence is at most 3 ULP, so floating point
+// comparison tolerates 3 ULP and everything else must match bit-exact. NaN compares equal regardless of
+// payload, since payload propagation through hardware and constant folding is not guaranteed to agree.
 bool row_value_equal(ScalarDataType dtype, const std::byte *left, const std::byte *right, size_t row) {
     if (dtype == ScalarDataType::I1) {
         uint8_t left_byte = std::to_integer<uint8_t>(left[row >> 3]);
