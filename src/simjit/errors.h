@@ -11,7 +11,7 @@
 #include <utility>
 
 #ifndef SIMJIT_ERROR_SOURCE_LOCATION
-#define SIMJIT_ERROR_SOURCE_LOCATION 1
+#define SIMJIT_ERROR_SOURCE_LOCATION 0
 #endif
 
 namespace simjit {
@@ -116,7 +116,7 @@ private:
 #else
 
 #define simjit_exception(_module, _kind, _subkind, ...) \
-    throw ::simjit::SimjitException(::simjit::ErrorInfo{_module, _kind, _subkind, simjit::format(__VA_ARGS__)})
+    throw ::simjit::SimjitException(::simjit::ErrorInfo{_module, _kind, _subkind, ::simjit::format(__VA_ARGS__)})
 #endif
 
 } // namespace simjit
