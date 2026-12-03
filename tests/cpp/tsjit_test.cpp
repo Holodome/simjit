@@ -9,8 +9,6 @@
 #include <thread>
 #include <vector>
 
-#include <pthread.h>
-
 using namespace simjit;
 using namespace simjit::jit;
 using namespace simjit::types;
@@ -23,7 +21,6 @@ static void require_tsjit(bool condition, const char *message) {
 
 static constexpr size_t kTsjitInputSize = 1000;
 static constexpr int32_t kTsjitSumResult = 499500;
-static constexpr size_t kTsjitThreadStackBytes = 16lu * 1024lu * 1024lu;
 
 static void tsjit_build_sum(FunctionBuilder &b) {
     Value src = b.input_arg(I32);
@@ -38,30 +35,15 @@ static void tsjit_fill_input(std::vector<int32_t> &input) {
 
 static void tsjit_run_concurrently(size_t thread_count, const std::function<void(size_t)> &body,
                                    const std::function<void()> &drive = nullptr) {
-    struct Task {
-        const std::function<void(size_t)> *body;
-        size_t index;
-    };
-    std::vector<Task> tasks(thread_count);
-
-    std::vector<pthread_t> threads(thread_count);
-    pthread_attr_t attr;
-    require_tsjit(pthread_attr_init(&attr) == 0, "pthread_attr_init");
-    require_tsjit(pthread_attr_setstacksize(&attr, kTsjitThreadStackBytes) == 0, "pthread_attr_setstacksize");
-    auto trampoline = +[](void *raw) -> void * {
-        auto *task = static_cast<Task *>(raw);
-        (*task->body)(task->index);
-        return nullptr;
-    };
+    std::vector<std::thread> threads;
+    threads.reserve(thread_count);
     for (size_t t = 0; t < thread_count; ++t) {
-        tasks[t] = Task{&body, t};
-        require_tsjit(pthread_create(&threads[t], &attr, trampoline, &tasks[t]) == 0, "pthread_create");
+        threads.emplace_back([&body, t] { body(t); });
     }
     if (drive != nullptr) { drive(); }
-    for (size_t t = 0; t < thread_count; ++t) {
-        require_tsjit(pthread_join(threads[t], nullptr) == 0, "pthread_join");
+    for (std::thread &thread : threads) {
+        thread.join();
     }
-    pthread_attr_destroy(&attr);
 }
 
 static constexpr uint32_t kTsjitStageEntered = 100;
