@@ -2869,38 +2869,38 @@ struct CompileState {
 
     AnyR scalar_subexpr(const Step *step) {
         switch (step->kind) {
-        case StepKind::Const: return scalar_const(step);
-        case StepKind::Load: return scalar_load(step);
-        case StepKind::LoadDeinterleave: return scalar_load_deinterleave(step);
-        case StepKind::StoreInterleave: return scalar_store_interleave(step);
-        case StepKind::LoadSplat: return scalar_load_splat(step);
-        case StepKind::Gather: return scalar_gather(step);
-        case StepKind::Store: return scalar_store(step);
-        case StepKind::ArithBinary: return scalar_arith_binary(step);
-        case StepKind::FunnelShift: return scalar_funnel_shift(step);
-        case StepKind::FMA: return scalar_fma(step);
-        case StepKind::ConstDiv: return scalar_const_div(step);
-        case StepKind::I128Div: return scalar_i128_div(step);
-        case StepKind::ArithUnary: return scalar_arith_unary(step);
-        case StepKind::IntCast: return scalar_int_cast(step);
-        case StepKind::FloatCast: return scalar_float_cast(step);
-        case StepKind::BitCast: return scalar_bit_cast(step);
-        case StepKind::Compare: return scalar_compare(step);
-        case StepKind::AggResult: return scalar_agg_result(step);
-        case StepKind::VecExtract: return scalar_vec_extract(step);
-        case StepKind::AccLoad: return scalar_acc_load(step);
-        case StepKind::AccStore: return scalar_acc_store(step);
-        case StepKind::PredicateNot: return scalar_predicate_not(step);
-        case StepKind::Select: return scalar_select(step);
-        case StepKind::ScalarArithBinaryOverflow: return scalar_arith_binary_overflow(step);
-        case StepKind::ScalarIndex: return scalar_index(step);
-        case StepKind::ScalarPermute: return scalar_permute(step);
-        case StepKind::Scatter: return scalar_scatter(step);
-        case StepKind::CondScatter: return scalar_cond_scatter(step);
-        case StepKind::Pack: return scalar_pack(step);
-        case StepKind::Pack128: return scalar_pack128(step);
-        case StepKind::CondStore: return scalar_cond_store(step);
-        case StepKind::Fpclass: return scalar_fpclass(step);
+        case StepKind::Const: SIMJIT_MUSTTAIL return scalar_const(step);
+        case StepKind::Load: SIMJIT_MUSTTAIL return scalar_load(step);
+        case StepKind::LoadDeinterleave: SIMJIT_MUSTTAIL return scalar_load_deinterleave(step);
+        case StepKind::StoreInterleave: SIMJIT_MUSTTAIL return scalar_store_interleave(step);
+        case StepKind::LoadSplat: SIMJIT_MUSTTAIL return scalar_load_splat(step);
+        case StepKind::Gather: SIMJIT_MUSTTAIL return scalar_gather(step);
+        case StepKind::Store: SIMJIT_MUSTTAIL return scalar_store(step);
+        case StepKind::ArithBinary: SIMJIT_MUSTTAIL return scalar_arith_binary(step);
+        case StepKind::FunnelShift: SIMJIT_MUSTTAIL return scalar_funnel_shift(step);
+        case StepKind::FMA: SIMJIT_MUSTTAIL return scalar_fma(step);
+        case StepKind::ConstDiv: SIMJIT_MUSTTAIL return scalar_const_div(step);
+        case StepKind::I128Div: SIMJIT_MUSTTAIL return scalar_i128_div(step);
+        case StepKind::ArithUnary: SIMJIT_MUSTTAIL return scalar_arith_unary(step);
+        case StepKind::IntCast: SIMJIT_MUSTTAIL return scalar_int_cast(step);
+        case StepKind::FloatCast: SIMJIT_MUSTTAIL return scalar_float_cast(step);
+        case StepKind::BitCast: SIMJIT_MUSTTAIL return scalar_bit_cast(step);
+        case StepKind::Compare: SIMJIT_MUSTTAIL return scalar_compare(step);
+        case StepKind::AggResult: SIMJIT_MUSTTAIL return scalar_agg_result(step);
+        case StepKind::VecExtract: SIMJIT_MUSTTAIL return scalar_vec_extract(step);
+        case StepKind::AccLoad: SIMJIT_MUSTTAIL return scalar_acc_load(step);
+        case StepKind::AccStore: SIMJIT_MUSTTAIL return scalar_acc_store(step);
+        case StepKind::PredicateNot: SIMJIT_MUSTTAIL return scalar_predicate_not(step);
+        case StepKind::Select: SIMJIT_MUSTTAIL return scalar_select(step);
+        case StepKind::ScalarArithBinaryOverflow: SIMJIT_MUSTTAIL return scalar_arith_binary_overflow(step);
+        case StepKind::ScalarIndex: SIMJIT_MUSTTAIL return scalar_index(step);
+        case StepKind::ScalarPermute: SIMJIT_MUSTTAIL return scalar_permute(step);
+        case StepKind::Scatter: SIMJIT_MUSTTAIL return scalar_scatter(step);
+        case StepKind::CondScatter: SIMJIT_MUSTTAIL return scalar_cond_scatter(step);
+        case StepKind::Pack: SIMJIT_MUSTTAIL return scalar_pack(step);
+        case StepKind::Pack128: SIMJIT_MUSTTAIL return scalar_pack128(step);
+        case StepKind::CondStore: SIMJIT_MUSTTAIL return scalar_cond_store(step);
+        case StepKind::Fpclass: SIMJIT_MUSTTAIL return scalar_fpclass(step);
         default: messed_up("unexpected step %s in scalar context", show_step_kind(step->kind));
         }
         messed_up("scalar_subexpr fell through for step %s", show_step_kind(step->kind));
@@ -2970,7 +2970,7 @@ struct CompileState {
         cc.kandb(reg, reg, valid);
     }
 
-    SIMJIT_ALWAYS_INLINE AnyR subexpr(const Step *step, const MaskPushdownInfo *mask_pushdown = nullptr) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG AnyR subexpr(const Step *step, const MaskPushdownInfo *mask_pushdown = nullptr) {
         if (step_map[step->id].is_valid()) { return step_map[step->id]; }
         SIMJIT_ASSERT(!const_is_folded_root(step));
         AnyR v = subexpr_internal(step, mask_pushdown);
@@ -2978,14 +2978,14 @@ struct CompileState {
         return v;
     }
 
-    SIMJIT_ALWAYS_INLINE GpR int_subexpr(const Step *step) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG GpR int_subexpr(const Step *step) {
         AnyR reg = subexpr(step);
         if (!reg.is_gp()) {
             messed_up("expected gp(int) for step %s(%s)", mir::show_step_kind(step->kind), show_dtype(step->dtype));
         }
         return reg.as<GpR>();
     }
-    SIMJIT_ALWAYS_INLINE VecR float_subexpr(const Step *step) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG VecR float_subexpr(const Step *step) {
         AnyR reg = subexpr(step);
         if (!reg.is_vec128()) {
             messed_up("expected xmm(float) for step %s(%s)", mir::show_step_kind(step->kind), show_dtype(step->dtype));
@@ -2993,14 +2993,14 @@ struct CompileState {
         return reg.as<VecR>();
     }
 
-    SIMJIT_ALWAYS_INLINE VecR vec_subexpr(const Step *step, const MaskPushdownInfo *pushdown = nullptr) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG VecR vec_subexpr(const Step *step, const MaskPushdownInfo *pushdown = nullptr) {
         AnyR reg = subexpr(step, pushdown);
         if (!reg.is_vec()) {
             messed_up("expected vector for step %s(%s)", mir::show_step_kind(step->kind), show_dtype(step->dtype));
         }
         return reg.as<VecR>();
     }
-    SIMJIT_ALWAYS_INLINE MaskR mask_subexpr(const Step *step, const MaskPushdownInfo *pushdown = nullptr) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG MaskR mask_subexpr(const Step *step, const MaskPushdownInfo *pushdown = nullptr) {
         AnyR reg = subexpr(step, pushdown);
         if (!reg.is_mask_reg()) {
             messed_up("expected mask for step %s(%s)", mir::show_step_kind(step->kind), show_dtype(step->dtype));
@@ -4510,46 +4510,46 @@ struct CompileState {
         case StepKind::VecExtract:
         case StepKind::ConstDiv:
         case StepKind::I128Div: messed_up("this is scalar instruction");
-        case StepKind::Const: return vec_const(step, mask_pushdown);
-        case StepKind::VecConst: return vec_vec_const(step, mask_pushdown);
-        case StepKind::Load: return vec_load(step, mask_pushdown);
-        case StepKind::LoadSplat: return vec_load_splat(step, mask_pushdown);
-        case StepKind::Gather: return vec_gather(step, mask_pushdown);
-        case StepKind::Store: return vec_store(step, mask_pushdown);
-        case StepKind::ArithBinary: return vec_arith_binary(step, mask_pushdown);
-        case StepKind::FunnelShift: return vec_funnel_shift(step, mask_pushdown);
-        case StepKind::FMA: return vec_fma(step, mask_pushdown);
-        case StepKind::ArithUnary: return vec_arith_unary(step, mask_pushdown);
-        case StepKind::IntCast: return vec_int_cast(step, mask_pushdown);
-        case StepKind::FloatCast: return vec_float_cast(step, mask_pushdown);
-        case StepKind::BitCast: return vec_bit_cast(step, mask_pushdown);
-        case StepKind::Compare: return vec_compare(step, mask_pushdown);
-        case StepKind::VecReduce: return vec_reduce(step, mask_pushdown);
-        case StepKind::MaskReduce: return vec_mask_reduce(step, mask_pushdown);
-        case StepKind::AccLoad: return vec_acc_load(step, mask_pushdown);
-        case StepKind::AccStore: return vec_acc_store(step, mask_pushdown);
+        case StepKind::Const: SIMJIT_MUSTTAIL return vec_const(step, mask_pushdown);
+        case StepKind::VecConst: SIMJIT_MUSTTAIL return vec_vec_const(step, mask_pushdown);
+        case StepKind::Load: SIMJIT_MUSTTAIL return vec_load(step, mask_pushdown);
+        case StepKind::LoadSplat: SIMJIT_MUSTTAIL return vec_load_splat(step, mask_pushdown);
+        case StepKind::Gather: SIMJIT_MUSTTAIL return vec_gather(step, mask_pushdown);
+        case StepKind::Store: SIMJIT_MUSTTAIL return vec_store(step, mask_pushdown);
+        case StepKind::ArithBinary: SIMJIT_MUSTTAIL return vec_arith_binary(step, mask_pushdown);
+        case StepKind::FunnelShift: SIMJIT_MUSTTAIL return vec_funnel_shift(step, mask_pushdown);
+        case StepKind::FMA: SIMJIT_MUSTTAIL return vec_fma(step, mask_pushdown);
+        case StepKind::ArithUnary: SIMJIT_MUSTTAIL return vec_arith_unary(step, mask_pushdown);
+        case StepKind::IntCast: SIMJIT_MUSTTAIL return vec_int_cast(step, mask_pushdown);
+        case StepKind::FloatCast: SIMJIT_MUSTTAIL return vec_float_cast(step, mask_pushdown);
+        case StepKind::BitCast: SIMJIT_MUSTTAIL return vec_bit_cast(step, mask_pushdown);
+        case StepKind::Compare: SIMJIT_MUSTTAIL return vec_compare(step, mask_pushdown);
+        case StepKind::VecReduce: SIMJIT_MUSTTAIL return vec_reduce(step, mask_pushdown);
+        case StepKind::MaskReduce: SIMJIT_MUSTTAIL return vec_mask_reduce(step, mask_pushdown);
+        case StepKind::AccLoad: SIMJIT_MUSTTAIL return vec_acc_load(step, mask_pushdown);
+        case StepKind::AccStore: SIMJIT_MUSTTAIL return vec_acc_store(step, mask_pushdown);
         case StepKind::VecWidenLowHalf:
-        case StepKind::VecFloatWidenLowHalf: return vec_widen_low_half(step, mask_pushdown);
+        case StepKind::VecFloatWidenLowHalf: SIMJIT_MUSTTAIL return vec_widen_low_half(step, mask_pushdown);
         case StepKind::VecWidenHighHalf:
-        case StepKind::VecFloatWidenHighHalf: return vec_widen_high_half(step, mask_pushdown);
-        case StepKind::VecNarrowCombine: return vec_narrow_combine(step, mask_pushdown);
-        case StepKind::VecFloatNarrowCombine: return vec_float_narrow_combine(step, mask_pushdown);
-        case StepKind::MaskBinary: return vec_mask_binary(step, mask_pushdown);
-        case StepKind::MaskCount: return vec_mask_count(step, mask_pushdown);
-        case StepKind::MaskCombine: return vec_mask_combine(step, mask_pushdown);
-        case StepKind::PredicateNot: return vec_predicate_not(step, mask_pushdown);
-        case StepKind::Select: return vec_select(step, mask_pushdown);
-        case StepKind::VecIndex: return vec_index(step, mask_pushdown);
-        case StepKind::Pack: return vec_pack(step, mask_pushdown);
-        case StepKind::Pack128: return vec_pack128(step, mask_pushdown);
-        case StepKind::Scatter: return vec_scatter(step, mask_pushdown);
-        case StepKind::CondScatter: return vec_cond_scatter(step, mask_pushdown);
-        case StepKind::Ternarylogic: return vec_ternarylogic(step, mask_pushdown);
-        case StepKind::CondStore: return vec_cond_store(step, mask_pushdown);
-        case StepKind::VecPermute: return vec_permute(step, mask_pushdown);
-        case StepKind::Fpclass: return vec_fpclass(step, mask_pushdown);
-        case StepKind::LoadDeinterleave: return vec_load_deinterleave(step, mask_pushdown);
-        case StepKind::StoreInterleave: return vec_store_interleave(step, mask_pushdown);
+        case StepKind::VecFloatWidenHighHalf: SIMJIT_MUSTTAIL return vec_widen_high_half(step, mask_pushdown);
+        case StepKind::VecNarrowCombine: SIMJIT_MUSTTAIL return vec_narrow_combine(step, mask_pushdown);
+        case StepKind::VecFloatNarrowCombine: SIMJIT_MUSTTAIL return vec_float_narrow_combine(step, mask_pushdown);
+        case StepKind::MaskBinary: SIMJIT_MUSTTAIL return vec_mask_binary(step, mask_pushdown);
+        case StepKind::MaskCount: SIMJIT_MUSTTAIL return vec_mask_count(step, mask_pushdown);
+        case StepKind::MaskCombine: SIMJIT_MUSTTAIL return vec_mask_combine(step, mask_pushdown);
+        case StepKind::PredicateNot: SIMJIT_MUSTTAIL return vec_predicate_not(step, mask_pushdown);
+        case StepKind::Select: SIMJIT_MUSTTAIL return vec_select(step, mask_pushdown);
+        case StepKind::VecIndex: SIMJIT_MUSTTAIL return vec_index(step, mask_pushdown);
+        case StepKind::Pack: SIMJIT_MUSTTAIL return vec_pack(step, mask_pushdown);
+        case StepKind::Pack128: SIMJIT_MUSTTAIL return vec_pack128(step, mask_pushdown);
+        case StepKind::Scatter: SIMJIT_MUSTTAIL return vec_scatter(step, mask_pushdown);
+        case StepKind::CondScatter: SIMJIT_MUSTTAIL return vec_cond_scatter(step, mask_pushdown);
+        case StepKind::Ternarylogic: SIMJIT_MUSTTAIL return vec_ternarylogic(step, mask_pushdown);
+        case StepKind::CondStore: SIMJIT_MUSTTAIL return vec_cond_store(step, mask_pushdown);
+        case StepKind::VecPermute: SIMJIT_MUSTTAIL return vec_permute(step, mask_pushdown);
+        case StepKind::Fpclass: SIMJIT_MUSTTAIL return vec_fpclass(step, mask_pushdown);
+        case StepKind::LoadDeinterleave: SIMJIT_MUSTTAIL return vec_load_deinterleave(step, mask_pushdown);
+        case StepKind::StoreInterleave: SIMJIT_MUSTTAIL return vec_store_interleave(step, mask_pushdown);
         }
         SIMJIT_UNREACHABLE();
     }

@@ -73,7 +73,7 @@ static int coef_adjust(ScalarDataType from, ScalarDataType to) noexcept {
     return -(int)nonzero_log2(times);
 }
 
-template <typename F> static SIMJIT_NO_ASAN void unique_postorder_traverse(Node *node, F f, ArenaBitmap &visited) {
+template <typename F> static void unique_postorder_traverse(Node *node, F f, ArenaBitmap &visited) {
     if (visited.get(node->id)) return;
     visited.set(node->id);
     for (auto child : node->children_span()) {

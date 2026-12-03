@@ -467,7 +467,7 @@ void analyze_argument_usage(Function *func);
 const char *show_step_kind(StepKind kind) noexcept;
 std::string show_special_ops(SpecialOp ops);
 
-template <typename Fn> SIMJIT_NO_ASAN void step_recurse(Step *step, Fn process) {
+template <typename Fn> void step_recurse(Step *step, Fn process) {
     switch (step->kind) {
     case StepKind::Const:
     case StepKind::Load:
@@ -621,34 +621,34 @@ constexpr bool is_root_step(StepKind kind) {
     return false;
 }
 
-template <typename Fn> SIMJIT_NO_ASAN void traverse_steps_postorder_impl(Step *step, Fn &fn);
+template <typename Fn> void traverse_steps_postorder_impl(Step *step, Fn &fn);
 template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state);
+void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state);
 
 template <typename Fn> struct PostorderRecurse {
     Fn &fn;
 
-    SIMJIT_NO_ASAN void operator()(Step *s) { traverse_steps_postorder_impl(s, fn); }
+    void operator()(Step *s) { traverse_steps_postorder_impl(s, fn); }
 };
 
 template <typename Fn> struct UniquePostorderRecurse {
     Fn &fn;
     std::vector<uint8_t> &state;
 
-    SIMJIT_NO_ASAN void operator()(Step *s) { traverse_steps_postorder_unique_impl(s, fn, state); }
+    void operator()(Step *s) { traverse_steps_postorder_unique_impl(s, fn, state); }
 };
 
-template <typename Fn> SIMJIT_NO_ASAN void traverse_steps_postorder_impl(Step *step, Fn &fn) {
+template <typename Fn> void traverse_steps_postorder_impl(Step *step, Fn &fn) {
     step_recurse(step, PostorderRecurse<Fn>{fn});
     fn(step);
 }
 
-template <typename Fn> SIMJIT_NO_ASAN void traverse_steps_postorder(Step *step, Fn &&fn) {
+template <typename Fn> void traverse_steps_postorder(Step *step, Fn &&fn) {
     traverse_steps_postorder_impl(step, fn);
 }
 
 template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state) {
+void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state) {
     enum : uint8_t {
         White = 0,
         Gray = 1,
@@ -666,7 +666,7 @@ SIMJIT_NO_ASAN void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std
 }
 
 template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique(Step *step, std::vector<uint8_t> &state, Fn &&fn) {
+void traverse_steps_postorder_unique(Step *step, std::vector<uint8_t> &state, Fn &&fn) {
     traverse_steps_postorder_unique_impl(step, fn, state);
 }
 

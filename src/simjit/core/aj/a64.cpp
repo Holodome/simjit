@@ -2368,47 +2368,47 @@ struct CompileState {
     }
 
     // DO NOT CALL THIS DIRECTLY!!! Use subexpr() instead.
-    SIMJIT_NO_ASAN AnyR scalar_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
+    AnyR scalar_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
         switch (step->kind) {
-        case StepKind::Const: return scalar_const(step, suggested_dst);
-        case StepKind::Load: return scalar_load(step, suggested_dst);
-        case StepKind::LoadDeinterleave: return scalar_load_deinterleave(step, suggested_dst);
-        case StepKind::LoadSplat: return scalar_load_splat(step, suggested_dst);
-        case StepKind::Gather: return scalar_gather(step, suggested_dst);
-        case StepKind::Store: return scalar_store(step, suggested_dst);
-        case StepKind::StoreInterleave: return scalar_store_interleave(step, suggested_dst);
-        case StepKind::ArithBinary: return scalar_arith_binary(step, suggested_dst);
-        case StepKind::FunnelShift: return scalar_funnel_shift(step, suggested_dst);
-        case StepKind::ConstDiv: return scalar_const_div(step, suggested_dst);
-        case StepKind::I128Div: return scalar_i128_div(step, suggested_dst);
-        case StepKind::FMA: return scalar_fma(step, suggested_dst);
-        case StepKind::ArithUnary: return scalar_arith_unary(step, suggested_dst);
-        case StepKind::IntCast: return scalar_int_cast(step, suggested_dst);
-        case StepKind::FloatCast: return scalar_float_cast(step, suggested_dst);
-        case StepKind::BitCast: return scalar_bit_cast(step, suggested_dst);
-        case StepKind::Compare: return scalar_compare(step, suggested_dst);
-        case StepKind::AggResult: return scalar_agg_result(step, suggested_dst);
-        case StepKind::VecExtract: return scalar_vec_extract(step, suggested_dst);
-        case StepKind::AccLoad: return scalar_acc_load(step, suggested_dst);
-        case StepKind::AccStore: return scalar_acc_store(step, suggested_dst);
-        case StepKind::PredicateNot: return scalar_predicate_not(step, suggested_dst);
-        case StepKind::Select: return scalar_select(step, suggested_dst);
-        case StepKind::ScalarArithBinaryOverflow: return scalar_arith_binary_overflow(step, suggested_dst);
-        case StepKind::ScalarIndex: return scalar_index(step, suggested_dst);
-        case StepKind::ScalarPermute: return scalar_permute(step, suggested_dst);
-        case StepKind::Scatter: return scalar_scatter(step, suggested_dst);
-        case StepKind::CondScatter: return scalar_cond_scatter(step, suggested_dst);
-        case StepKind::Pack: return scalar_pack(step, suggested_dst);
-        case StepKind::Pack128: return scalar_pack128(step, suggested_dst);
-        case StepKind::CondStore: return scalar_cond_store(step, suggested_dst);
-        case StepKind::Fpclass: return scalar_fpclass(step, suggested_dst);
+        case StepKind::Const: SIMJIT_MUSTTAIL return scalar_const(step, suggested_dst);
+        case StepKind::Load: SIMJIT_MUSTTAIL return scalar_load(step, suggested_dst);
+        case StepKind::LoadDeinterleave: SIMJIT_MUSTTAIL return scalar_load_deinterleave(step, suggested_dst);
+        case StepKind::LoadSplat: SIMJIT_MUSTTAIL return scalar_load_splat(step, suggested_dst);
+        case StepKind::Gather: SIMJIT_MUSTTAIL return scalar_gather(step, suggested_dst);
+        case StepKind::Store: SIMJIT_MUSTTAIL return scalar_store(step, suggested_dst);
+        case StepKind::StoreInterleave: SIMJIT_MUSTTAIL return scalar_store_interleave(step, suggested_dst);
+        case StepKind::ArithBinary: SIMJIT_MUSTTAIL return scalar_arith_binary(step, suggested_dst);
+        case StepKind::FunnelShift: SIMJIT_MUSTTAIL return scalar_funnel_shift(step, suggested_dst);
+        case StepKind::ConstDiv: SIMJIT_MUSTTAIL return scalar_const_div(step, suggested_dst);
+        case StepKind::I128Div: SIMJIT_MUSTTAIL return scalar_i128_div(step, suggested_dst);
+        case StepKind::FMA: SIMJIT_MUSTTAIL return scalar_fma(step, suggested_dst);
+        case StepKind::ArithUnary: SIMJIT_MUSTTAIL return scalar_arith_unary(step, suggested_dst);
+        case StepKind::IntCast: SIMJIT_MUSTTAIL return scalar_int_cast(step, suggested_dst);
+        case StepKind::FloatCast: SIMJIT_MUSTTAIL return scalar_float_cast(step, suggested_dst);
+        case StepKind::BitCast: SIMJIT_MUSTTAIL return scalar_bit_cast(step, suggested_dst);
+        case StepKind::Compare: SIMJIT_MUSTTAIL return scalar_compare(step, suggested_dst);
+        case StepKind::AggResult: SIMJIT_MUSTTAIL return scalar_agg_result(step, suggested_dst);
+        case StepKind::VecExtract: SIMJIT_MUSTTAIL return scalar_vec_extract(step, suggested_dst);
+        case StepKind::AccLoad: SIMJIT_MUSTTAIL return scalar_acc_load(step, suggested_dst);
+        case StepKind::AccStore: SIMJIT_MUSTTAIL return scalar_acc_store(step, suggested_dst);
+        case StepKind::PredicateNot: SIMJIT_MUSTTAIL return scalar_predicate_not(step, suggested_dst);
+        case StepKind::Select: SIMJIT_MUSTTAIL return scalar_select(step, suggested_dst);
+        case StepKind::ScalarArithBinaryOverflow: SIMJIT_MUSTTAIL return scalar_arith_binary_overflow(step, suggested_dst);
+        case StepKind::ScalarIndex: SIMJIT_MUSTTAIL return scalar_index(step, suggested_dst);
+        case StepKind::ScalarPermute: SIMJIT_MUSTTAIL return scalar_permute(step, suggested_dst);
+        case StepKind::Scatter: SIMJIT_MUSTTAIL return scalar_scatter(step, suggested_dst);
+        case StepKind::CondScatter: SIMJIT_MUSTTAIL return scalar_cond_scatter(step, suggested_dst);
+        case StepKind::Pack: SIMJIT_MUSTTAIL return scalar_pack(step, suggested_dst);
+        case StepKind::Pack128: SIMJIT_MUSTTAIL return scalar_pack128(step, suggested_dst);
+        case StepKind::CondStore: SIMJIT_MUSTTAIL return scalar_cond_store(step, suggested_dst);
+        case StepKind::Fpclass: SIMJIT_MUSTTAIL return scalar_fpclass(step, suggested_dst);
 
         default: messed_up("Unexpected step %s in scalar context", show_step_kind(step->kind));
         }
         SIMJIT_UNREACHABLE();
     }
 
-    SIMJIT_ALWAYS_INLINE SIMJIT_NO_ASAN AnyR subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG AnyR subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
         if (step_map[step->id].is_valid()) { return step_map[step->id]; }
         SIMJIT_ASSERT(!const_is_folded_root(step));
         AnyR v = subexpr_internal(step, suggested_dst);
@@ -2416,7 +2416,7 @@ struct CompileState {
         return v;
     }
 
-    SIMJIT_ALWAYS_INLINE SIMJIT_NO_ASAN GpR int_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG GpR int_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
         AnyR reg = subexpr(step, suggested_dst);
         if (!reg.is_gp()) {
             SIMJIT_ASSERT(0);
@@ -2424,7 +2424,7 @@ struct CompileState {
         }
         return reg.as<GpR>();
     }
-    SIMJIT_ALWAYS_INLINE SIMJIT_NO_ASAN VecR float_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG VecR float_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
         AnyR reg = subexpr(step, suggested_dst);
         if (!reg.is_vec()) {
             SIMJIT_ASSERT(0);
@@ -2433,7 +2433,7 @@ struct CompileState {
         return reg.as<VecR>();
     }
 
-    SIMJIT_ALWAYS_INLINE SIMJIT_NO_ASAN VecR vec_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG VecR vec_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
         AnyR reg = subexpr(step, suggested_dst);
         if (!reg.is_vec()) {
             SIMJIT_ASSERT(0);
@@ -4019,12 +4019,9 @@ struct CompileState {
         unsupported("Do not support arbitrary bit permutes");
     }
 
-    SIMJIT_NO_ASAN AnyR subexpr_internal(const Step *step, SuggestedReg *suggested_dst = nullptr) {
+    AnyR subexpr_internal(const Step *step, SuggestedReg *suggested_dst = nullptr) {
         if (step->dtype.is_scalar() && is_scalar_step(step->kind)) {
-#if defined(__clang__)
-            [[clang::musttail]]
-#endif
-            return scalar_subexpr(step, suggested_dst);
+            SIMJIT_MUSTTAIL return scalar_subexpr(step, suggested_dst);
         }
         switch (step->kind) {
         case StepKind::AggResult:
@@ -4036,44 +4033,44 @@ struct CompileState {
         case StepKind::I128Div: SIMJIT_ASSERT(0); messed_up("Unexpected instruction %s", show_step_kind(step->kind));
         case StepKind::CondScatter: unsupported("Do not support cond scatter");
         case StepKind::Ternarylogic: unsupported("Do not support ternarylogic");
-        case StepKind::Gather: return vec_gather(step, suggested_dst);
-        case StepKind::Scatter: return vec_scatter(step, suggested_dst);
-        case StepKind::Pack: return vec_pack(step, suggested_dst);
-        case StepKind::Pack128: return vec_pack128(step, suggested_dst);
-        case StepKind::Const: return vec_const(step, suggested_dst);
-        case StepKind::VecConst: return vec_vec_const(step, suggested_dst);
-        case StepKind::LoadDeinterleave: return vec_load_deinterleave(step, suggested_dst);
-        case StepKind::Load: return vec_load(step, suggested_dst);
-        case StepKind::LoadSplat: return vec_load_splat(step, suggested_dst);
-        case StepKind::Store: return vec_store(step, suggested_dst);
-        case StepKind::StoreInterleave: return vec_store_interleave(step, suggested_dst);
-        case StepKind::CondStore: return vec_cond_store(step, suggested_dst);
-        case StepKind::ArithBinary: return vec_arith_binary(step, suggested_dst);
-        case StepKind::FunnelShift: return vec_funnel_shift(step, suggested_dst);
-        case StepKind::ArithUnary: return vec_arith_unary(step, suggested_dst);
-        case StepKind::IntCast: return vec_int_cast(step, suggested_dst);
-        case StepKind::FloatCast: return vec_float_cast(step, suggested_dst);
-        case StepKind::BitCast: return vec_bit_cast(step, suggested_dst);
-        case StepKind::Compare: return vec_compare(step, suggested_dst);
-        case StepKind::VecReduce: return vec_reduce(step, suggested_dst);
-        case StepKind::MaskReduce: return vec_mask_reduce(step, suggested_dst);
-        case StepKind::AccLoad: return vec_acc_load(step, suggested_dst);
-        case StepKind::AccStore: return vec_acc_store(step, suggested_dst);
+        case StepKind::Gather: SIMJIT_MUSTTAIL return vec_gather(step, suggested_dst);
+        case StepKind::Scatter: SIMJIT_MUSTTAIL return vec_scatter(step, suggested_dst);
+        case StepKind::Pack: SIMJIT_MUSTTAIL return vec_pack(step, suggested_dst);
+        case StepKind::Pack128: SIMJIT_MUSTTAIL return vec_pack128(step, suggested_dst);
+        case StepKind::Const: SIMJIT_MUSTTAIL return vec_const(step, suggested_dst);
+        case StepKind::VecConst: SIMJIT_MUSTTAIL return vec_vec_const(step, suggested_dst);
+        case StepKind::LoadDeinterleave: SIMJIT_MUSTTAIL return vec_load_deinterleave(step, suggested_dst);
+        case StepKind::Load: SIMJIT_MUSTTAIL return vec_load(step, suggested_dst);
+        case StepKind::LoadSplat: SIMJIT_MUSTTAIL return vec_load_splat(step, suggested_dst);
+        case StepKind::Store: SIMJIT_MUSTTAIL return vec_store(step, suggested_dst);
+        case StepKind::StoreInterleave: SIMJIT_MUSTTAIL return vec_store_interleave(step, suggested_dst);
+        case StepKind::CondStore: SIMJIT_MUSTTAIL return vec_cond_store(step, suggested_dst);
+        case StepKind::ArithBinary: SIMJIT_MUSTTAIL return vec_arith_binary(step, suggested_dst);
+        case StepKind::FunnelShift: SIMJIT_MUSTTAIL return vec_funnel_shift(step, suggested_dst);
+        case StepKind::ArithUnary: SIMJIT_MUSTTAIL return vec_arith_unary(step, suggested_dst);
+        case StepKind::IntCast: SIMJIT_MUSTTAIL return vec_int_cast(step, suggested_dst);
+        case StepKind::FloatCast: SIMJIT_MUSTTAIL return vec_float_cast(step, suggested_dst);
+        case StepKind::BitCast: SIMJIT_MUSTTAIL return vec_bit_cast(step, suggested_dst);
+        case StepKind::Compare: SIMJIT_MUSTTAIL return vec_compare(step, suggested_dst);
+        case StepKind::VecReduce: SIMJIT_MUSTTAIL return vec_reduce(step, suggested_dst);
+        case StepKind::MaskReduce: SIMJIT_MUSTTAIL return vec_mask_reduce(step, suggested_dst);
+        case StepKind::AccLoad: SIMJIT_MUSTTAIL return vec_acc_load(step, suggested_dst);
+        case StepKind::AccStore: SIMJIT_MUSTTAIL return vec_acc_store(step, suggested_dst);
         case StepKind::VecWidenHighHalf:
-        case StepKind::VecFloatWidenHighHalf: return vec_widen_high_half(step, suggested_dst);
+        case StepKind::VecFloatWidenHighHalf: SIMJIT_MUSTTAIL return vec_widen_high_half(step, suggested_dst);
         case StepKind::VecWidenLowHalf:
-        case StepKind::VecFloatWidenLowHalf: return vec_widen_low_half(step, suggested_dst);
-        case StepKind::VecNarrowCombine: return vec_narrow_combine(step, suggested_dst);
-        case StepKind::VecFloatNarrowCombine: return vec_float_narrow_combine(step, suggested_dst);
-        case StepKind::MaskBinary: return vec_mask_binary(step, suggested_dst);
-        case StepKind::MaskCount: return vec_mask_count(step, suggested_dst);
-        case StepKind::MaskCombine: return vec_mask_combine(step, suggested_dst);
-        case StepKind::PredicateNot: return vec_predicate_not(step, suggested_dst);
-        case StepKind::Select: return vec_select(step, suggested_dst);
-        case StepKind::VecIndex: return vec_index(step, suggested_dst);
-        case StepKind::FMA: return vec_fma(step, suggested_dst);
-        case StepKind::Fpclass: return vec_fpclass(step, suggested_dst);
-        case StepKind::VecPermute: return vec_permute(step, suggested_dst);
+        case StepKind::VecFloatWidenLowHalf: SIMJIT_MUSTTAIL return vec_widen_low_half(step, suggested_dst);
+        case StepKind::VecNarrowCombine: SIMJIT_MUSTTAIL return vec_narrow_combine(step, suggested_dst);
+        case StepKind::VecFloatNarrowCombine: SIMJIT_MUSTTAIL return vec_float_narrow_combine(step, suggested_dst);
+        case StepKind::MaskBinary: SIMJIT_MUSTTAIL return vec_mask_binary(step, suggested_dst);
+        case StepKind::MaskCount: SIMJIT_MUSTTAIL return vec_mask_count(step, suggested_dst);
+        case StepKind::MaskCombine: SIMJIT_MUSTTAIL return vec_mask_combine(step, suggested_dst);
+        case StepKind::PredicateNot: SIMJIT_MUSTTAIL return vec_predicate_not(step, suggested_dst);
+        case StepKind::Select: SIMJIT_MUSTTAIL return vec_select(step, suggested_dst);
+        case StepKind::VecIndex: SIMJIT_MUSTTAIL return vec_index(step, suggested_dst);
+        case StepKind::FMA: SIMJIT_MUSTTAIL return vec_fma(step, suggested_dst);
+        case StepKind::Fpclass: SIMJIT_MUSTTAIL return vec_fpclass(step, suggested_dst);
+        case StepKind::VecPermute: SIMJIT_MUSTTAIL return vec_permute(step, suggested_dst);
         }
         SIMJIT_UNREACHABLE();
     }
