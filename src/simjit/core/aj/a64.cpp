@@ -1111,1184 +1111,1297 @@ struct CompileState {
         return result;
     }
 
-    // DO NOT CALL THIS DIRECTLY!!! Use subexpr() instead.
-    SIMJIT_NO_ASAN AnyR scalar_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
+    AnyR scalar_const(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Const>();
         ScalarDataType sdtype = step->dtype.as_scalar();
-        switch (step->kind) {
-            SIMJIT_MATCH (StepKind::Const) {
-                if (sdtype == ScalarDataType::F32) {
-                    VecR result = cc.new_vec_s();
-                    init_f32_const(result, data.as_f32());
-                    return result;
-                }
-                if (sdtype == ScalarDataType::F64) {
-                    VecR result = cc.new_vec_d();
-                    init_f64_const(result, data.as_f64());
-                    return result;
-                }
+        if (sdtype == ScalarDataType::F32) {
+            VecR result = cc.new_vec_s();
+            init_f32_const(result, data.as_f32());
+            return result;
+        }
+        if (sdtype == ScalarDataType::F64) {
+            VecR result = cc.new_vec_d();
+            init_f64_const(result, data.as_f64());
+            return result;
+        }
 
-                GpR result = create_int_reg(sdtype);
-                init_int_const(result, data, sdtype);
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::Load) {
-                const ArgInfo &arg = args[data.addr.arg];
-                if (sdtype == ScalarDataType::I1) {
-                    GpR result = cc.new_gp64();
-                    GpR idx = get_or_insert_shifted_counter(6);
-                    cc.ldr(result, mem_offset(arg.gp, idx, ScalarDataType::I64));
-                    cc.lsr(result, result, counter);
-                    cc.and_(result, result, 1);
-                    return result.w();
-                }
-                AnyR result = create_scalar_reg(sdtype);
-                aja64::Mem mem = scalar_mem(data.addr, sdtype);
-                load(cc, result, mem, sdtype);
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::LoadDeinterleave) {
-                if (data.lane_count != 2 || data.lane >= data.lane_count || sdtype == ScalarDataType::I1) {
-                    unsupported("Unsupported scalar load-deinterleave lane %u of %u", data.lane, data.lane_count);
-                }
-                AnyR result = create_scalar_reg(sdtype);
-                GpR addr = cc.new_gp64();
-                cc.add(addr, args[data.addr.arg].gp, counter, aja64::lsl(scalar_dtype_size_log2(sdtype) + 1));
-                if (data.lane != 0) { cc.add(addr, addr, size_t{data.lane} << scalar_dtype_size_log2(sdtype)); }
-                load(cc, result, aja64::ptr(addr), sdtype);
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::LoadSplat) {
-                const ArgInfo &arg = args[data.addr.arg];
-                sdtype = sdtype == ScalarDataType::I1 ? ScalarDataType::I8 : sdtype;
-                AnyR result = create_scalar_reg(sdtype);
-                GpR base = arg.gp;
-                if (data.byte_offset != 0) {
-                    base = cc.new_gp64();
-                    cc.add(base, arg.gp, data.byte_offset);
-                }
-                load(cc, result, aja64::ptr(base), sdtype);
-                if (step->dtype == ScalarDataType::I1) { cc.and_(result.as<GpR>(), result.as<GpR>(), 1); }
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::Gather) {
-                const ArgInfo &arg = args[data.data];
-                GpR idx = int_subexpr(data.idx);
-                AnyR result = create_scalar_reg(sdtype);
-                aja64::Mem mem = mem_offset(arg.gp, idx, sdtype);
-                load(cc, result, mem, sdtype);
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::Store) {
-                const ArgInfo &arg = args[data.addr.arg];
-                if (sdtype == ScalarDataType::I1) {
-                    GpR what = int_subexpr(data.what);
-                    GpR idx = get_or_insert_shifted_counter(6);
-                    GpR x = cc.new_gp64();
-                    cc.ldr(x, mem_offset(arg.gp, idx, ScalarDataType::I64));
-                    GpR bit = cc.new_gp64();
-                    cc.mov(bit, 1);
-                    cc.lsl(bit, bit, counter);
-                    cc.bic(x, x, bit);
-                    cc.lsl(bit, what.x(), counter);
-                    cc.orr(x, x, bit);
-                    cc.str(x, mem_offset(arg.gp, idx, ScalarDataType::I64));
-                    return {};
-                }
-                AnyR what = subexpr(data.what);
-                aja64::Mem mem = scalar_mem(data.addr, sdtype);
-                store(cc, what, mem, sdtype);
-                return {};
-            }
-            SIMJIT_MATCH (StepKind::StoreInterleave) {
-                aj::Label skip_label{};
-                if (data.cond != nullptr) {
-                    GpR cond = int_subexpr(data.cond);
-                    skip_label = cc.new_anonymous_label("skip");
-                    cc.cbz(cond, skip_label);
-                }
-                AnyR even = subexpr(data.even);
-                AnyR odd = subexpr(data.odd);
-                SIMJIT_ASSERT(data.dst.offset == 0);
-                aja64::Mem mem = row_address(data.dst, scalar_dtype_size_log2(sdtype), 1, 2, data.cond == nullptr);
-                switch (sdtype) {
-                case ScalarDataType::F32:
-                case ScalarDataType::F64: cc.stp(even.as<VecR>(), odd.as<VecR>(), mem); break;
-                case ScalarDataType::I32:
-                case ScalarDataType::I64: cc.stp(even.as<GpR>(), odd.as<GpR>(), mem); break;
-                case ScalarDataType::I8:
-                case ScalarDataType::I16: {
-                    GpR tmp = cc.new_gp32();
-                    cc.mov(tmp, even.as<GpR>());
-                    size_t bits = scalar_dtype_bits(sdtype);
-                    cc.bfi(tmp, odd.as<GpR>(), bits, bits);
-                    if (sdtype == ScalarDataType::I8) {
-                        cc.strh(tmp, mem);
-                    } else {
-                        cc.str(tmp, mem);
-                    }
-                    break;
-                }
-                case ScalarDataType::I1:
-                case ScalarDataType::I128: messed_up("...");
-                }
-                if (skip_label.is_valid()) cc.bind(skip_label);
-                return {};
-            }
-            SIMJIT_MATCH (StepKind::ArithBinary) {
-                auto handle_i8_i16 = [&](const GpR &result) {
-                    if (sdtype == ScalarDataType::I16) {
-                        cc.sxth(result, result);
-                    } else if (sdtype == ScalarDataType::I8) {
-                        cc.sxtb(result, result);
-                    }
-                };
+        GpR result = create_int_reg(sdtype);
+        init_int_const(result, data, sdtype);
+        return result;
+    }
 
-                if (is_float_dtype(sdtype)) {
-                    VecR left = float_subexpr(data.left);
-                    VecR right = float_subexpr(data.right);
-                    VecR result =
-                        suggested_dst != nullptr ? suggested_dst->take().as<VecR>() : create_float_reg(sdtype);
-                    switch (data.op) {
-                    case ArithBinaryOp::Add: cc.fadd(result, left, right); break;
-                    case ArithBinaryOp::Sub: cc.fsub(result, left, right); break;
-                    case ArithBinaryOp::Mul: cc.fmul(result, left, right); break;
-                    case ArithBinaryOp::Div: cc.fdiv(result, left, right); break;
-                    case ArithBinaryOp::Min: cc.fminnm(result, left, right); break;
-                    case ArithBinaryOp::Max: cc.fmaxnm(result, left, right); break;
-                    case ArithBinaryOp::And: cc.and_(result.b8(), left.b8(), right.b8()); break;
-                    case ArithBinaryOp::Or: cc.orr(result.b8(), left.b8(), right.b8()); break;
-                    case ArithBinaryOp::Xor: cc.eor(result.b8(), left.b8(), right.b8()); break;
-                    case ArithBinaryOp::AndNot: cc.bic(result.b8(), right.b8(), left.b8()); break;
-                    default: messed_up("Unexpected ArithBinary %s in float context", show_arith_binary_op(data.op));
-                    }
-                    return result;
-                }
+    AnyR scalar_load(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Load>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        const ArgInfo &arg = args[data.addr.arg];
+        if (sdtype == ScalarDataType::I1) {
+            GpR result = cc.new_gp64();
+            GpR idx = get_or_insert_shifted_counter(6);
+            cc.ldr(result, mem_offset(arg.gp, idx, ScalarDataType::I64));
+            cc.lsr(result, result, counter);
+            cc.and_(result, result, 1);
+            return result.w();
+        }
+        AnyR result = create_scalar_reg(sdtype);
+        aja64::Mem mem = scalar_mem(data.addr, sdtype);
+        load(cc, result, mem, sdtype);
+        return result;
+    }
 
-                GpR left = int_subexpr(data.left);
-                GpR result = create_int_reg(sdtype);
-                auto sign_extend_i8_i16_left = [&]() {
-                    if (sdtype == ScalarDataType::I16) {
-                        cc.sxth(result, left);
-                        left = result;
-                    } else if (sdtype == ScalarDataType::I8) {
-                        cc.sxtb(result, left);
-                        left = result;
-                    }
-                };
-                auto sign_extend_i8_i16_left_in_place = [&]() {
-                    if (sdtype == ScalarDataType::I16) {
-                        cc.sxth(left, left);
-                    } else if (sdtype == ScalarDataType::I8) {
-                        cc.sxtb(left, left);
-                    }
-                };
-                auto mask_i8_i16_shift_right_into_result = [&](GpR &value) {
-                    if (sdtype == ScalarDataType::I16) {
-                        cc.and_(result, value, 15);
-                        value = result;
-                    } else if (sdtype == ScalarDataType::I8) {
-                        cc.and_(result, value, 7);
-                        value = result;
-                    }
-                };
-                if (SIMJIT_A64_ASMJIT_CONST_OPS && data.right->is(StepKind::Const)) {
-                    ConstData right_const = data.right->step_data<StepKind::Const>();
-                    auto imm = right_const.as_unsigned();
-                    if (aja64::Utils::is_add_sub_imm(imm) &&
-                        (data.op == ArithBinaryOp::Add || data.op == ArithBinaryOp::Sub)) {
-                        switch (data.op) {
-                        case ArithBinaryOp::Add:
-                            cc.add(result, left, imm);
-                            handle_i8_i16(result);
-                            break;
-                        case ArithBinaryOp::Sub:
-                            cc.sub(result, left, imm);
-                            handle_i8_i16(result);
-                            break;
-                        default: SIMJIT_UNREACHABLE();
-                        }
-                        return result;
-                    }
+    AnyR scalar_load_deinterleave(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::LoadDeinterleave>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        if (data.lane_count != 2 || data.lane >= data.lane_count || sdtype == ScalarDataType::I1) {
+            unsupported("Unsupported scalar load-deinterleave lane %u of %u", data.lane, data.lane_count);
+        }
+        AnyR result = create_scalar_reg(sdtype);
+        GpR addr = cc.new_gp64();
+        cc.add(addr, args[data.addr.arg].gp, counter, aja64::lsl(scalar_dtype_size_log2(sdtype) + 1));
+        if (data.lane != 0) { cc.add(addr, addr, size_t{data.lane} << scalar_dtype_size_log2(sdtype)); }
+        load(cc, result, aja64::ptr(addr), sdtype);
+        return result;
+    }
 
-                    auto logical_imm = canonical_logical_imm(sdtype, right_const);
-                    if (is_logical_imm(sdtype, logical_imm) &&
-                        (data.op == ArithBinaryOp::And || data.op == ArithBinaryOp::Or ||
-                         data.op == ArithBinaryOp::AndNot || data.op == ArithBinaryOp::Xor)) {
-                        switch (data.op) {
-                        case ArithBinaryOp::And: cc.and_(result, left, logical_imm); break;
-                        case ArithBinaryOp::Or: cc.orr(result, left, logical_imm); break;
-                        case ArithBinaryOp::AndNot:
-                            cc.mvn(result, left);
-                            cc.and_(result, result, logical_imm);
-                            break;
-                        case ArithBinaryOp::Xor: cc.eor(result, left, logical_imm); break;
-                        default: SIMJIT_UNREACHABLE();
-                        }
-                        return result;
-                    }
+    AnyR scalar_load_splat(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::LoadSplat>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        const ArgInfo &arg = args[data.addr.arg];
+        sdtype = sdtype == ScalarDataType::I1 ? ScalarDataType::I8 : sdtype;
+        AnyR result = create_scalar_reg(sdtype);
+        GpR base = arg.gp;
+        if (data.byte_offset != 0) {
+            base = cc.new_gp64();
+            cc.add(base, arg.gp, data.byte_offset);
+        }
+        load(cc, result, aja64::ptr(base), sdtype);
+        if (step->dtype == ScalarDataType::I1) { cc.and_(result.as<GpR>(), result.as<GpR>(), 1); }
+        return result;
+    }
 
-                    bool is_shift = imm != 0 && imm < scalar_dtype_bits(sdtype);
-                    if (is_shift &&
-                        (data.op == ArithBinaryOp::ShiftRightArith || data.op == ArithBinaryOp::ShiftLeftLogical ||
-                         data.op == ArithBinaryOp::ShiftRightLogical || data.op == ArithBinaryOp::RotateLeft ||
-                         data.op == ArithBinaryOp::RotateRight)) {
-                        switch (data.op) {
-                        case ArithBinaryOp::ShiftRightArith:
-                            sign_extend_i8_i16_left();
-                            cc.asr(result, left, imm);
-                            break;
-                        case ArithBinaryOp::ShiftRightLogical:
-                            if (sdtype == ScalarDataType::I16) {
-                                cc.uxth(result, left);
-                                left = result;
-                            }
-                            if (sdtype == ScalarDataType::I8) {
-                                cc.uxtb(result, left);
-                                left = result;
-                            }
-                            cc.lsr(result, left, imm);
-                            handle_i8_i16(result);
-                            break;
-                        case ArithBinaryOp::ShiftLeftLogical:
-                            cc.lsl(result, left, imm);
-                            handle_i8_i16(result);
-                            break;
-                        case ArithBinaryOp::RotateLeft: cc.ror(result, left, scalar_dtype_bits(sdtype) - imm); break;
-                        case ArithBinaryOp::RotateRight: cc.ror(result, left, imm); break;
-                        default: SIMJIT_UNREACHABLE();
-                        }
-                        return result;
-                    }
-                }
+    AnyR scalar_gather(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Gather>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        const ArgInfo &arg = args[data.data];
+        GpR idx = int_subexpr(data.idx);
+        AnyR result = create_scalar_reg(sdtype);
+        aja64::Mem mem = mem_offset(arg.gp, idx, sdtype);
+        load(cc, result, mem, sdtype);
+        return result;
+    }
 
-                GpR right = int_subexpr(data.right);
+    AnyR scalar_store(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Store>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        const ArgInfo &arg = args[data.addr.arg];
+        if (sdtype == ScalarDataType::I1) {
+            GpR what = int_subexpr(data.what);
+            GpR idx = get_or_insert_shifted_counter(6);
+            GpR x = cc.new_gp64();
+            cc.ldr(x, mem_offset(arg.gp, idx, ScalarDataType::I64));
+            GpR bit = cc.new_gp64();
+            cc.mov(bit, 1);
+            cc.lsl(bit, bit, counter);
+            cc.bic(x, x, bit);
+            cc.lsl(bit, what.x(), counter);
+            cc.orr(x, x, bit);
+            cc.str(x, mem_offset(arg.gp, idx, ScalarDataType::I64));
+            return {};
+        }
+        AnyR what = subexpr(data.what);
+        aja64::Mem mem = scalar_mem(data.addr, sdtype);
+        store(cc, what, mem, sdtype);
+        return {};
+    }
+
+    AnyR scalar_store_interleave(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::StoreInterleave>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        aj::Label skip_label{};
+        if (data.cond != nullptr) {
+            GpR cond = int_subexpr(data.cond);
+            skip_label = cc.new_anonymous_label("skip");
+            cc.cbz(cond, skip_label);
+        }
+        AnyR even = subexpr(data.even);
+        AnyR odd = subexpr(data.odd);
+        SIMJIT_ASSERT(data.dst.offset == 0);
+        aja64::Mem mem = row_address(data.dst, scalar_dtype_size_log2(sdtype), 1, 2, data.cond == nullptr);
+        switch (sdtype) {
+        case ScalarDataType::F32:
+        case ScalarDataType::F64: cc.stp(even.as<VecR>(), odd.as<VecR>(), mem); break;
+        case ScalarDataType::I32:
+        case ScalarDataType::I64: cc.stp(even.as<GpR>(), odd.as<GpR>(), mem); break;
+        case ScalarDataType::I8:
+        case ScalarDataType::I16: {
+            GpR tmp = cc.new_gp32();
+            cc.mov(tmp, even.as<GpR>());
+            size_t bits = scalar_dtype_bits(sdtype);
+            cc.bfi(tmp, odd.as<GpR>(), bits, bits);
+            if (sdtype == ScalarDataType::I8) {
+                cc.strh(tmp, mem);
+            } else {
+                cc.str(tmp, mem);
+            }
+            break;
+        }
+        case ScalarDataType::I1:
+        case ScalarDataType::I128: messed_up("...");
+        }
+        if (skip_label.is_valid()) cc.bind(skip_label);
+        return {};
+    }
+
+    AnyR scalar_arith_binary(const Step *step, SuggestedReg *suggested_dst) {
+        auto &data = step->step_data<StepKind::ArithBinary>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        auto handle_i8_i16 = [&](const GpR &result) {
+            if (sdtype == ScalarDataType::I16) {
+                cc.sxth(result, result);
+            } else if (sdtype == ScalarDataType::I8) {
+                cc.sxtb(result, result);
+            }
+        };
+
+        if (is_float_dtype(sdtype)) {
+            VecR left = float_subexpr(data.left);
+            VecR right = float_subexpr(data.right);
+            VecR result = suggested_dst != nullptr ? suggested_dst->take().as<VecR>() : create_float_reg(sdtype);
+            switch (data.op) {
+            case ArithBinaryOp::Add: cc.fadd(result, left, right); break;
+            case ArithBinaryOp::Sub: cc.fsub(result, left, right); break;
+            case ArithBinaryOp::Mul: cc.fmul(result, left, right); break;
+            case ArithBinaryOp::Div: cc.fdiv(result, left, right); break;
+            case ArithBinaryOp::Min: cc.fminnm(result, left, right); break;
+            case ArithBinaryOp::Max: cc.fmaxnm(result, left, right); break;
+            case ArithBinaryOp::And: cc.and_(result.b8(), left.b8(), right.b8()); break;
+            case ArithBinaryOp::Or: cc.orr(result.b8(), left.b8(), right.b8()); break;
+            case ArithBinaryOp::Xor: cc.eor(result.b8(), left.b8(), right.b8()); break;
+            case ArithBinaryOp::AndNot: cc.bic(result.b8(), right.b8(), left.b8()); break;
+            default: messed_up("Unexpected ArithBinary %s in float context", show_arith_binary_op(data.op));
+            }
+            return result;
+        }
+
+        GpR left = int_subexpr(data.left);
+        GpR result = create_int_reg(sdtype);
+        auto sign_extend_i8_i16_left = [&]() {
+            if (sdtype == ScalarDataType::I16) {
+                cc.sxth(result, left);
+                left = result;
+            } else if (sdtype == ScalarDataType::I8) {
+                cc.sxtb(result, left);
+                left = result;
+            }
+        };
+        auto sign_extend_i8_i16_left_in_place = [&]() {
+            if (sdtype == ScalarDataType::I16) {
+                cc.sxth(left, left);
+            } else if (sdtype == ScalarDataType::I8) {
+                cc.sxtb(left, left);
+            }
+        };
+        auto mask_i8_i16_shift_right_into_result = [&](GpR &value) {
+            if (sdtype == ScalarDataType::I16) {
+                cc.and_(result, value, 15);
+                value = result;
+            } else if (sdtype == ScalarDataType::I8) {
+                cc.and_(result, value, 7);
+                value = result;
+            }
+        };
+        if (SIMJIT_A64_ASMJIT_CONST_OPS && data.right->is(StepKind::Const)) {
+            ConstData right_const = data.right->step_data<StepKind::Const>();
+            auto imm = right_const.as_unsigned();
+            if (aja64::Utils::is_add_sub_imm(imm) && (data.op == ArithBinaryOp::Add || data.op == ArithBinaryOp::Sub)) {
                 switch (data.op) {
                 case ArithBinaryOp::Add:
-                    cc.add(result, left, right);
+                    cc.add(result, left, imm);
                     handle_i8_i16(result);
                     break;
                 case ArithBinaryOp::Sub:
-                    cc.sub(result, left, right);
+                    cc.sub(result, left, imm);
                     handle_i8_i16(result);
                     break;
-                case ArithBinaryOp::Mul:
-                    cc.mul(result, left, right);
-                    handle_i8_i16(result);
+                default: SIMJIT_UNREACHABLE();
+                }
+                return result;
+            }
+
+            auto logical_imm = canonical_logical_imm(sdtype, right_const);
+            if (is_logical_imm(sdtype, logical_imm) &&
+                (data.op == ArithBinaryOp::And || data.op == ArithBinaryOp::Or || data.op == ArithBinaryOp::AndNot ||
+                 data.op == ArithBinaryOp::Xor)) {
+                switch (data.op) {
+                case ArithBinaryOp::And: cc.and_(result, left, logical_imm); break;
+                case ArithBinaryOp::Or: cc.orr(result, left, logical_imm); break;
+                case ArithBinaryOp::AndNot:
+                    cc.mvn(result, left);
+                    cc.and_(result, result, logical_imm);
                     break;
-                case ArithBinaryOp::Mul64SE: cc.smull(result, left.w(), right.w()); break;
-                case ArithBinaryOp::Mul64ZE: cc.umull(result, left.w(), right.w()); break;
-                case ArithBinaryOp::Div: cc.sdiv(result, left, right); break;
-                case ArithBinaryOp::UDiv: cc.udiv(result, left, right); break;
-                case ArithBinaryOp::Mod:
-                    cc.sdiv(result, left, right);
-                    cc.msub(result, result, right, left);
-                    break;
-                case ArithBinaryOp::UMod:
-                    cc.udiv(result, left, right);
-                    cc.msub(result, result, right, left);
-                    break;
-                case ArithBinaryOp::Min:
-                    cc.cmp(left, right);
-                    cc.csel(result, left, right, aja64::CondCode::kLT);
-                    break;
-                case ArithBinaryOp::Max:
-                    cc.cmp(left, right);
-                    cc.csel(result, left, right, aja64::CondCode::kGT);
-                    break;
-                case ArithBinaryOp::UMin:
-                    if (sdtype == ScalarDataType::I8 || sdtype == ScalarDataType::I16) {
-                        GpR cmp_left = zero_extend_small_int_for_unsigned_cmp(left, sdtype);
-                        GpR cmp_right = zero_extend_small_int_for_unsigned_cmp(right, sdtype);
-                        cc.cmp(cmp_left, cmp_right);
-                    } else {
-                        cc.cmp(left, right);
-                    }
-                    cc.csel(result, left, right, aja64::CondCode::kLO);
-                    break;
-                case ArithBinaryOp::UMax:
-                    if (sdtype == ScalarDataType::I8 || sdtype == ScalarDataType::I16) {
-                        GpR cmp_left = zero_extend_small_int_for_unsigned_cmp(left, sdtype);
-                        GpR cmp_right = zero_extend_small_int_for_unsigned_cmp(right, sdtype);
-                        cc.cmp(cmp_left, cmp_right);
-                    } else {
-                        cc.cmp(left, right);
-                    }
-                    cc.csel(result, left, right, aja64::CondCode::kHI);
-                    break;
-                case ArithBinaryOp::And: cc.and_(result, left, right); break;
-                case ArithBinaryOp::Or: cc.orr(result, left, right); break;
-                case ArithBinaryOp::Xor: cc.eor(result, left, right); break;
-                case ArithBinaryOp::AndNot: cc.bic(result, right, left); break;
+                case ArithBinaryOp::Xor: cc.eor(result, left, logical_imm); break;
+                default: SIMJIT_UNREACHABLE();
+                }
+                return result;
+            }
+
+            bool is_shift = imm != 0 && imm < scalar_dtype_bits(sdtype);
+            if (is_shift && (data.op == ArithBinaryOp::ShiftRightArith || data.op == ArithBinaryOp::ShiftLeftLogical ||
+                             data.op == ArithBinaryOp::ShiftRightLogical || data.op == ArithBinaryOp::RotateLeft ||
+                             data.op == ArithBinaryOp::RotateRight)) {
+                switch (data.op) {
                 case ArithBinaryOp::ShiftRightArith:
-                    mask_i8_i16_shift_right_into_result(right);
-                    sign_extend_i8_i16_left_in_place();
-                    cc.asr(result, left, right);
+                    sign_extend_i8_i16_left();
+                    cc.asr(result, left, imm);
                     break;
                 case ArithBinaryOp::ShiftRightLogical:
-                    mask_i8_i16_shift_right_into_result(right);
                     if (sdtype == ScalarDataType::I16) {
-                        if (refcounts[data.left->id] <= 1) {
-                            cc.uxth(left, left);
-                        } else {
-                            GpR zero_left = create_int_reg(sdtype);
-                            cc.uxth(zero_left, left);
-                            left = zero_left;
-                        }
-                    } else if (sdtype == ScalarDataType::I8) {
-                        if (refcounts[data.left->id] <= 1) {
-                            cc.uxtb(left, left);
-                        } else {
-                            GpR zero_left = create_int_reg(sdtype);
-                            cc.uxtb(zero_left, left);
-                            left = zero_left;
-                        }
+                        cc.uxth(result, left);
+                        left = result;
                     }
-                    cc.lsr(result, left, right);
+                    if (sdtype == ScalarDataType::I8) {
+                        cc.uxtb(result, left);
+                        left = result;
+                    }
+                    cc.lsr(result, left, imm);
                     handle_i8_i16(result);
                     break;
                 case ArithBinaryOp::ShiftLeftLogical:
-                    mask_i8_i16_shift_right_into_result(right);
-                    cc.lsl(result, left, right);
+                    cc.lsl(result, left, imm);
                     handle_i8_i16(result);
                     break;
-                case ArithBinaryOp::RotateLeft: {
-                    mask_i8_i16_shift_right_into_result(right);
-                    cc.neg(result, right);
-                    cc.ror(result, left, result);
-                    break;
+                case ArithBinaryOp::RotateLeft: cc.ror(result, left, scalar_dtype_bits(sdtype) - imm); break;
+                case ArithBinaryOp::RotateRight: cc.ror(result, left, imm); break;
+                default: SIMJIT_UNREACHABLE();
                 }
-                case ArithBinaryOp::RotateRight:
-                    mask_i8_i16_shift_right_into_result(right);
-                    cc.ror(result, left, right);
-                    break;
-                }
-
                 return result;
             }
-            SIMJIT_MATCH (StepKind::FunnelShift) {
-                GpR left = int_subexpr(data.left);
-                GpR right = int_subexpr(data.right);
-                GpR result = create_int_reg(sdtype);
-                uint64_t bits = scalar_dtype_bits(sdtype);
+        }
 
-                if (SIMJIT_A64_ASMJIT_CONST_OPS && data.amount->is(StepKind::Const)) {
-                    uint64_t imm = data.amount->step_data<StepKind::Const>().as_unsigned();
-                    if (sdtype == ScalarDataType::I64) {
-                        GpR tmp = cc.new_gp64();
-                        if (data.kind == FunnelShiftKind::Left) {
-                            cc.lsl(result, left, imm);
-                            cc.lsr(tmp, right, bits - imm);
-                        } else {
-                            cc.lsr(result, right, imm);
-                            cc.lsl(tmp, left, bits - imm);
-                        }
-                        cc.orr(result, result, tmp);
-                        return result;
-                    }
-                    if (sdtype == ScalarDataType::I32) {
-                        GpR concat = cc.new_gp64();
-                        cc.mov(concat.w(), right);
-                        cc.orr(concat.x(), concat.x(), left.x(), aja64::lsl(32));
-                        cc.lsr(result.x(), concat.x(), data.kind == FunnelShiftKind::Left ? bits - imm : imm);
-                        return result;
-                    }
-                    GpR concat = cc.new_gp32();
-                    cc.and_(concat, right.w(), 0xffff);
-                    cc.orr(concat, concat, left.w(), aja64::lsl(16));
-                    cc.lsr(result, concat, data.kind == FunnelShiftKind::Left ? bits - imm : imm);
-                    cc.sxth(result, result);
-                    return result;
+        GpR right = int_subexpr(data.right);
+        switch (data.op) {
+        case ArithBinaryOp::Add:
+            cc.add(result, left, right);
+            handle_i8_i16(result);
+            break;
+        case ArithBinaryOp::Sub:
+            cc.sub(result, left, right);
+            handle_i8_i16(result);
+            break;
+        case ArithBinaryOp::Mul:
+            cc.mul(result, left, right);
+            handle_i8_i16(result);
+            break;
+        case ArithBinaryOp::Mul64SE: cc.smull(result, left.w(), right.w()); break;
+        case ArithBinaryOp::Mul64ZE: cc.umull(result, left.w(), right.w()); break;
+        case ArithBinaryOp::Div: cc.sdiv(result, left, right); break;
+        case ArithBinaryOp::UDiv: cc.udiv(result, left, right); break;
+        case ArithBinaryOp::Mod:
+            cc.sdiv(result, left, right);
+            cc.msub(result, result, right, left);
+            break;
+        case ArithBinaryOp::UMod:
+            cc.udiv(result, left, right);
+            cc.msub(result, result, right, left);
+            break;
+        case ArithBinaryOp::Min:
+            cc.cmp(left, right);
+            cc.csel(result, left, right, aja64::CondCode::kLT);
+            break;
+        case ArithBinaryOp::Max:
+            cc.cmp(left, right);
+            cc.csel(result, left, right, aja64::CondCode::kGT);
+            break;
+        case ArithBinaryOp::UMin:
+            if (sdtype == ScalarDataType::I8 || sdtype == ScalarDataType::I16) {
+                GpR cmp_left = zero_extend_small_int_for_unsigned_cmp(left, sdtype);
+                GpR cmp_right = zero_extend_small_int_for_unsigned_cmp(right, sdtype);
+                cc.cmp(cmp_left, cmp_right);
+            } else {
+                cc.cmp(left, right);
+            }
+            cc.csel(result, left, right, aja64::CondCode::kLO);
+            break;
+        case ArithBinaryOp::UMax:
+            if (sdtype == ScalarDataType::I8 || sdtype == ScalarDataType::I16) {
+                GpR cmp_left = zero_extend_small_int_for_unsigned_cmp(left, sdtype);
+                GpR cmp_right = zero_extend_small_int_for_unsigned_cmp(right, sdtype);
+                cc.cmp(cmp_left, cmp_right);
+            } else {
+                cc.cmp(left, right);
+            }
+            cc.csel(result, left, right, aja64::CondCode::kHI);
+            break;
+        case ArithBinaryOp::And: cc.and_(result, left, right); break;
+        case ArithBinaryOp::Or: cc.orr(result, left, right); break;
+        case ArithBinaryOp::Xor: cc.eor(result, left, right); break;
+        case ArithBinaryOp::AndNot: cc.bic(result, right, left); break;
+        case ArithBinaryOp::ShiftRightArith:
+            mask_i8_i16_shift_right_into_result(right);
+            sign_extend_i8_i16_left_in_place();
+            cc.asr(result, left, right);
+            break;
+        case ArithBinaryOp::ShiftRightLogical:
+            mask_i8_i16_shift_right_into_result(right);
+            if (sdtype == ScalarDataType::I16) {
+                if (refcounts[data.left->id] <= 1) {
+                    cc.uxth(left, left);
+                } else {
+                    GpR zero_left = create_int_reg(sdtype);
+                    cc.uxth(zero_left, left);
+                    left = zero_left;
                 }
+            } else if (sdtype == ScalarDataType::I8) {
+                if (refcounts[data.left->id] <= 1) {
+                    cc.uxtb(left, left);
+                } else {
+                    GpR zero_left = create_int_reg(sdtype);
+                    cc.uxtb(zero_left, left);
+                    left = zero_left;
+                }
+            }
+            cc.lsr(result, left, right);
+            handle_i8_i16(result);
+            break;
+        case ArithBinaryOp::ShiftLeftLogical:
+            mask_i8_i16_shift_right_into_result(right);
+            cc.lsl(result, left, right);
+            handle_i8_i16(result);
+            break;
+        case ArithBinaryOp::RotateLeft: {
+            mask_i8_i16_shift_right_into_result(right);
+            cc.neg(result, right);
+            cc.ror(result, left, result);
+            break;
+        }
+        case ArithBinaryOp::RotateRight:
+            mask_i8_i16_shift_right_into_result(right);
+            cc.ror(result, left, right);
+            break;
+        }
 
-                GpR amount = int_subexpr(data.amount);
-                if (sdtype == ScalarDataType::I64) {
-                    GpR masked = cc.new_gp64();
-                    cc.and_(masked, amount, bits - 1);
-                    GpR tmp = cc.new_gp64();
-                    if (data.kind == FunnelShiftKind::Left) {
-                        cc.lsl(result, left, masked);
-                        cc.mov(tmp, 63);
-                        cc.sub(tmp, tmp, masked);
-                        cc.lsr(tmp, right, tmp);
-                        cc.lsr(tmp, tmp, 1);
-                    } else {
-                        cc.lsr(result, right, masked);
-                        cc.mov(tmp, 63);
-                        cc.sub(tmp, tmp, masked);
-                        cc.lsl(tmp, left, tmp);
-                        cc.lsl(tmp, tmp, 1);
-                    }
-                    cc.orr(result, result, tmp);
-                    return result;
-                }
-                if (sdtype == ScalarDataType::I32) {
-                    GpR masked = cc.new_gp64();
-                    cc.mov(masked.w(), amount);
-                    cc.and_(masked, masked, bits - 1);
-                    GpR concat = cc.new_gp64();
-                    cc.mov(concat.w(), right);
-                    cc.orr(concat.x(), concat.x(), left.x(), aja64::lsl(32));
-                    if (data.kind == FunnelShiftKind::Left) {
-                        GpR inv = cc.new_gp64();
-                        cc.mov(inv, bits);
-                        cc.sub(inv, inv, masked);
-                        cc.lsr(result.x(), concat.x(), inv);
-                    } else {
-                        cc.lsr(result.x(), concat.x(), masked);
-                    }
-                    return result;
-                }
-                GpR masked = cc.new_gp32();
-                cc.and_(masked, amount.w(), bits - 1);
-                GpR concat = cc.new_gp32();
-                cc.and_(concat, right.w(), 0xffff);
-                cc.orr(concat, concat, left.w(), aja64::lsl(16));
+        return result;
+    }
+
+    AnyR scalar_funnel_shift(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::FunnelShift>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        GpR left = int_subexpr(data.left);
+        GpR right = int_subexpr(data.right);
+        GpR result = create_int_reg(sdtype);
+        uint64_t bits = scalar_dtype_bits(sdtype);
+
+        if (SIMJIT_A64_ASMJIT_CONST_OPS && data.amount->is(StepKind::Const)) {
+            uint64_t imm = data.amount->step_data<StepKind::Const>().as_unsigned();
+            if (sdtype == ScalarDataType::I64) {
+                GpR tmp = cc.new_gp64();
                 if (data.kind == FunnelShiftKind::Left) {
-                    GpR inv = cc.new_gp32();
-                    cc.mov(inv, bits);
-                    cc.sub(inv, inv, masked);
-                    cc.lsr(result, concat, inv);
+                    cc.lsl(result, left, imm);
+                    cc.lsr(tmp, right, bits - imm);
                 } else {
-                    cc.lsr(result, concat, masked);
+                    cc.lsr(result, right, imm);
+                    cc.lsl(tmp, left, bits - imm);
                 }
+                cc.orr(result, result, tmp);
+                return result;
+            }
+            if (sdtype == ScalarDataType::I32) {
+                GpR concat = cc.new_gp64();
+                cc.mov(concat.w(), right);
+                cc.orr(concat.x(), concat.x(), left.x(), aja64::lsl(32));
+                cc.lsr(result.x(), concat.x(), data.kind == FunnelShiftKind::Left ? bits - imm : imm);
+                return result;
+            }
+            GpR concat = cc.new_gp32();
+            cc.and_(concat, right.w(), 0xffff);
+            cc.orr(concat, concat, left.w(), aja64::lsl(16));
+            cc.lsr(result, concat, data.kind == FunnelShiftKind::Left ? bits - imm : imm);
+            cc.sxth(result, result);
+            return result;
+        }
+
+        GpR amount = int_subexpr(data.amount);
+        if (sdtype == ScalarDataType::I64) {
+            GpR masked = cc.new_gp64();
+            cc.and_(masked, amount, bits - 1);
+            GpR tmp = cc.new_gp64();
+            if (data.kind == FunnelShiftKind::Left) {
+                cc.lsl(result, left, masked);
+                cc.mov(tmp, 63);
+                cc.sub(tmp, tmp, masked);
+                cc.lsr(tmp, right, tmp);
+                cc.lsr(tmp, tmp, 1);
+            } else {
+                cc.lsr(result, right, masked);
+                cc.mov(tmp, 63);
+                cc.sub(tmp, tmp, masked);
+                cc.lsl(tmp, left, tmp);
+                cc.lsl(tmp, tmp, 1);
+            }
+            cc.orr(result, result, tmp);
+            return result;
+        }
+        if (sdtype == ScalarDataType::I32) {
+            GpR masked = cc.new_gp64();
+            cc.mov(masked.w(), amount);
+            cc.and_(masked, masked, bits - 1);
+            GpR concat = cc.new_gp64();
+            cc.mov(concat.w(), right);
+            cc.orr(concat.x(), concat.x(), left.x(), aja64::lsl(32));
+            if (data.kind == FunnelShiftKind::Left) {
+                GpR inv = cc.new_gp64();
+                cc.mov(inv, bits);
+                cc.sub(inv, inv, masked);
+                cc.lsr(result.x(), concat.x(), inv);
+            } else {
+                cc.lsr(result.x(), concat.x(), masked);
+            }
+            return result;
+        }
+        GpR masked = cc.new_gp32();
+        cc.and_(masked, amount.w(), bits - 1);
+        GpR concat = cc.new_gp32();
+        cc.and_(concat, right.w(), 0xffff);
+        cc.orr(concat, concat, left.w(), aja64::lsl(16));
+        if (data.kind == FunnelShiftKind::Left) {
+            GpR inv = cc.new_gp32();
+            cc.mov(inv, bits);
+            cc.sub(inv, inv, masked);
+            cc.lsr(result, concat, inv);
+        } else {
+            cc.lsr(result, concat, masked);
+        }
+        cc.sxth(result, result);
+        return result;
+    }
+
+    AnyR scalar_const_div(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::ConstDiv>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        GpR numerator = int_subexpr(data.numerator);
+        GpR result = create_int_reg(sdtype);
+        emit_scalar_const_div(data, sdtype, result, numerator);
+        return result;
+    }
+
+    AnyR scalar_i128_div(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::I128Div>();
+        if (step->dtype != ScalarDataType::I64 || data.partner == nullptr || data.partner->kind != StepKind::I128Div ||
+            data.partner->dtype != ScalarDataType::I64) {
+            messed_up("malformed scalar i128 division");
+        }
+        GpR left_low = int_subexpr(data.left_low);
+        GpR left_high = int_subexpr(data.left_high);
+        GpR right_low = int_subexpr(data.right_low);
+        GpR right_high = int_subexpr(data.right_high);
+        GpR low = cc.new_gp64();
+        GpR high = cc.new_gp64();
+        GpR target = cc.new_gp64();
+        cc.mov(target, (uint64_t)i128_div_helper_address(data.op));
+        aj::InvokeNode *invoke = nullptr;
+        cc.invoke(aj::Out(invoke), target,
+                  aj::FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>());
+        invoke->set_arg(0, left_low);
+        invoke->set_arg(1, left_high);
+        invoke->set_arg(2, right_low);
+        invoke->set_arg(3, right_high);
+        invoke->set_ret(0, low);
+        cc.mov(high, aja64::x1);
+        step_map[data.high_word ? data.partner->id : step->id] = low;
+        step_map[data.high_word ? step->id : data.partner->id] = high;
+        return data.high_word ? high : low;
+    }
+
+    AnyR scalar_fma(const Step *step, SuggestedReg *suggested_dst) {
+        auto &data = step->step_data<StepKind::FMA>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        VecR x1 = float_subexpr(data.x1);
+        VecR x2 = float_subexpr(data.x2);
+        VecR x3 = float_subexpr(data.x3);
+        VecR result = suggested_dst != nullptr ? suggested_dst->take().as<VecR>() : create_float_reg(sdtype);
+        // AArch64 FMSUB is addend - product, while FNMSUB is product - addend.
+        switch (data.kind) {
+        case FmaKind::FMA: cc.fmadd(result, x1, x2, x3); break;
+        case FmaKind::FMS: cc.fnmsub(result, x1, x2, x3); break;
+        case FmaKind::FNMA: cc.fmsub(result, x1, x2, x3); break;
+        case FmaKind::FNMS: cc.fnmadd(result, x1, x2, x3); break;
+        }
+        return result;
+    }
+
+    AnyR scalar_arith_unary(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::ArithUnary>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        if (is_float_dtype(sdtype)) {
+            VecR arg = float_subexpr(data.arg);
+            VecR result = create_float_reg(sdtype);
+            switch (data.op) {
+            case ArithUnaryOp::Lzcnt:
+            case ArithUnaryOp::Tzcnt:
+            case ArithUnaryOp::Popcount:
+                messed_up("Unexpected ArithUnary %s in float context", show_arith_unary_op(data.op));
+            case ArithUnaryOp::Abs: cc.fabs(result, arg); break;
+            case ArithUnaryOp::Not: cc.mvn(result.b8(), arg.b8()); break;
+            case ArithUnaryOp::Negate: cc.fneg(result, arg); break;
+            case ArithUnaryOp::RoundNearest: cc.frintn(result, arg); break;
+            case ArithUnaryOp::RoundDown: cc.frintm(result, arg); break;
+            case ArithUnaryOp::RoundUp: cc.frintp(result, arg); break;
+            case ArithUnaryOp::RoundTruncate: cc.frintz(result, arg); break;
+            case ArithUnaryOp::Rcp: {
+                cc.frecpe(result, arg);
+                VecR tmp = create_float_reg(sdtype);
+                // 1 NR
+                cc.frecps(tmp, arg, result);
+                cc.fmul(result, result, tmp);
+                // 2 NR
+                cc.frecps(tmp, arg, result);
+                cc.fmul(result, result, tmp);
+                if (sdtype == ScalarDataType::F64) {
+                    // 3 NR
+                    cc.frecps(tmp, arg, result);
+                    cc.fmul(result, result, tmp);
+                }
+                break;
+            }
+            case ArithUnaryOp::Sqrt: cc.fsqrt(result, arg); break;
+            case ArithUnaryOp::Rsqrt: {
+                // Two NR iterations for F32 and three for F64 stay within the 3 ULP runtime comparison
+                // tolerance of the division-based 1/sqrt result; bit-exact match is not expected.
+                cc.frsqrte(result, arg);
+                VecR tmp = create_float_reg(sdtype);
+                // 1 NR
+                cc.fmul(tmp, result, result);
+                cc.frsqrts(tmp, arg, tmp);
+                cc.fmul(result, result, tmp);
+                // 2 NR
+                cc.fmul(tmp, result, result);
+                cc.frsqrts(tmp, arg, tmp);
+                cc.fmul(result, result, tmp);
+                if (sdtype == ScalarDataType::F64) {
+                    // 3 NR
+                    cc.fmul(tmp, result, result);
+                    cc.frsqrts(tmp, arg, tmp);
+                    cc.fmul(result, result, tmp);
+                }
+                break;
+            }
+            }
+            return result;
+        }
+
+        GpR arg = int_subexpr(data.arg);
+        GpR result = create_int_reg(sdtype);
+        auto handle_i8_i16 = [&]() {
+            if (sdtype == ScalarDataType::I16) {
                 cc.sxth(result, result);
-                return result;
+            } else if (sdtype == ScalarDataType::I8) {
+                cc.sxtb(result, result);
             }
-            SIMJIT_MATCH (StepKind::ConstDiv) {
-                GpR numerator = int_subexpr(data.numerator);
-                GpR result = create_int_reg(sdtype);
-                emit_scalar_const_div(data, sdtype, result, numerator);
-                return result;
+        };
+        switch (data.op) {
+        case ArithUnaryOp::Not: cc.mvn(result, arg); break;
+        case ArithUnaryOp::Negate:
+            cc.neg(result, arg);
+            handle_i8_i16();
+            break;
+        case ArithUnaryOp::Abs:
+            cc.cmp(arg, 0);
+            cc.csneg(result, arg, arg, aja64::CondCode::kGE);
+            handle_i8_i16();
+            break;
+        case ArithUnaryOp::Lzcnt:
+            if (sdtype == ScalarDataType::I8) {
+                cc.uxtb(result, arg);
+                arg = result;
             }
-            SIMJIT_MATCH (StepKind::I128Div) {
-                if (step->dtype != ScalarDataType::I64 || data.partner == nullptr ||
-                    data.partner->kind != StepKind::I128Div || data.partner->dtype != ScalarDataType::I64) {
-                    messed_up("malformed scalar i128 division");
-                }
-                GpR left_low = int_subexpr(data.left_low);
-                GpR left_high = int_subexpr(data.left_high);
-                GpR right_low = int_subexpr(data.right_low);
-                GpR right_high = int_subexpr(data.right_high);
-                GpR low = cc.new_gp64();
-                GpR high = cc.new_gp64();
-                GpR target = cc.new_gp64();
-                cc.mov(target, (uint64_t)i128_div_helper_address(data.op));
-                aj::InvokeNode *invoke = nullptr;
-                cc.invoke(aj::Out(invoke), target,
-                          aj::FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>());
-                invoke->set_arg(0, left_low);
-                invoke->set_arg(1, left_high);
-                invoke->set_arg(2, right_low);
-                invoke->set_arg(3, right_high);
-                invoke->set_ret(0, low);
-                cc.mov(high, aja64::x1);
-                step_map[data.high_word ? data.partner->id : step->id] = low;
-                step_map[data.high_word ? step->id : data.partner->id] = high;
-                return data.high_word ? high : low;
+            if (sdtype == ScalarDataType::I16) {
+                cc.uxth(result, arg);
+                arg = result;
             }
-            SIMJIT_MATCH (StepKind::FMA) {
-                VecR x1 = float_subexpr(data.x1);
-                VecR x2 = float_subexpr(data.x2);
-                VecR x3 = float_subexpr(data.x3);
-                VecR result = suggested_dst != nullptr ? suggested_dst->take().as<VecR>() : create_float_reg(sdtype);
-                // AArch64 FMSUB is addend - product, while FNMSUB is product - addend.
-                switch (data.kind) {
-                case FmaKind::FMA: cc.fmadd(result, x1, x2, x3); break;
-                case FmaKind::FMS: cc.fnmsub(result, x1, x2, x3); break;
-                case FmaKind::FNMA: cc.fmsub(result, x1, x2, x3); break;
-                case FmaKind::FNMS: cc.fnmadd(result, x1, x2, x3); break;
-                }
-                return result;
+            cc.clz(result, arg);
+            if (sdtype == ScalarDataType::I8) { cc.sub(result, result, 24); }
+            if (sdtype == ScalarDataType::I16) { cc.sub(result, result, 16); }
+            break;
+        case ArithUnaryOp::Tzcnt:
+            if (sdtype == ScalarDataType::I8) {
+                cc.uxtb(result, arg);
+                cc.orr(result, result, 0x100);
+                cc.rbit(result.r32(), result.r32());
+                cc.clz(result.r32(), result.r32());
+            } else if (sdtype == ScalarDataType::I16) {
+                cc.uxth(result, arg);
+                cc.orr(result, result, 0x10000);
+                cc.rbit(result.r32(), result.r32());
+                cc.clz(result.r32(), result.r32());
+            } else {
+                cc.rbit(result, arg);
+                cc.clz(result, result);
             }
-            SIMJIT_MATCH (StepKind::ArithUnary) {
-                if (is_float_dtype(sdtype)) {
-                    VecR arg = float_subexpr(data.arg);
-                    VecR result = create_float_reg(sdtype);
-                    switch (data.op) {
-                    case ArithUnaryOp::Lzcnt:
-                    case ArithUnaryOp::Tzcnt:
-                    case ArithUnaryOp::Popcount:
-                        messed_up("Unexpected ArithUnary %s in float context", show_arith_unary_op(data.op));
-                    case ArithUnaryOp::Abs: cc.fabs(result, arg); break;
-                    case ArithUnaryOp::Not: cc.mvn(result.b8(), arg.b8()); break;
-                    case ArithUnaryOp::Negate: cc.fneg(result, arg); break;
-                    case ArithUnaryOp::RoundNearest: cc.frintn(result, arg); break;
-                    case ArithUnaryOp::RoundDown: cc.frintm(result, arg); break;
-                    case ArithUnaryOp::RoundUp: cc.frintp(result, arg); break;
-                    case ArithUnaryOp::RoundTruncate: cc.frintz(result, arg); break;
-                    case ArithUnaryOp::Rcp: {
-                        cc.frecpe(result, arg);
-                        VecR tmp = create_float_reg(sdtype);
-                        // 1 NR
-                        cc.frecps(tmp, arg, result);
-                        cc.fmul(result, result, tmp);
-                        // 2 NR
-                        cc.frecps(tmp, arg, result);
-                        cc.fmul(result, result, tmp);
-                        if (sdtype == ScalarDataType::F64) {
-                            // 3 NR
-                            cc.frecps(tmp, arg, result);
-                            cc.fmul(result, result, tmp);
-                        }
-                        break;
+            break;
+        case ArithUnaryOp::Popcount: {
+            VecR vec = sdtype == ScalarDataType::I64 ? cc.new_vec128().d() : cc.new_vec128().s();
+            // popcount is NEON only
+            if (sdtype == ScalarDataType::I8) {
+                cc.uxtb(result, arg);
+                arg = result;
+            }
+            if (sdtype == ScalarDataType::I16) {
+                cc.uxth(result, arg);
+                arg = result;
+            }
+            cc.fmov(vec, arg);
+            cc.cnt(vec.b8(), vec.b8());
+            cc.addv(vec.b(), vec.b8());
+            cc.fmov(result, vec);
+        } break;
+        case ArithUnaryOp::RoundNearest:
+        case ArithUnaryOp::RoundDown:
+        case ArithUnaryOp::RoundUp:
+        case ArithUnaryOp::RoundTruncate:
+        case ArithUnaryOp::Rcp:
+        case ArithUnaryOp::Sqrt:
+        case ArithUnaryOp::Rsqrt: messed_up("Unexpected ArithUnary %s in int context", show_arith_unary_op(data.op));
+        }
+        return result;
+    }
+
+    AnyR scalar_int_cast(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::IntCast>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        GpR result = create_int_reg(sdtype);
+        ScalarDataType from = data.arg->dtype.as_scalar();
+        ScalarDataType to = step->dtype.as_scalar();
+        bool is_sext = data.kind == IntCastKind::Sext;
+        GpR arg = int_subexpr(data.arg);
+
+        if (scalar_dtype_size(from) > scalar_dtype_size(to)) {
+            SIMJIT_ASSERT(data.kind == IntCastKind::Trunc);
+            switch (to) {
+            case ScalarDataType::I8: cc.sxtb(result, arg.w()); break;
+            case ScalarDataType::I16: cc.sxth(result, arg.w()); break;
+            case ScalarDataType::I32: cc.mov(result, arg.w()); break;
+            case ScalarDataType::I64:
+            case ScalarDataType::I1:
+            case ScalarDataType::I128:
+            case ScalarDataType::F32:
+            case ScalarDataType::F64:
+                messed_up("Invalid cast from %s to %s", show_scalar_dtype(from), show_scalar_dtype(to));
+            }
+            return result;
+        }
+        if (is_sext) {
+            if (from == ScalarDataType::I8) {
+                cc.sxtb(result, arg);
+            } else if (from == ScalarDataType::I16) {
+                cc.sxth(result, arg);
+            } else {
+                cc.sxtw(result, arg);
+            }
+        } else {
+            if (from == ScalarDataType::I8) {
+                cc.uxtb(result.w(), arg);
+            } else if (from == ScalarDataType::I16) {
+                cc.uxth(result.w(), arg);
+            } else {
+                cc.mov(result.w(), arg);
+            }
+        }
+        return result;
+    }
+
+    AnyR scalar_float_cast(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::FloatCast>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        ScalarDataType from = data.arg->dtype.as_scalar();
+        ScalarDataType to = step->dtype.as_scalar();
+        if (is_float_dtype(from) && is_float_dtype(to)) {
+            VecR arg = float_subexpr(data.arg);
+            VecR result = create_float_reg(sdtype);
+            cc.fcvt(result, arg);
+            return result;
+        }
+        if (is_float_dtype(to)) {
+            GpR arg = int_subexpr(data.arg);
+            VecR result = create_float_reg(sdtype);
+            if (data.is_unsigned) {
+                cc.ucvtf(result, arg);
+            } else {
+                cc.scvtf(result, arg);
+            }
+            return result;
+        }
+        VecR arg = float_subexpr(data.arg);
+        GpR result = create_int_reg(sdtype);
+        if (data.is_unsigned) {
+            cc.fcvtzu(result, arg);
+        } else {
+            cc.fcvtzs(result, arg);
+        }
+        return result;
+    }
+
+    AnyR scalar_bit_cast(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::BitCast>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        ScalarDataType from = data->dtype.as_scalar();
+        ScalarDataType to = step->dtype.as_scalar();
+        (void)to;
+        SIMJIT_ASSERT((is_simple_int_dtype(from) && is_float_dtype(to)) ||
+                      (is_simple_int_dtype(to) && is_float_dtype(from)));
+        if (is_simple_int_dtype(from)) {
+            SIMJIT_ASSERT(is_float_dtype(to));
+            GpR arg = int_subexpr(data);
+            VecR result = create_float_reg(sdtype);
+            cc.fmov(result, arg);
+            return result;
+        }
+        SIMJIT_ASSERT(is_simple_int_dtype(to));
+        VecR arg = float_subexpr(data);
+        GpR result = create_int_reg(sdtype);
+        cc.fmov(result, arg);
+        return result;
+    }
+
+    AnyR scalar_compare(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Compare>();
+        if (is_float_dtype(data.left->dtype.as_scalar())) {
+            VecR left = float_subexpr(data.left);
+            GpR result = cc.new_gp32();
+            if (SIMJIT_A64_ASMJIT_CONST_OPS && step_is_zero(data.right)) {
+                cc.fcmp(left, 0);
+            } else {
+                VecR right = float_subexpr(data.right);
+                cc.fcmp(left, right);
+            }
+            switch (data.op) {
+            case CmpOp::Less: cc.cset(result, aja64::CondCode::kMI); break;
+            case CmpOp::Greater: cc.cset(result, aja64::CondCode::kGT); break;
+            case CmpOp::LessEqual: cc.cset(result, aja64::CondCode::kLS); break;
+            case CmpOp::GreaterEqual: cc.cset(result, aja64::CondCode::kGE); break;
+            case CmpOp::Equal: cc.cset(result, aja64::CondCode::kEQ); break;
+            case CmpOp::NotEqual: cc.cset(result, aja64::CondCode::kNE); break;
+            }
+            return result;
+        }
+        GpR left = int_subexpr(data.left);
+        GpR result = cc.new_gp32();
+
+        const ConstData *right_const =
+            data.right->is(StepKind::Const) ? &data.right->step_data<StepKind::Const>() : nullptr;
+        ScalarDataType cmp_dtype = data.left->dtype.as_scalar();
+        bool can_cmp_imm = false;
+        uint64_t cmp_imm = 0;
+        if (SIMJIT_A64_ASMJIT_CONST_OPS && right_const != nullptr) {
+            if (data.is_unsigned) {
+                cmp_imm = right_const->retag(cmp_dtype).as_unsigned();
+                can_cmp_imm = aja64::Utils::is_add_sub_imm(cmp_imm);
+            } else {
+                int64_t signed_imm = right_const->retag(cmp_dtype).as_signed();
+                can_cmp_imm = can_cmp_signed_imm(signed_imm);
+                cmp_imm = (uint64_t)signed_imm;
+            }
+        }
+        GpR cmp_left = left;
+        if (data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
+            cmp_left = zero_extend_small_int_for_unsigned_cmp(left, cmp_dtype);
+        }
+        // Arm cmp is alias to subs and uses 12-bit immediate encoding.
+        if (can_cmp_imm) {
+            cc.cmp(cmp_left, cmp_imm);
+        } else if (right_const != nullptr) {
+            GpR right = create_int_reg(cmp_dtype);
+            init_int_const(right, *right_const, cmp_dtype);
+            if (data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
+                right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
+            }
+            cc.cmp(cmp_left, right);
+        } else {
+            GpR right = int_subexpr(data.right);
+            if (data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
+                right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
+            }
+            cc.cmp(cmp_left, right);
+        }
+        if (data.is_unsigned) {
+            aja64::CondCode code = map_cmp_op_unsigned(data.op);
+            cc.cset(result, code);
+        } else {
+            aja64::CondCode code = map_cmp_op_signed(data.op);
+            cc.cset(result, code);
+        }
+
+        return result;
+    }
+
+    AnyR scalar_agg_result(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::AggResult>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        const ArgInfo &info = args[data.dst];
+        AnyR arg = subexpr(data.arg);
+        SIMJIT_ASSERT(data.byte_offset <= INT32_MAX);
+        store(cc, arg, aja64::ptr(info.gp, static_cast<int32_t>(data.byte_offset)), sdtype);
+        return {};
+    }
+
+    AnyR scalar_vec_extract(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::VecExtract>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        VecDataType vdtype = data.arg->dtype.as_vec();
+        SIMJIT_ASSERT(vdtype.elem == VecElemType::I64 && data.lane < vdtype.nelems());
+        GpR result = create_int_reg(sdtype);
+        cc.umov(result, vec_subexpr(data.arg).d(data.lane));
+        return result;
+    }
+
+    AnyR scalar_acc_load(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::AccLoad>();
+        return accs[mir_func->accs.index(data)];
+    }
+
+    AnyR scalar_acc_store(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::AccStore>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        if (is_float_dtype(sdtype)) {
+            VecR acc_reg = accs[mir_func->accs.index(data.acc)].as<VecR>();
+            SuggestedReg suggest{acc_reg};
+            VecR arg = float_subexpr(data.arg, &suggest);
+            if (!suggest.acknowledge) cc.fmov(acc_reg, arg);
+            return {};
+        }
+        GpR acc_reg = accs[mir_func->accs.index(data.acc)].as<GpR>();
+        SuggestedReg suggest{acc_reg};
+        GpR arg = int_subexpr(data.arg, &suggest);
+        if (!suggest.acknowledge) cc.mov(acc_reg, arg);
+        return {};
+    }
+
+    AnyR scalar_predicate_not(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::PredicateNot>();
+        GpR arg = int_subexpr(data);
+        GpR result = cc.new_gp32();
+        cc.eor(result, arg, 1);
+        return result;
+    }
+
+    AnyR scalar_select(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Select>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        if (is_float_dtype(sdtype)) {
+            VecR falsy = float_subexpr(data.falsy);
+            VecR truthy = float_subexpr(data.truthy);
+            VecR result = create_float_reg(sdtype);
+            if (SIMJIT_A64_ASMJIT_INLINE_SCALAR_COND && data.cond->is(StepKind::Compare) &&
+                is_float_dtype(data.cond->step_data<StepKind::Compare>().left->dtype.as_scalar())) {
+                const auto &cond_data = data.cond->step_data<StepKind::Compare>();
+                if (cond_data.op == CmpOp::Less || cond_data.op == CmpOp::LessEqual || cond_data.op == CmpOp::Greater ||
+                    cond_data.op == CmpOp::GreaterEqual || cond_data.op == CmpOp::Equal) {
+                    if (SIMJIT_A64_ASMJIT_CONST_OPS && step_is_zero(cond_data.right)) {
+                        cc.fcmp(vec_subexpr(cond_data.left), 0);
+                    } else {
+                        cc.fcmp(vec_subexpr(cond_data.left), vec_subexpr(cond_data.right));
                     }
-                    case ArithUnaryOp::Sqrt: cc.fsqrt(result, arg); break;
-                    case ArithUnaryOp::Rsqrt: {
-                        // Two NR iterations for F32 and three for F64 stay within the 3 ULP runtime comparison
-                        // tolerance of the division-based 1/sqrt result; bit-exact match is not expected.
-                        cc.frsqrte(result, arg);
-                        VecR tmp = create_float_reg(sdtype);
-                        // 1 NR
-                        cc.fmul(tmp, result, result);
-                        cc.frsqrts(tmp, arg, tmp);
-                        cc.fmul(result, result, tmp);
-                        // 2 NR
-                        cc.fmul(tmp, result, result);
-                        cc.frsqrts(tmp, arg, tmp);
-                        cc.fmul(result, result, tmp);
-                        if (sdtype == ScalarDataType::F64) {
-                            // 3 NR
-                            cc.fmul(tmp, result, result);
-                            cc.frsqrts(tmp, arg, tmp);
-                            cc.fmul(result, result, tmp);
-                        }
-                        break;
+                    aja64::CondCode cond;
+                    switch (cond_data.op) {
+                    case CmpOp::Less: cond = aja64::CondCode::kMI; break;
+                    case CmpOp::Greater: cond = aja64::CondCode::kGT; break;
+                    case CmpOp::LessEqual: cond = aja64::CondCode::kLS; break;
+                    case CmpOp::GreaterEqual: cond = aja64::CondCode::kGE; break;
+                    case CmpOp::Equal: cond = aja64::CondCode::kEQ; break;
+                    default: SIMJIT_UNREACHABLE();
                     }
-                    }
+                    cc.fcsel(result, truthy, falsy, cond);
                     return result;
                 }
-
-                GpR arg = int_subexpr(data.arg);
-                GpR result = create_int_reg(sdtype);
-                auto handle_i8_i16 = [&]() {
-                    if (sdtype == ScalarDataType::I16) {
-                        cc.sxth(result, result);
-                    } else if (sdtype == ScalarDataType::I8) {
-                        cc.sxtb(result, result);
-                    }
-                };
-                switch (data.op) {
-                case ArithUnaryOp::Not: cc.mvn(result, arg); break;
-                case ArithUnaryOp::Negate:
-                    cc.neg(result, arg);
-                    handle_i8_i16();
-                    break;
-                case ArithUnaryOp::Abs:
-                    cc.cmp(arg, 0);
-                    cc.csneg(result, arg, arg, aja64::CondCode::kGE);
-                    handle_i8_i16();
-                    break;
-                case ArithUnaryOp::Lzcnt:
-                    if (sdtype == ScalarDataType::I8) {
-                        cc.uxtb(result, arg);
-                        arg = result;
-                    }
-                    if (sdtype == ScalarDataType::I16) {
-                        cc.uxth(result, arg);
-                        arg = result;
-                    }
-                    cc.clz(result, arg);
-                    if (sdtype == ScalarDataType::I8) { cc.sub(result, result, 24); }
-                    if (sdtype == ScalarDataType::I16) { cc.sub(result, result, 16); }
-                    break;
-                case ArithUnaryOp::Tzcnt:
-                    if (sdtype == ScalarDataType::I8) {
-                        cc.uxtb(result, arg);
-                        cc.orr(result, result, 0x100);
-                        cc.rbit(result.r32(), result.r32());
-                        cc.clz(result.r32(), result.r32());
-                    } else if (sdtype == ScalarDataType::I16) {
-                        cc.uxth(result, arg);
-                        cc.orr(result, result, 0x10000);
-                        cc.rbit(result.r32(), result.r32());
-                        cc.clz(result.r32(), result.r32());
-                    } else {
-                        cc.rbit(result, arg);
-                        cc.clz(result, result);
-                    }
-                    break;
-                case ArithUnaryOp::Popcount: {
-                    VecR vec = sdtype == ScalarDataType::I64 ? cc.new_vec128().d() : cc.new_vec128().s();
-                    // popcount is NEON only
-                    if (sdtype == ScalarDataType::I8) {
-                        cc.uxtb(result, arg);
-                        arg = result;
-                    }
-                    if (sdtype == ScalarDataType::I16) {
-                        cc.uxth(result, arg);
-                        arg = result;
-                    }
-                    cc.fmov(vec, arg);
-                    cc.cnt(vec.b8(), vec.b8());
-                    cc.addv(vec.b(), vec.b8());
-                    cc.fmov(result, vec);
-                } break;
-                case ArithUnaryOp::RoundNearest:
-                case ArithUnaryOp::RoundDown:
-                case ArithUnaryOp::RoundUp:
-                case ArithUnaryOp::RoundTruncate:
-                case ArithUnaryOp::Rcp:
-                case ArithUnaryOp::Sqrt:
-                case ArithUnaryOp::Rsqrt:
-                    messed_up("Unexpected ArithUnary %s in int context", show_arith_unary_op(data.op));
-                }
-                return result;
             }
-            SIMJIT_MATCH (StepKind::IntCast) {
-                GpR result = create_int_reg(sdtype);
-                ScalarDataType from = data.arg->dtype.as_scalar();
-                ScalarDataType to = step->dtype.as_scalar();
-                bool is_sext = data.kind == IntCastKind::Sext;
-                GpR arg = int_subexpr(data.arg);
-
-                if (scalar_dtype_size(from) > scalar_dtype_size(to)) {
-                    SIMJIT_ASSERT(data.kind == IntCastKind::Trunc);
-                    switch (to) {
-                    case ScalarDataType::I8: cc.sxtb(result, arg.w()); break;
-                    case ScalarDataType::I16: cc.sxth(result, arg.w()); break;
-                    case ScalarDataType::I32: cc.mov(result, arg.w()); break;
-                    case ScalarDataType::I64:
-                    case ScalarDataType::I1:
-                    case ScalarDataType::I128:
-                    case ScalarDataType::F32:
-                    case ScalarDataType::F64:
-                        messed_up("Invalid cast from %s to %s", show_scalar_dtype(from), show_scalar_dtype(to));
-                    }
-                    return result;
-                }
-                if (is_sext) {
-                    if (from == ScalarDataType::I8) {
-                        cc.sxtb(result, arg);
-                    } else if (from == ScalarDataType::I16) {
-                        cc.sxth(result, arg);
-                    } else {
-                        cc.sxtw(result, arg);
-                    }
+            GpR cond = int_subexpr(data.cond);
+            cc.cmp(cond, 0);
+            cc.fcsel(result, truthy, falsy, aja64::CondCode::kNE);
+            return result;
+        }
+        GpR falsy = int_subexpr(data.falsy);
+        GpR truthy = int_subexpr(data.truthy);
+        GpR result = create_int_reg(sdtype);
+        if (SIMJIT_A64_ASMJIT_INLINE_SCALAR_COND && data.cond->is(StepKind::Compare) &&
+            !is_float_dtype(data.cond->step_data<StepKind::Compare>().left->dtype.as_scalar())) {
+            auto &cond_data = data.cond->step_data<StepKind::Compare>();
+            const ConstData *right_const =
+                cond_data.right->is(StepKind::Const) ? &cond_data.right->step_data<StepKind::Const>() : nullptr;
+            ScalarDataType cmp_dtype = cond_data.left->dtype.as_scalar();
+            bool can_cmp_imm = false;
+            uint64_t cmp_imm = 0;
+            if (SIMJIT_A64_ASMJIT_CONST_OPS && right_const != nullptr) {
+                if (cond_data.is_unsigned) {
+                    cmp_imm = right_const->retag(cmp_dtype).as_unsigned();
+                    can_cmp_imm = aja64::Utils::is_add_sub_imm(cmp_imm);
                 } else {
-                    if (from == ScalarDataType::I8) {
-                        cc.uxtb(result.w(), arg);
-                    } else if (from == ScalarDataType::I16) {
-                        cc.uxth(result.w(), arg);
-                    } else {
-                        cc.mov(result.w(), arg);
-                    }
+                    int64_t signed_imm = right_const->retag(cmp_dtype).as_signed();
+                    can_cmp_imm = can_cmp_signed_imm(signed_imm);
+                    cmp_imm = (uint64_t)signed_imm;
                 }
-                return result;
             }
-            SIMJIT_MATCH (StepKind::FloatCast) {
-                ScalarDataType from = data.arg->dtype.as_scalar();
-                ScalarDataType to = step->dtype.as_scalar();
-                if (is_float_dtype(from) && is_float_dtype(to)) {
-                    VecR arg = float_subexpr(data.arg);
-                    VecR result = create_float_reg(sdtype);
-                    cc.fcvt(result, arg);
-                    return result;
-                }
-                if (is_float_dtype(to)) {
-                    GpR arg = int_subexpr(data.arg);
-                    VecR result = create_float_reg(sdtype);
-                    if (data.is_unsigned) {
-                        cc.ucvtf(result, arg);
-                    } else {
-                        cc.scvtf(result, arg);
-                    }
-                    return result;
-                }
-                VecR arg = float_subexpr(data.arg);
-                GpR result = create_int_reg(sdtype);
-                if (data.is_unsigned) {
-                    cc.fcvtzu(result, arg);
-                } else {
-                    cc.fcvtzs(result, arg);
-                }
-                return result;
+            GpR cmp_left = int_subexpr(cond_data.left);
+            if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
+                cmp_left = zero_extend_small_int_for_unsigned_cmp(cmp_left, cmp_dtype);
             }
-            SIMJIT_MATCH (StepKind::BitCast) {
-                ScalarDataType from = data->dtype.as_scalar();
-                ScalarDataType to = step->dtype.as_scalar();
-                (void)to;
-                SIMJIT_ASSERT((is_simple_int_dtype(from) && is_float_dtype(to)) ||
-                              (is_simple_int_dtype(to) && is_float_dtype(from)));
-                if (is_simple_int_dtype(from)) {
-                    SIMJIT_ASSERT(is_float_dtype(to));
-                    GpR arg = int_subexpr(data);
-                    VecR result = create_float_reg(sdtype);
-                    cc.fmov(result, arg);
-                    return result;
+            if (can_cmp_imm) {
+                cc.cmp(cmp_left, cmp_imm);
+            } else if (right_const != nullptr) {
+                GpR right = create_int_reg(cmp_dtype);
+                init_int_const(right, *right_const, cmp_dtype);
+                if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
+                    right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
                 }
-                SIMJIT_ASSERT(is_simple_int_dtype(to));
-                VecR arg = float_subexpr(data);
-                GpR result = create_int_reg(sdtype);
-                cc.fmov(result, arg);
-                return result;
+                cc.cmp(cmp_left, right);
+            } else {
+                GpR right = int_subexpr(cond_data.right);
+                if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
+                    right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
+                }
+                cc.cmp(cmp_left, right);
             }
-            SIMJIT_MATCH (StepKind::Compare) {
-                if (is_float_dtype(data.left->dtype.as_scalar())) {
-                    VecR left = float_subexpr(data.left);
-                    GpR result = cc.new_gp32();
-                    if (SIMJIT_A64_ASMJIT_CONST_OPS && step_is_zero(data.right)) {
-                        cc.fcmp(left, 0);
-                    } else {
-                        VecR right = float_subexpr(data.right);
-                        cc.fcmp(left, right);
-                    }
-                    switch (data.op) {
-                    case CmpOp::Less: cc.cset(result, aja64::CondCode::kMI); break;
-                    case CmpOp::Greater: cc.cset(result, aja64::CondCode::kGT); break;
-                    case CmpOp::LessEqual: cc.cset(result, aja64::CondCode::kLS); break;
-                    case CmpOp::GreaterEqual: cc.cset(result, aja64::CondCode::kGE); break;
-                    case CmpOp::Equal: cc.cset(result, aja64::CondCode::kEQ); break;
-                    case CmpOp::NotEqual: cc.cset(result, aja64::CondCode::kNE); break;
-                    }
-                    return result;
-                }
-                GpR left = int_subexpr(data.left);
-                GpR result = cc.new_gp32();
+            aja64::CondCode code =
+                cond_data.is_unsigned ? map_cmp_op_unsigned(cond_data.op) : map_cmp_op_signed(cond_data.op);
+            cc.csel(result, truthy, falsy, code);
+            return result;
+        }
+        GpR cond = int_subexpr(data.cond);
+        cc.cmp(cond, 0);
+        cc.csel(result, truthy, falsy, aja64::CondCode::kNE);
+        return result;
+    }
 
-                const ConstData *right_const =
-                    data.right->is(StepKind::Const) ? &data.right->step_data<StepKind::Const>() : nullptr;
-                ScalarDataType cmp_dtype = data.left->dtype.as_scalar();
-                bool can_cmp_imm = false;
-                uint64_t cmp_imm = 0;
-                if (SIMJIT_A64_ASMJIT_CONST_OPS && right_const != nullptr) {
-                    if (data.is_unsigned) {
-                        cmp_imm = right_const->retag(cmp_dtype).as_unsigned();
-                        can_cmp_imm = aja64::Utils::is_add_sub_imm(cmp_imm);
-                    } else {
-                        int64_t signed_imm = right_const->retag(cmp_dtype).as_signed();
-                        can_cmp_imm = can_cmp_signed_imm(signed_imm);
-                        cmp_imm = (uint64_t)signed_imm;
-                    }
-                }
-                GpR cmp_left = left;
-                if (data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                    cmp_left = zero_extend_small_int_for_unsigned_cmp(left, cmp_dtype);
-                }
-                // Arm cmp is alias to subs and uses 12-bit immediate encoding.
-                if (can_cmp_imm) {
-                    cc.cmp(cmp_left, cmp_imm);
-                } else if (right_const != nullptr) {
-                    GpR right = create_int_reg(cmp_dtype);
-                    init_int_const(right, *right_const, cmp_dtype);
-                    if (data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                        right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
-                    }
-                    cc.cmp(cmp_left, right);
-                } else {
-                    GpR right = int_subexpr(data.right);
-                    if (data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                        right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
-                    }
-                    cc.cmp(cmp_left, right);
-                }
-                if (data.is_unsigned) {
-                    aja64::CondCode code = map_cmp_op_unsigned(data.op);
-                    cc.cset(result, code);
-                } else {
-                    aja64::CondCode code = map_cmp_op_signed(data.op);
-                    cc.cset(result, code);
-                }
+    AnyR scalar_arith_binary_overflow(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::ScalarArithBinaryOverflow>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        GpR left = int_subexpr(data.left);
+        GpR right = int_subexpr(data.right);
+        GpR result = create_int_reg(sdtype);
+        GpR overflow_flag = cc.new_gp32();
+        bool is_small = sdtype == ScalarDataType::I8 || sdtype == ScalarDataType::I16;
+        auto extract_small_overflow = [&](ArithBinaryOp op) {
+            GpR different_signs = cc.new_gp32();
+            GpR changed_sign = cc.new_gp32();
+            cc.eor(different_signs, left, right);
+            cc.eor(changed_sign, left, result);
+            if (op == ArithBinaryOp::Add) {
+                cc.bic(changed_sign, changed_sign, different_signs);
+            } else {
+                cc.and_(changed_sign, changed_sign, different_signs);
+            }
+            cc.lsr(overflow_flag, changed_sign, scalar_dtype_bits(sdtype) - 1);
+            cc.and_(overflow_flag, overflow_flag, 1);
+        };
+        switch (data.op) {
+        case ArithBinaryOp::Add:
+            if (is_small) {
+                cc.add(result, left, right);
+                extract_small_overflow(data.op);
+            } else {
+                cc.adds(result, left, right);
+                cc.cset(overflow_flag, aja64::CondCode::kOverflow);
+            }
+            break;
+        case ArithBinaryOp::Sub:
+            if (is_small) {
+                cc.sub(result, left, right);
+                extract_small_overflow(data.op);
+            } else {
+                cc.subs(result, left, right);
+                cc.cset(overflow_flag, aja64::CondCode::kOverflow);
+            }
+            break;
+        case ArithBinaryOp::Mul:
+            if (sdtype == ScalarDataType::I32) {
+                cc.smull(result.x(), left, right);
+                cc.cmp(result.x(), result.w(), aja64::sxtw(0));
+                cc.cset(overflow_flag, aja64::CondCode::kNE);
+            } else {
+                SIMJIT_ASSERT(sdtype == ScalarDataType::I64);
+                cc.mul(result, left, right);
+                GpR tmp = cc.new_gp64();
+                cc.smulh(tmp, left, right);
+                cc.cmp(tmp, result, aja64::asr(63));
+                cc.cset(overflow_flag, aja64::CondCode::kNE);
+            }
+            break;
+        default: messed_up("Invalid overflow step %s", show_arith_binary_op(data.op));
+        }
+        if (data.mask != nullptr) { cc.and_(overflow_flag, overflow_flag, int_subexpr(data.mask)); }
+        if (sdtype == ScalarDataType::I8) {
+            cc.sxtb(result, result);
+        } else if (sdtype == ScalarDataType::I16) {
+            cc.sxth(result, result);
+        }
+        GpR overflow_acc = accs[mir_func->accs.index(data.overflow_flag)].as<GpR>();
+        cc.orr(overflow_acc, overflow_acc, overflow_flag);
+        return result;
+    }
 
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::AggResult) {
-                const ArgInfo &info = args[data.dst];
-                AnyR arg = subexpr(data.arg);
-                SIMJIT_ASSERT(data.byte_offset <= INT32_MAX);
-                store(cc, arg, aja64::ptr(info.gp, static_cast<int32_t>(data.byte_offset)), sdtype);
-                return {};
-            }
-            SIMJIT_MATCH (StepKind::VecExtract) {
-                VecDataType vdtype = data.arg->dtype.as_vec();
-                SIMJIT_ASSERT(vdtype.elem == VecElemType::I64 && data.lane < vdtype.nelems());
-                GpR result = create_int_reg(sdtype);
-                cc.umov(result, vec_subexpr(data.arg).d(data.lane));
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::AccLoad) { return accs[mir_func->accs.index(data)]; }
-            SIMJIT_MATCH (StepKind::AccStore) {
-                if (is_float_dtype(sdtype)) {
-                    VecR acc_reg = accs[mir_func->accs.index(data.acc)].as<VecR>();
-                    SuggestedReg suggest{acc_reg};
-                    VecR arg = float_subexpr(data.arg, &suggest);
-                    if (!suggest.acknowledge) cc.fmov(acc_reg, arg);
-                    return {};
-                }
-                GpR acc_reg = accs[mir_func->accs.index(data.acc)].as<GpR>();
-                SuggestedReg suggest{acc_reg};
-                GpR arg = int_subexpr(data.arg, &suggest);
-                if (!suggest.acknowledge) cc.mov(acc_reg, arg);
-                return {};
-            }
-            SIMJIT_MATCH (StepKind::PredicateNot) {
-                GpR arg = int_subexpr(data);
-                GpR result = cc.new_gp32();
-                cc.eor(result, arg, 1);
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::Select) {
-                if (is_float_dtype(sdtype)) {
-                    VecR falsy = float_subexpr(data.falsy);
-                    VecR truthy = float_subexpr(data.truthy);
-                    VecR result = create_float_reg(sdtype);
-                    if (SIMJIT_A64_ASMJIT_INLINE_SCALAR_COND && data.cond->is(StepKind::Compare) &&
-                        is_float_dtype(data.cond->step_data<StepKind::Compare>().left->dtype.as_scalar())) {
-                        const auto &cond_data = data.cond->step_data<StepKind::Compare>();
-                        if (cond_data.op == CmpOp::Less || cond_data.op == CmpOp::LessEqual ||
-                            cond_data.op == CmpOp::Greater || cond_data.op == CmpOp::GreaterEqual ||
-                            cond_data.op == CmpOp::Equal) {
-                            if (SIMJIT_A64_ASMJIT_CONST_OPS && step_is_zero(cond_data.right)) {
-                                cc.fcmp(vec_subexpr(cond_data.left), 0);
-                            } else {
-                                cc.fcmp(vec_subexpr(cond_data.left), vec_subexpr(cond_data.right));
-                            }
-                            aja64::CondCode cond;
-                            switch (cond_data.op) {
-                            case CmpOp::Less: cond = aja64::CondCode::kMI; break;
-                            case CmpOp::Greater: cond = aja64::CondCode::kGT; break;
-                            case CmpOp::LessEqual: cond = aja64::CondCode::kLS; break;
-                            case CmpOp::GreaterEqual: cond = aja64::CondCode::kGE; break;
-                            case CmpOp::Equal: cond = aja64::CondCode::kEQ; break;
-                            default: SIMJIT_UNREACHABLE();
-                            }
-                            cc.fcsel(result, truthy, falsy, cond);
-                            return result;
-                        }
-                    }
-                    GpR cond = int_subexpr(data.cond);
-                    cc.cmp(cond, 0);
-                    cc.fcsel(result, truthy, falsy, aja64::CondCode::kNE);
-                    return result;
-                }
-                GpR falsy = int_subexpr(data.falsy);
-                GpR truthy = int_subexpr(data.truthy);
-                GpR result = create_int_reg(sdtype);
-                if (SIMJIT_A64_ASMJIT_INLINE_SCALAR_COND && data.cond->is(StepKind::Compare) &&
-                    !is_float_dtype(data.cond->step_data<StepKind::Compare>().left->dtype.as_scalar())) {
-                    auto &cond_data = data.cond->step_data<StepKind::Compare>();
-                    const ConstData *right_const =
-                        cond_data.right->is(StepKind::Const) ? &cond_data.right->step_data<StepKind::Const>() : nullptr;
-                    ScalarDataType cmp_dtype = cond_data.left->dtype.as_scalar();
-                    bool can_cmp_imm = false;
-                    uint64_t cmp_imm = 0;
-                    if (SIMJIT_A64_ASMJIT_CONST_OPS && right_const != nullptr) {
-                        if (cond_data.is_unsigned) {
-                            cmp_imm = right_const->retag(cmp_dtype).as_unsigned();
-                            can_cmp_imm = aja64::Utils::is_add_sub_imm(cmp_imm);
-                        } else {
-                            int64_t signed_imm = right_const->retag(cmp_dtype).as_signed();
-                            can_cmp_imm = can_cmp_signed_imm(signed_imm);
-                            cmp_imm = (uint64_t)signed_imm;
-                        }
-                    }
-                    GpR cmp_left = int_subexpr(cond_data.left);
-                    if (cond_data.is_unsigned &&
-                        (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                        cmp_left = zero_extend_small_int_for_unsigned_cmp(cmp_left, cmp_dtype);
-                    }
-                    if (can_cmp_imm) {
-                        cc.cmp(cmp_left, cmp_imm);
-                    } else if (right_const != nullptr) {
-                        GpR right = create_int_reg(cmp_dtype);
-                        init_int_const(right, *right_const, cmp_dtype);
-                        if (cond_data.is_unsigned &&
-                            (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                            right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
-                        }
-                        cc.cmp(cmp_left, right);
-                    } else {
-                        GpR right = int_subexpr(cond_data.right);
-                        if (cond_data.is_unsigned &&
-                            (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                            right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
-                        }
-                        cc.cmp(cmp_left, right);
-                    }
-                    aja64::CondCode code =
-                        cond_data.is_unsigned ? map_cmp_op_unsigned(cond_data.op) : map_cmp_op_signed(cond_data.op);
-                    cc.csel(result, truthy, falsy, code);
-                    return result;
-                }
-                GpR cond = int_subexpr(data.cond);
-                cc.cmp(cond, 0);
-                cc.csel(result, truthy, falsy, aja64::CondCode::kNE);
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::ScalarArithBinaryOverflow) {
-                GpR left = int_subexpr(data.left);
-                GpR right = int_subexpr(data.right);
-                GpR result = create_int_reg(sdtype);
-                GpR overflow_flag = cc.new_gp32();
-                bool is_small = sdtype == ScalarDataType::I8 || sdtype == ScalarDataType::I16;
-                auto extract_small_overflow = [&](ArithBinaryOp op) {
-                    GpR different_signs = cc.new_gp32();
-                    GpR changed_sign = cc.new_gp32();
-                    cc.eor(different_signs, left, right);
-                    cc.eor(changed_sign, left, result);
-                    if (op == ArithBinaryOp::Add) {
-                        cc.bic(changed_sign, changed_sign, different_signs);
-                    } else {
-                        cc.and_(changed_sign, changed_sign, different_signs);
-                    }
-                    cc.lsr(overflow_flag, changed_sign, scalar_dtype_bits(sdtype) - 1);
-                    cc.and_(overflow_flag, overflow_flag, 1);
-                };
-                switch (data.op) {
-                case ArithBinaryOp::Add:
-                    if (is_small) {
-                        cc.add(result, left, right);
-                        extract_small_overflow(data.op);
-                    } else {
-                        cc.adds(result, left, right);
-                        cc.cset(overflow_flag, aja64::CondCode::kOverflow);
-                    }
+    AnyR scalar_index(const Step *step, SuggestedReg *) {
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        if (sdtype == ScalarDataType::I32) { return counter.r32(); }
+        return counter;
+    }
+
+    AnyR scalar_permute(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::ScalarPermute>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        GpR result = create_int_reg(sdtype);
+        GpR arg = int_subexpr(data.arg);
+        if (data.is_bit) {
+            if (data.permute == REVERSE_BITS) {
+                cc.rbit(result, arg);
+                switch (sdtype) {
+                case ScalarDataType::I8: cc.lsr(result, result, 24); break;
+                case ScalarDataType::I16:
+                    cc.lsr(result, result, 16);
+                    cc.rev16(result, result);
                     break;
-                case ArithBinaryOp::Sub:
-                    if (is_small) {
-                        cc.sub(result, left, right);
-                        extract_small_overflow(data.op);
-                    } else {
-                        cc.subs(result, left, right);
-                        cc.cset(overflow_flag, aja64::CondCode::kOverflow);
-                    }
-                    break;
-                case ArithBinaryOp::Mul:
-                    if (sdtype == ScalarDataType::I32) {
-                        cc.smull(result.x(), left, right);
-                        cc.cmp(result.x(), result.w(), aja64::sxtw(0));
-                        cc.cset(overflow_flag, aja64::CondCode::kNE);
-                    } else {
-                        SIMJIT_ASSERT(sdtype == ScalarDataType::I64);
-                        cc.mul(result, left, right);
-                        GpR tmp = cc.new_gp64();
-                        cc.smulh(tmp, left, right);
-                        cc.cmp(tmp, result, aja64::asr(63));
-                        cc.cset(overflow_flag, aja64::CondCode::kNE);
-                    }
-                    break;
-                default: messed_up("Invalid overflow step %s", show_arith_binary_op(data.op));
-                }
-                if (data.mask != nullptr) { cc.and_(overflow_flag, overflow_flag, int_subexpr(data.mask)); }
-                if (sdtype == ScalarDataType::I8) {
-                    cc.sxtb(result, result);
-                } else if (sdtype == ScalarDataType::I16) {
-                    cc.sxth(result, result);
-                }
-                GpR overflow_acc = accs[mir_func->accs.index(data.overflow_flag)].as<GpR>();
-                cc.orr(overflow_acc, overflow_acc, overflow_flag);
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::ScalarIndex) {
-                if (sdtype == ScalarDataType::I32) { return counter.r32(); }
-                return counter;
-            }
-            SIMJIT_MATCH (StepKind::ScalarPermute) {
-                GpR result = create_int_reg(sdtype);
-                GpR arg = int_subexpr(data.arg);
-                if (data.is_bit) {
-                    if (data.permute == REVERSE_BITS) {
-                        cc.rbit(result, arg);
-                        switch (sdtype) {
-                        case ScalarDataType::I8: cc.lsr(result, result, 24); break;
-                        case ScalarDataType::I16:
-                            cc.lsr(result, result, 16);
-                            cc.rev16(result, result);
-                            break;
-                        case ScalarDataType::I32: cc.rev32(result, result); break;
-                        case ScalarDataType::I64: cc.rev64(result, result); break;
-                        case ScalarDataType::F32:
-                        case ScalarDataType::F64:
-                        case ScalarDataType::I1:
-                        case ScalarDataType::I128:
-                            messed_up("Unexpected type %s in reverse_bits", show_scalar_dtype(sdtype));
-                        }
-                        return result;
-                    }
-                } else {
-                    if (sdtype == ScalarDataType::I16 && data.permute == REVERSE_BYTES_I16) {
-                        cc.rev16(result, arg);
-                        return result;
-                    }
-                    if (sdtype == ScalarDataType::I32 && data.permute == REVERSE_BYTES_I32) {
-                        cc.rev32(result, arg);
-                        return result;
-                    }
-                    if (sdtype == ScalarDataType::I64 && data.permute == REVERSE_BYTES_I64) {
-                        cc.rev64(result, arg);
-                        return result;
-                    }
-                }
-
-                GpR tmp = create_int_reg(sdtype);
-                cc.mov(result, 0);
-
-                size_t dtype_size = scalar_dtype_size(step->dtype.as_scalar());
-                if (data.is_bit) {
-                    for (size_t i = 0; i < dtype_size * 8; ++i) {
-                        size_t permute_idx = (((data.permute >> ((i & 0x7) * 8)) - 1) & 0xff);
-                        size_t imm = permute_idx + (i / 8 * 8);
-                        cc.lsr(tmp, arg, imm);
-                        cc.and_(tmp, tmp, 1);
-                        if (i != 0) cc.lsl(tmp, tmp, i);
-                        cc.orr(result, result, tmp);
-                    }
-                } else {
-                    for (size_t i = 0; i < dtype_size; ++i) {
-                        size_t imm = ((data.permute >> (i * 8)) & 0xff) * 8;
-                        cc.lsr(tmp, arg, imm);
-                        cc.and_(tmp, tmp, 0xff);
-                        if (i != 0) cc.lsl(tmp, tmp, i * 8);
-                        cc.orr(result, result, tmp);
-                    }
+                case ScalarDataType::I32: cc.rev32(result, result); break;
+                case ScalarDataType::I64: cc.rev64(result, result); break;
+                case ScalarDataType::F32:
+                case ScalarDataType::F64:
+                case ScalarDataType::I1:
+                case ScalarDataType::I128: messed_up("Unexpected type %s in reverse_bits", show_scalar_dtype(sdtype));
                 }
                 return result;
             }
-            SIMJIT_MATCH (StepKind::Scatter) {
-                const ArgInfo &arg_info = args[data.dst];
-                AnyR arg = subexpr(data.arg);
-                GpR idx = int_subexpr(data.idx);
-                aja64::Mem mem = mem_offset(arg_info.gp, idx, sdtype);
-                store(cc, arg, mem, sdtype);
-                return {};
+        } else {
+            if (sdtype == ScalarDataType::I16 && data.permute == REVERSE_BYTES_I16) {
+                cc.rev16(result, arg);
+                return result;
             }
-            SIMJIT_MATCH (StepKind::CondScatter) {
-                const ArgInfo &arg_info = args[data.dst];
-                AnyR arg = subexpr(data.arg);
-                GpR cond = int_subexpr(data.cond);
-                GpR idx = int_subexpr(data.idx);
-                aja64::Mem mem = mem_offset(arg_info.gp, idx, sdtype);
-                aj::Label skip_label = cc.new_anonymous_label("skip");
-                cc.cmp(cond, 0);
-                cc.b(aja64::CondCode::kEQ, skip_label);
-                store(cc, arg, mem, sdtype);
-                cc.bind(skip_label);
-                return {};
+            if (sdtype == ScalarDataType::I32 && data.permute == REVERSE_BYTES_I32) {
+                cc.rev32(result, arg);
+                return result;
             }
-            SIMJIT_MATCH (StepKind::Pack) {
-                const ArgInfo &arg_info = args[data.dst];
-                GpR acc = accs[mir_func->accs.index(data.acc)].as<GpR>();
-                AnyR arg = subexpr(data.arg);
-                GpR cond = int_subexpr(data.cond);
-                aja64::Mem mem = mem_offset(arg_info.gp, acc, sdtype);
-                aj::Label skip_label = cc.new_anonymous_label("skip");
-                cc.cbz(cond, skip_label);
-                store(cc, arg, mem, sdtype);
-                cc.add(acc, acc, 1);
-                cc.bind(skip_label);
-                return {};
+            if (sdtype == ScalarDataType::I64 && data.permute == REVERSE_BYTES_I64) {
+                cc.rev64(result, arg);
+                return result;
             }
-            SIMJIT_MATCH (StepKind::Pack128) {
-                const ArgInfo &arg_info = args[data.dst];
-                GpR acc = accs[mir_func->accs.index(data.acc)].as<GpR>();
-                GpR low = int_subexpr(data.low);
-                GpR high = int_subexpr(data.high);
-                GpR cond = int_subexpr(data.cond);
-                aj::Label skip_label = cc.new_anonymous_label("skip");
-                cc.cbz(cond, skip_label);
-                GpR addr = cc.new_gp64();
-                cc.add(addr, arg_info.gp, acc, aja64::lsl(4));
-                cc.stp(low, high, aja64::ptr(addr));
-                cc.add(acc, acc, 1);
-                cc.bind(skip_label);
-                return {};
-            }
-            SIMJIT_MATCH (StepKind::CondStore) {
-                const ArgInfo &arg_info = args[data.addr.arg];
-                AnyR arg = subexpr(data.arg);
-                GpR cond = int_subexpr(data.cond);
-                aja64::Mem mem = mem_offset(arg_info.gp, counter, sdtype);
-                aj::Label skip_label = cc.new_anonymous_label("skip");
-                cc.cbz(cond, skip_label);
-                store(cc, arg, mem, sdtype);
-                cc.bind(skip_label);
-                return {};
-            }
-            SIMJIT_MATCH (StepKind::Fpclass) {
-                bool is_f32 = data.arg->dtype == ScalarDataType::F32;
-                VecR arg = float_subexpr(data.arg);
-                std::optional<GpR> acc;
-                auto accumulate = [&](const GpR &x) {
-                    if (acc) {
-                        cc.orr(*acc, *acc, x);
-                    } else {
-                        acc = x;
-                    }
-                };
+        }
 
-                if (bool(data.flags & FpClass::FPC_INFINITE)) {
-                    if (is_f32) {
-                        GpR tmp1 = cc.new_gp32();
-                        cc.fmov(tmp1, arg);
-                        GpR tmp2 = cc.new_gp32();
-                        cc.mov(tmp2, 0x7F800000);
-                        cc.and_(tmp1, tmp1, 0x7fffffff);
-                        cc.cmp(tmp1, tmp2);
-                        GpR x = cc.new_gp32();
-                        cc.cset(x, aja64::CondCode::kEQ);
-                        accumulate(x);
-                    } else {
-                        GpR tmp1 = cc.new_gp64();
-                        cc.fmov(tmp1, arg);
-                        GpR tmp2 = cc.new_gp64();
-                        cc.mov(tmp2, 0x7FF0000000000000);
-                        cc.and_(tmp1, tmp1, 0x7fffffffffffffff);
-                        cc.cmp(tmp1, tmp2);
-                        GpR x = cc.new_gp32();
-                        cc.cset(x, aja64::CondCode::kEQ);
-                        accumulate(x);
-                    }
-                }
-                if (bool(data.flags & FpClass::FPC_NAN)) {
-                    cc.fcmp(arg, arg);
-                    GpR x = cc.new_gp32();
-                    cc.cset(x, aja64::CondCode::kNE);
-                    accumulate(x);
-                }
+        GpR tmp = create_int_reg(sdtype);
+        cc.mov(result, 0);
 
-                if (bool(data.flags & FpClass::FPC_SUBNORMAL)) {
-                    if (is_f32) {
-                        GpR tmp1 = cc.new_gp32();
-                        cc.fmov(tmp1, arg);
-                        GpR exp = cc.new_gp32();
-                        cc.and_(exp, tmp1, 0x7F800000);
-                        GpR mant = cc.new_gp32();
-                        GpR x = cc.new_gp32();
-                        cc.cmp(exp, 0);
-                        cc.cset(x, aja64::CondCode::kEQ);
-                        cc.and_(mant, tmp1, 0x007FFFFF);
-                        GpR y = cc.new_gp32();
-                        cc.cmp(mant, 0);
-                        cc.cset(y, aja64::CondCode::kNE);
-                        cc.and_(x, x, y);
-                        accumulate(x);
-                    } else {
-                        GpR tmp1 = cc.new_gp64();
-                        cc.fmov(tmp1, arg);
-                        GpR exp = cc.new_gp64();
-                        cc.and_(exp, tmp1, 0x7FF0000000000000);
-                        GpR mant = cc.new_gp64();
-                        GpR x = cc.new_gp32();
-                        cc.cmp(exp, 0);
-                        cc.cset(x, aja64::CondCode::kEQ);
-                        cc.and_(mant, tmp1, 0x000FFFFFFFFFFFFF);
-                        GpR y = cc.new_gp32();
-                        cc.cmp(mant, 0);
-                        cc.cset(y, aja64::CondCode::kNE);
-                        cc.and_(x, x, y);
-                        accumulate(x);
-                    }
-                }
-                if (bool(data.flags & FpClass::FPC_ZERO)) {
-                    VecR tmp = create_float_reg(data.arg->dtype.as_scalar());
-                    cc.fabs(tmp, arg);
-                    cc.fcmp(tmp, 0);
-                    GpR x = cc.new_gp32();
-                    cc.cset(x, aja64::CondCode::kEQ);
-                    accumulate(x);
-                }
-                SIMJIT_ASSERT(acc);
-                return *acc;
+        size_t dtype_size = scalar_dtype_size(step->dtype.as_scalar());
+        if (data.is_bit) {
+            for (size_t i = 0; i < dtype_size * 8; ++i) {
+                size_t permute_idx = (((data.permute >> ((i & 0x7) * 8)) - 1) & 0xff);
+                size_t imm = permute_idx + (i / 8 * 8);
+                cc.lsr(tmp, arg, imm);
+                cc.and_(tmp, tmp, 1);
+                if (i != 0) cc.lsl(tmp, tmp, i);
+                cc.orr(result, result, tmp);
             }
+        } else {
+            for (size_t i = 0; i < dtype_size; ++i) {
+                size_t imm = ((data.permute >> (i * 8)) & 0xff) * 8;
+                cc.lsr(tmp, arg, imm);
+                cc.and_(tmp, tmp, 0xff);
+                if (i != 0) cc.lsl(tmp, tmp, i * 8);
+                cc.orr(result, result, tmp);
+            }
+        }
+        return result;
+    }
+
+    AnyR scalar_scatter(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Scatter>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        const ArgInfo &arg_info = args[data.dst];
+        AnyR arg = subexpr(data.arg);
+        GpR idx = int_subexpr(data.idx);
+        aja64::Mem mem = mem_offset(arg_info.gp, idx, sdtype);
+        store(cc, arg, mem, sdtype);
+        return {};
+    }
+
+    AnyR scalar_cond_scatter(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::CondScatter>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        const ArgInfo &arg_info = args[data.dst];
+        AnyR arg = subexpr(data.arg);
+        GpR cond = int_subexpr(data.cond);
+        GpR idx = int_subexpr(data.idx);
+        aja64::Mem mem = mem_offset(arg_info.gp, idx, sdtype);
+        aj::Label skip_label = cc.new_anonymous_label("skip");
+        cc.cmp(cond, 0);
+        cc.b(aja64::CondCode::kEQ, skip_label);
+        store(cc, arg, mem, sdtype);
+        cc.bind(skip_label);
+        return {};
+    }
+
+    AnyR scalar_pack(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Pack>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        const ArgInfo &arg_info = args[data.dst];
+        GpR acc = accs[mir_func->accs.index(data.acc)].as<GpR>();
+        AnyR arg = subexpr(data.arg);
+        GpR cond = int_subexpr(data.cond);
+        aja64::Mem mem = mem_offset(arg_info.gp, acc, sdtype);
+        aj::Label skip_label = cc.new_anonymous_label("skip");
+        cc.cbz(cond, skip_label);
+        store(cc, arg, mem, sdtype);
+        cc.add(acc, acc, 1);
+        cc.bind(skip_label);
+        return {};
+    }
+
+    AnyR scalar_pack128(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Pack128>();
+        const ArgInfo &arg_info = args[data.dst];
+        GpR acc = accs[mir_func->accs.index(data.acc)].as<GpR>();
+        GpR low = int_subexpr(data.low);
+        GpR high = int_subexpr(data.high);
+        GpR cond = int_subexpr(data.cond);
+        aj::Label skip_label = cc.new_anonymous_label("skip");
+        cc.cbz(cond, skip_label);
+        GpR addr = cc.new_gp64();
+        cc.add(addr, arg_info.gp, acc, aja64::lsl(4));
+        cc.stp(low, high, aja64::ptr(addr));
+        cc.add(acc, acc, 1);
+        cc.bind(skip_label);
+        return {};
+    }
+
+    AnyR scalar_cond_store(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::CondStore>();
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        const ArgInfo &arg_info = args[data.addr.arg];
+        AnyR arg = subexpr(data.arg);
+        GpR cond = int_subexpr(data.cond);
+        aja64::Mem mem = mem_offset(arg_info.gp, counter, sdtype);
+        aj::Label skip_label = cc.new_anonymous_label("skip");
+        cc.cbz(cond, skip_label);
+        store(cc, arg, mem, sdtype);
+        cc.bind(skip_label);
+        return {};
+    }
+
+    AnyR scalar_fpclass(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Fpclass>();
+        bool is_f32 = data.arg->dtype == ScalarDataType::F32;
+        VecR arg = float_subexpr(data.arg);
+        std::optional<GpR> acc;
+        auto accumulate = [&](const GpR &x) {
+            if (acc) {
+                cc.orr(*acc, *acc, x);
+            } else {
+                acc = x;
+            }
+        };
+
+        if (bool(data.flags & FpClass::FPC_INFINITE)) {
+            if (is_f32) {
+                GpR tmp1 = cc.new_gp32();
+                cc.fmov(tmp1, arg);
+                GpR tmp2 = cc.new_gp32();
+                cc.mov(tmp2, 0x7F800000);
+                cc.and_(tmp1, tmp1, 0x7fffffff);
+                cc.cmp(tmp1, tmp2);
+                GpR x = cc.new_gp32();
+                cc.cset(x, aja64::CondCode::kEQ);
+                accumulate(x);
+            } else {
+                GpR tmp1 = cc.new_gp64();
+                cc.fmov(tmp1, arg);
+                GpR tmp2 = cc.new_gp64();
+                cc.mov(tmp2, 0x7FF0000000000000);
+                cc.and_(tmp1, tmp1, 0x7fffffffffffffff);
+                cc.cmp(tmp1, tmp2);
+                GpR x = cc.new_gp32();
+                cc.cset(x, aja64::CondCode::kEQ);
+                accumulate(x);
+            }
+        }
+        if (bool(data.flags & FpClass::FPC_NAN)) {
+            cc.fcmp(arg, arg);
+            GpR x = cc.new_gp32();
+            cc.cset(x, aja64::CondCode::kNE);
+            accumulate(x);
+        }
+
+        if (bool(data.flags & FpClass::FPC_SUBNORMAL)) {
+            if (is_f32) {
+                GpR tmp1 = cc.new_gp32();
+                cc.fmov(tmp1, arg);
+                GpR exp = cc.new_gp32();
+                cc.and_(exp, tmp1, 0x7F800000);
+                GpR mant = cc.new_gp32();
+                GpR x = cc.new_gp32();
+                cc.cmp(exp, 0);
+                cc.cset(x, aja64::CondCode::kEQ);
+                cc.and_(mant, tmp1, 0x007FFFFF);
+                GpR y = cc.new_gp32();
+                cc.cmp(mant, 0);
+                cc.cset(y, aja64::CondCode::kNE);
+                cc.and_(x, x, y);
+                accumulate(x);
+            } else {
+                GpR tmp1 = cc.new_gp64();
+                cc.fmov(tmp1, arg);
+                GpR exp = cc.new_gp64();
+                cc.and_(exp, tmp1, 0x7FF0000000000000);
+                GpR mant = cc.new_gp64();
+                GpR x = cc.new_gp32();
+                cc.cmp(exp, 0);
+                cc.cset(x, aja64::CondCode::kEQ);
+                cc.and_(mant, tmp1, 0x000FFFFFFFFFFFFF);
+                GpR y = cc.new_gp32();
+                cc.cmp(mant, 0);
+                cc.cset(y, aja64::CondCode::kNE);
+                cc.and_(x, x, y);
+                accumulate(x);
+            }
+        }
+        if (bool(data.flags & FpClass::FPC_ZERO)) {
+            VecR tmp = create_float_reg(data.arg->dtype.as_scalar());
+            cc.fabs(tmp, arg);
+            cc.fcmp(tmp, 0);
+            GpR x = cc.new_gp32();
+            cc.cset(x, aja64::CondCode::kEQ);
+            accumulate(x);
+        }
+        SIMJIT_ASSERT(acc);
+        return *acc;
+    }
+
+    // DO NOT CALL THIS DIRECTLY!!! Use subexpr() instead.
+    SIMJIT_NO_ASAN AnyR scalar_subexpr(const Step *step, SuggestedReg *suggested_dst = nullptr) {
+        switch (step->kind) {
+        case StepKind::Const: return scalar_const(step, suggested_dst);
+        case StepKind::Load: return scalar_load(step, suggested_dst);
+        case StepKind::LoadDeinterleave: return scalar_load_deinterleave(step, suggested_dst);
+        case StepKind::LoadSplat: return scalar_load_splat(step, suggested_dst);
+        case StepKind::Gather: return scalar_gather(step, suggested_dst);
+        case StepKind::Store: return scalar_store(step, suggested_dst);
+        case StepKind::StoreInterleave: return scalar_store_interleave(step, suggested_dst);
+        case StepKind::ArithBinary: return scalar_arith_binary(step, suggested_dst);
+        case StepKind::FunnelShift: return scalar_funnel_shift(step, suggested_dst);
+        case StepKind::ConstDiv: return scalar_const_div(step, suggested_dst);
+        case StepKind::I128Div: return scalar_i128_div(step, suggested_dst);
+        case StepKind::FMA: return scalar_fma(step, suggested_dst);
+        case StepKind::ArithUnary: return scalar_arith_unary(step, suggested_dst);
+        case StepKind::IntCast: return scalar_int_cast(step, suggested_dst);
+        case StepKind::FloatCast: return scalar_float_cast(step, suggested_dst);
+        case StepKind::BitCast: return scalar_bit_cast(step, suggested_dst);
+        case StepKind::Compare: return scalar_compare(step, suggested_dst);
+        case StepKind::AggResult: return scalar_agg_result(step, suggested_dst);
+        case StepKind::VecExtract: return scalar_vec_extract(step, suggested_dst);
+        case StepKind::AccLoad: return scalar_acc_load(step, suggested_dst);
+        case StepKind::AccStore: return scalar_acc_store(step, suggested_dst);
+        case StepKind::PredicateNot: return scalar_predicate_not(step, suggested_dst);
+        case StepKind::Select: return scalar_select(step, suggested_dst);
+        case StepKind::ScalarArithBinaryOverflow: return scalar_arith_binary_overflow(step, suggested_dst);
+        case StepKind::ScalarIndex: return scalar_index(step, suggested_dst);
+        case StepKind::ScalarPermute: return scalar_permute(step, suggested_dst);
+        case StepKind::Scatter: return scalar_scatter(step, suggested_dst);
+        case StepKind::CondScatter: return scalar_cond_scatter(step, suggested_dst);
+        case StepKind::Pack: return scalar_pack(step, suggested_dst);
+        case StepKind::Pack128: return scalar_pack128(step, suggested_dst);
+        case StepKind::CondStore: return scalar_cond_store(step, suggested_dst);
+        case StepKind::Fpclass: return scalar_fpclass(step, suggested_dst);
 
         default: messed_up("Unexpected step %s in scalar context", show_step_kind(step->kind));
         }
@@ -2329,890 +2442,899 @@ struct CompileState {
         return reg.as<VecR>();
     }
 
-    SIMJIT_NO_ASAN AnyR subexpr_internal(const Step *step, SuggestedReg *suggested_dst = nullptr) {
-        if (step->dtype.is_scalar() && is_scalar_step(step->kind)) {
-#if defined(__clang__)
-            [[clang::musttail]]
-#endif
-            return scalar_subexpr(step, suggested_dst);
+    AnyR vec_gather(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Gather>();
+        // XXX: Both gather and scatter depend on accesses to parts of same register to NOT be serialized
+        // (i.e. ldr s1 and ld1.s { v1 }[1] execute in parallel).
+        // This is the case on Apple M CPUs, but I don't know about others.
+        return emit_vector_gather(data, step->dtype.as_vec());
+    }
+
+    AnyR vec_scatter(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Scatter>();
+        emit_vector_scatter(data, step->dtype.as_vec());
+        return {};
+    }
+
+    AnyR vec_pack(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Pack>();
+        VecDataType vdtype = step->dtype.as_vec();
+        if (vdtype.elem == VecElemType::F32) { vdtype.elem = VecElemType::I32; }
+        if (vdtype.elem == VecElemType::F64) { vdtype.elem = VecElemType::I64; }
+        GpR acc = accs[mir_func->accs.index(data.acc)].as<GpR>();
+        VecR arg = vec_subexpr(data.arg);
+        VecR cond = vec_subexpr(data.cond);
+        // NOTE: We can implement special version for packing index, but it does not seem worth the
+        // trouble
+        if (vdtype.elem != VecElemType::I8 && vdtype.elem != VecElemType::I16 && vdtype.elem != VecElemType::I32 &&
+            vdtype.elem != VecElemType::I64) {
+            unsupported("Do not supprt %s pack (yet)", show_vec_dtype(step->dtype.as_vec()));
         }
 
-        switch (step->kind) {
-        case StepKind::AggResult:
-        case StepKind::ScalarIndex:
-        case StepKind::ScalarArithBinaryOverflow:
-        case StepKind::ScalarPermute:
-        case StepKind::VecExtract:
-        case StepKind::ConstDiv:
-        case StepKind::I128Div:
-            SIMJIT_ASSERT(0);
-            messed_up("Unexpected instruction %s", show_step_kind(step->kind));
+        VecR tmp = create_vec_reg(vdtype);
+        size_t cond_sz = vec_elem_size(cond);
+        if (cond_sz != vdtype.element_size_bytes()) {
+            if (cond_sz < vdtype.element_size_bytes()) {
+                cond = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
+            } else {
+                cond = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
+            }
+        }
+        GpR base = args[data.dst].gp;
+        GpR addr = cc.new_gp64();
+        if (vdtype.elem == VecElemType::I8) {
+            cc.and_(tmp.b16(), cond.b16(), vec_special_const(SpecialConstant::I8_MaskBits).b16());
 
-            SIMJIT_MATCH (StepKind::CondScatter) unsupported("Do not support cond scatter");
-            SIMJIT_MATCH (StepKind::Ternarylogic) unsupported("Do not support ternarylogic");
+            VecR high_tmp = cc.new_vec128();
+            cc.ext(high_tmp.b16(), tmp.b16(), tmp.b16(), 8);
 
-            // XXX: Both gather and scatter depend on accesses to parts of same register to NOT be serialized
-            // (i.e. ldr s1 and ld1.s { v1 }[1] execute in parallel).
-            // This is the case on Apple M CPUs, but I don't know about others.
-            SIMJIT_MATCH (StepKind::Gather) return emit_vector_gather(data, step->dtype.as_vec());
-            SIMJIT_MATCH (StepKind::Scatter) emit_vector_scatter(data, step->dtype.as_vec());
+            cc.addv(tmp.b(), tmp.b8());
+            GpR tmpGp = cc.new_gp64();
+            cc.umov(tmpGp.w(), tmp.b(0));
+
+            VecR idx = cc.new_vec128();
+            cc.ldr(idx.q(), aja64::ptr(gp_special_const(SpecialConstant::I8_PackIndices), tmpGp.w(), aja64::uxtw(4)));
+            cc.tbl(idx.b16(), arg.b16(), idx.b16());
+            cc.add(addr, base, acc);
+            cc.str(idx.d(), aja64::ptr(addr));
+            add_u8_popcount_to_acc(acc, tmpGp);
+
+            cc.addv(high_tmp.b(), high_tmp.b8());
+            cc.umov(tmpGp.w(), high_tmp.b(0));
+            cc.ldr(idx.q(), aja64::ptr(gp_special_const(SpecialConstant::I8_PackIndices), tmpGp.w(), aja64::uxtw(4)));
+            VecR high_arg = cc.new_vec128();
+            cc.ext(high_arg.b16(), arg.b16(), arg.b16(), 8);
+            cc.tbl(idx.b16(), high_arg.b16(), idx.b16());
+            cc.add(addr, base, acc);
+            cc.str(idx.d(), aja64::ptr(addr));
+            add_u8_popcount_to_acc(acc, tmpGp);
             return {};
+        }
+        if (vdtype.elem == VecElemType::I16) {
+            cc.and_(tmp.b16(), cond.b16(), vec_special_const(SpecialConstant::I16_MaskBits).b16());
+            cc.addv(tmp.h(), tmp.h8());
+            GpR tmpGp = cc.new_gp64();
+            cc.umov(tmpGp.w(), tmp.h(0));
 
-            SIMJIT_MATCH (StepKind::Pack) {
-                VecDataType vdtype = step->dtype.as_vec();
-                if (vdtype.elem == VecElemType::F32) { vdtype.elem = VecElemType::I32; }
-                if (vdtype.elem == VecElemType::F64) { vdtype.elem = VecElemType::I64; }
-                GpR acc = accs[mir_func->accs.index(data.acc)].as<GpR>();
-                VecR arg = vec_subexpr(data.arg);
-                VecR cond = vec_subexpr(data.cond);
-                // NOTE: We can implement special version for packing index, but it does not seem worth the
-                // trouble
-                if (vdtype.elem != VecElemType::I8 && vdtype.elem != VecElemType::I16 &&
-                    vdtype.elem != VecElemType::I32 && vdtype.elem != VecElemType::I64) {
-                    unsupported("Do not supprt %s pack (yet)", show_vec_dtype(step->dtype.as_vec()));
+            VecR idx = cc.new_vec128();
+            cc.ldr(idx.q(), aja64::ptr(gp_special_const(SpecialConstant::I16_PackIndices), tmpGp.w(), aja64::uxtw(4)));
+            cc.tbl(idx.b16(), arg.b16(), idx.b16());
+            cc.add(addr, base, acc, aja64::lsl(1));
+            cc.str(idx.q(), aja64::ptr(addr));
+            add_u8_popcount_to_acc(acc, tmpGp);
+            return {};
+        }
+
+        auto mask = vdtype.elem == VecElemType::I64 ? SpecialConstant::I64_MaskBits : SpecialConstant::I32_MaskBits;
+        cc.and_(tmp.b16(), cond.b16(), vec_special_const(mask).b16());
+        cc.addv(tmp.s(), tmp.s4());
+        GpR tmpGp = cc.new_gp64();
+        cc.fmov(tmpGp.w(), tmp.s());
+        VecR idx = cc.new_vec128();
+        auto pack_idx =
+            vdtype.elem == VecElemType::I64 ? SpecialConstant::I64_PackIndices : SpecialConstant::I32_PackIndices;
+        cc.ldr(idx.q(), aja64::ptr(gp_special_const(pack_idx), tmpGp.w(), aja64::uxtw(4)));
+        cc.tbl(idx.b16(), arg.b16(), idx.b16());
+        cc.add(addr, base, acc, aja64::lsl(vdtype.elem == VecElemType::I64 ? 3 : 2));
+        cc.str(idx.q(), aja64::ptr(addr));
+        if (vdtype.elem == VecElemType::I64) {
+            // 2 bit integer. It is trivial to count manually
+            // Here we do: x - (x >> 1)
+            cc.sub(tmpGp.w(), tmpGp.w(), tmpGp.w(), aja64::lsr(1));
+        } else {
+            GpR x = cc.new_gp32();
+            // Here we have 4 bit integer. Not so trivial to count manually, but still easy.
+            // Use same trick as for 2 bit integer, since it uses inline shifts nicely and looks smart.
+            cc.lsr(addr.w(), tmpGp.w(), 2);
+            cc.sub(x, addr.w(), addr.w(), aja64::lsr(1));
+            cc.and_(addr.w(), tmpGp.w(), 0b11);
+            cc.sub(tmpGp.w(), addr.w(), addr.w(), aja64::lsr(1));
+            cc.add(tmpGp.w(), tmpGp.w(), x);
+        }
+        cc.add(acc, acc, tmpGp);
+        return {};
+    }
+
+    AnyR vec_pack128(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Pack128>();
+        VecDataType dtype = step->dtype.as_vec();
+        if (dtype.elem != VecElemType::I64 || dtype.nelems() != 2) {
+            messed_up("i128 vector pack has non-two-i64-lane dtype %s", show_vec_dtype(dtype));
+        }
+        GpR acc = accs[mir_func->accs.index(data.acc)].as<GpR>();
+        GpR base = args[data.dst].gp;
+        VecR low = vec_subexpr(data.low);
+        VecR high = vec_subexpr(data.high);
+        VecR cond = vec_subexpr(data.cond);
+        for (size_t lane = 0; lane < 2; ++lane) {
+            GpR active = cc.new_gp64();
+            GpR addr = cc.new_gp64();
+            aj::Label skip_label = cc.new_anonymous_label("skip");
+            cc.umov(active, cond.d(lane));
+            cc.cbz(active, skip_label);
+            cc.add(addr, base, acc, aja64::lsl(4));
+            cc.st1(low.d(lane), aja64::ptr(addr));
+            cc.add(addr, addr, 8);
+            cc.st1(high.d(lane), aja64::ptr(addr));
+            cc.add(acc, acc, 1);
+            cc.bind(skip_label);
+        }
+        return {};
+    }
+
+    AnyR vec_const(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Const>();
+        if (step->dtype.is_mask()) {
+            MaskDataType mdtype = step->dtype.as_mask();
+            VecR result = cc.new_vec128();
+            uint8_t imm = data.is_zero() ? 0 : 0xff;
+            switch (mdtype) {
+            case MaskDataType::M2: result = result.d2(); break;
+            case MaskDataType::M4: result = result.s4(); break;
+            case MaskDataType::M8: result = result.h8(); break;
+            case MaskDataType::M16: result = result.b16(); break;
+            case MaskDataType::M32:
+            case MaskDataType::M64: messed_up("Invalid mask const of type %s", show_mask_dtype(mdtype));
+            }
+            cc.movi(result.b16(), imm);
+            return result;
+        }
+
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR reg = create_vec_reg(vdtype);
+        switch (vdtype.elem) {
+        case VecElemType::I8: cc.movi(reg, data.as_unsigned() & 0xff); break;
+        case VecElemType::I16: {
+            if (data.as_unsigned() <= 0xff) {
+                cc.movi(reg, data.as_unsigned());
+                break;
+            }
+            GpR tmp = cc.new_gp32();
+            init_int_const(tmp, data, ScalarDataType::I16);
+            cc.dup(reg, tmp);
+            break;
+        }
+        case VecElemType::I32: {
+            if (data.as_unsigned() <= 0xff) {
+                cc.movi(reg, data.as_unsigned());
+                break;
+            }
+            GpR tmp = cc.new_gp32();
+            init_int_const(tmp, data, ScalarDataType::I32);
+            cc.dup(reg, tmp);
+            break;
+        }
+        case VecElemType::I64: {
+            if (aja64::Utils::is_byte_mask_imm(data.as_unsigned())) {
+                cc.movi(reg, data.as_unsigned());
+                break;
+            }
+            GpR tmp = cc.new_gp64();
+            init_int_const(tmp, data, ScalarDataType::I64);
+            cc.dup(reg, tmp);
+            break;
+        }
+        case VecElemType::F32: {
+            init_f32_const(reg, data.as_f32(), true);
+            break;
+        }
+        case VecElemType::F64: {
+            init_f64_const(reg, data.as_f64(), true);
+            break;
+        }
+        }
+        return reg;
+    }
+
+    AnyR vec_vec_const(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::VecConst>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR reg = create_vec_reg(vdtype);
+        aja64::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, data.mem, vdtype.size_bytes());
+        cc.ldr(reg, mem);
+        return reg;
+    }
+
+    AnyR vec_load_deinterleave(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::LoadDeinterleave>();
+        if (step->dtype.is_mask()) { unsupported("Do not support mask load-deinterleave"); }
+        VecDataType vdtype = step->dtype.as_vec();
+        if (data.lane_count != 2 || data.lane >= data.lane_count) {
+            unsupported("Unsupported deinterleave lane %u of %u", data.lane, data.lane_count);
+        }
+        // subexpr() returns a cached register when the partner already emitted the pair, so reaching
+        // this point means this lane emits the pair now and fills the partner's slot. Pairing comes
+        // from the MIR interleave lane lists.
+        Step *partner = mir_func->interleave.by_argument[data.addr.arg].find_partner(step);
+        if (vdtype.size_bytes() != 16) messed_up("Invalid deinterleave of dtype %s", show_vec_dtype(vdtype));
+        // The MIR offset counts logical rows; the pair occupies lane_count rows worth of elements.
+        aja64::Mem mem = vec_deinterleave_mem(data.addr, vdtype);
+        VecR even = create_vec_reg(vdtype);
+        VecR odd = create_vec_reg(vdtype);
+        cc.ld2(even, odd, mem);
+        if (partner != nullptr) { step_map[partner->id] = data.lane == 0 ? odd : even; }
+        return data.lane == 0 ? even : odd;
+    }
+
+    AnyR vec_load(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Load>();
+        if (step->dtype.is_mask()) {
+            MaskDataType mdtype = step->dtype.as_mask();
+            VecR result = cc.new_vec128();
+            switch (mdtype) {
+            case MaskDataType::M2: {
+                GpR row = mask_row_offset(data.addr.offset);
+                aja64::Mem mem = small_mask_mem(data.addr, row);
+                GpR loaded = cc.new_gp64();
+                cc.ldrb(loaded.w(), mem);
+                GpR tmp = cc.new_gp64();
+                cc.and_(tmp, row, 7);
+                cc.lsr(loaded, loaded, tmp);
+                cc.dup(result.d2(), loaded);
+                cc.cmtst(result.d2(), result.d2(), vec_special_const(SpecialConstant::I64_MaskBits).d2());
+                return result.d2();
+            }
+            case MaskDataType::M4: {
+                GpR row = mask_row_offset(data.addr.offset);
+                aja64::Mem mem = small_mask_mem(data.addr, row);
+                GpR loaded = cc.new_gp32();
+                cc.ldrb(loaded, mem);
+                GpR tmp = cc.new_gp32();
+                cc.and_(tmp, row.r32(), 7);
+                cc.lsr(loaded, loaded, tmp);
+                cc.dup(result.s4(), loaded);
+                cc.cmtst(result.s4(), result.s4(), vec_special_const(SpecialConstant::I32_MaskBits).s4());
+                return result.s4();
+            }
+            case MaskDataType::M8: {
+                aja64::Mem mem = mask_mem(data.addr, mdtype);
+                cc.ld1r(result.b8(), mem);
+                cc.cmtst(result.b8(), result.b8(), vec_special_const(SpecialConstant::Bits).b8());
+                return result.b8();
+            }
+            case MaskDataType::M16: {
+                aja64::Mem mem = mask_mem(data.addr, mdtype);
+                cc.ld1r(result.h4(), mem);
+                cc.tbl(result.b16(), result.b16(), vec_special_const(SpecialConstant::Zero8One8).b16());
+                cc.cmtst(result.b16(), result.b16(), vec_special_const(SpecialConstant::Bits).b16());
+                return result.b16();
+            }
+            case MaskDataType::M32:
+            case MaskDataType::M64: messed_up("unexpected large mask");
+            }
+            SIMJIT_UNREACHABLE();
+        }
+        VecDataType vdtype = step->dtype.as_vec();
+
+        if (SIMJIT_A64_ASMJIT_LDP) {
+            if (auto *it = paired_ops[step->id]) {
+                VecR vec1 = create_vec_reg(vdtype);
+                VecR vec2 = create_vec_reg(vdtype);
+                aja64::Mem mem = vec_pair_mem(data.addr, vdtype);
+                cc.ldp(vec1.q(), vec2.q(), mem);
+                step_map[it->id] = vec2;
+                return vec1;
+            }
+        }
+
+        aja64::Mem mem = vec_mem(data.addr, step->dtype.as_vec());
+        if (vdtype.size_bytes() != 16) messed_up("Invalid load of dtype %s", show_vec_dtype(vdtype));
+        VecR reg = create_vec_reg(vdtype);
+        // No special handling for data.kind
+        cc.ldr(reg.q(), mem);
+        return reg;
+    }
+
+    AnyR vec_load_splat(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::LoadSplat>();
+        const ArgInfo &arg = args[data.addr.arg];
+        GpR base = arg.gp;
+        if (data.byte_offset != 0) {
+            base = cc.new_gp64();
+            cc.add(base, arg.gp, data.byte_offset);
+        }
+        if (step->dtype.is_mask()) {
+            MaskDataType mdtype = step->dtype.as_mask();
+            if (mdtype != MaskDataType::M8 && mdtype != MaskDataType::M16) {
+                messed_up("Invalid mask load of type %s", show_mask_dtype(mdtype));
+            }
+            VecR result = cc.new_vec128();
+            aja64::Mem mem = aja64::ptr(base);
+            GpR w = cc.new_gp32();
+            cc.ldrb(w, mem);
+            cc.and_(w, w, 1);
+            if (mdtype == MaskDataType::M8) {
+                cc.dup(result.b8(), w);
+                cc.cmeq(result.b8(), result.b8(), 0);
+                cc.mvn(result.b8(), result.b8());
+                return result.b8();
+            }
+            cc.dup(result.b16(), w);
+            cc.cmeq(result.b16(), result.b16(), 0);
+            cc.mvn(result.b16(), result.b16());
+            return result.b16();
+        }
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR reg = create_vec_reg(vdtype);
+        cc.ld1r(reg, aja64::ptr(base));
+        return reg;
+    }
+
+    AnyR vec_store(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Store>();
+        if (step->dtype.is_mask()) {
+            MaskDataType mdtype = step->dtype.as_mask();
+            if (mdtype != MaskDataType::M8 && mdtype != MaskDataType::M16) {
+                messed_up("Invalid mask store of type %s", show_mask_dtype(mdtype));
+            }
+
+            VecR arg = vec_subexpr(data.what);
+            size_t sz = vec_elem_size(arg);
+            if (sz != 1) { arg = shrink_mask(arg, sz, 1); }
+
+            aja64::Mem mem = mask_mem(data.addr, mdtype);
+            if (mdtype == MaskDataType::M8) {
+                VecR tmp = cc.new_vec128().b8();
+                cc.and_(tmp, vec_special_const(SpecialConstant::Bits).b8(), arg.b8());
+                cc.addv(tmp.b(), tmp.b8());
+                aja64::Gp gp = cc.new_gp32();
+                cc.umov(gp, tmp.b(0));
+                cc.strb(gp, mem);
+            } else if (mdtype == MaskDataType::M16) {
+                VecR tmp = cc.new_vec128().b16();
+                cc.and_(tmp, vec_special_const(SpecialConstant::Bits).b16(), arg.b16());
+                VecR tmp1 = cc.new_vec128();
+                cc.ext(tmp1.b16(), tmp, tmp, 8);
+                cc.zip1(tmp.b16(), tmp.b16(), tmp1.b16());
+                cc.addv(tmp.h(), tmp.h8());
+                cc.str(tmp.h(), mem);
+            } else {
+                SIMJIT_ASSERT(0);
+            }
+            return {};
+        }
+        VecDataType vdtype = step->dtype.as_vec();
+        aja64::Mem mem = vec_mem(data.addr, vdtype);
+        VecR reg = vec_subexpr(data.what);
+        if (vdtype.size_bytes() != 16) messed_up("Invalid store of dtype %s", show_vec_dtype(vdtype));
+        // No special handling for data.kind
+        cc.str(reg.q(), mem);
+        return {};
+    }
+
+    AnyR vec_store_interleave(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::StoreInterleave>();
+        VecDataType vdtype = step->dtype.as_vec();
+        if (step->dtype.is_mask()) { unsupported("Do not support mask store-interleave"); }
+        if (vdtype.size_bytes() != 16) messed_up("Invalid store-interleave of dtype %s", show_vec_dtype(vdtype));
+        aja64::Mem mem = vec_deinterleave_mem(data.dst, vdtype, data.cond == nullptr);
+        VecR even = vec_subexpr(data.even);
+        VecR odd = vec_subexpr(data.odd);
+        if (data.cond != nullptr) {
+            VecR cond = vec_subexpr(data.cond);
+            size_t cond_sz = vec_elem_size(cond);
+            if (cond_sz < vdtype.element_size_bytes()) {
+                cond = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
+            } else if (cond_sz > vdtype.element_size_bytes()) {
+                cond = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
+            }
+            VecR old_even = create_vec_reg(vdtype);
+            VecR old_odd = create_vec_reg(vdtype);
+            cc.ld2(old_even, old_odd, mem);
+            cc.bit(old_even.b16(), even.b16(), cond.b16());
+            cc.bit(old_odd.b16(), odd.b16(), cond.b16());
+            cc.st2(old_even, old_odd, mem);
+            return {};
+        }
+        if (even.id() == odd.id()) {
+            VecR copy = create_vec_reg(vdtype);
+            cc.orr(copy.b16(), odd.b16(), odd.b16());
+            odd = copy;
+        }
+        cc.st2(even, odd, mem);
+        return {};
+    }
+
+    AnyR vec_cond_store(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::CondStore>();
+        // There is no direct cond store instruction like on x86. We rewrite it manually to
+        // load+blend+store. The performance is actually surprisingly good.
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR arg = vec_subexpr(data.arg);
+        VecR cond = vec_subexpr(data.cond);
+
+        VecR tmp = cc.new_vec128();
+        cc.ldr(tmp.q(), vec_mem(data.addr, vdtype, false));
+        cc.bit(tmp.b16(), arg.b16(), cond.b16());
+        cc.str(tmp.q(), vec_mem(data.addr, vdtype));
+        return {};
+    }
+
+    AnyR vec_arith_binary(const Step *step, SuggestedReg *suggested_dst) {
+        auto &data = step->step_data<StepKind::ArithBinary>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR left = vec_subexpr(data.left);
+        if (vdtype.is_float()) {
+            VecR result = suggested_dst != nullptr ? suggested_dst->take().as<VecR>() : create_vec_reg(vdtype);
+            VecR right = vec_subexpr(data.right);
+            switch (data.op) {
+            case ArithBinaryOp::Add: cc.fadd(result, left, right); break;
+            case ArithBinaryOp::Sub: cc.fsub(result, left, right); break;
+            case ArithBinaryOp::Mul: cc.fmul(result, left, right); break;
+            case ArithBinaryOp::Div: cc.fdiv(result, left, right); break;
+            case ArithBinaryOp::Min: cc.fminnm(result, left, right); break;
+            case ArithBinaryOp::Max: cc.fmaxnm(result, left, right); break;
+            case ArithBinaryOp::And: cc.and_(result.b16(), left.b16(), right.b16()); break;
+            case ArithBinaryOp::Or: cc.orr(result.b16(), left.b16(), right.b16()); break;
+            case ArithBinaryOp::Xor: cc.eor(result.b16(), left.b16(), right.b16()); break;
+            case ArithBinaryOp::AndNot: cc.bic(result.b16(), right.b16(), left.b16()); break;
+            default: messed_up("Unexpected ArithBinary %s in float context", show_arith_binary_op(data.op));
+            }
+            return result;
+        }
+        if (SIMJIT_A64_ASMJIT_CONST_OPS && data.right->is(StepKind::Const)) {
+            VecR result = create_vec_reg(vdtype);
+            auto imm = data.right->step_data<StepKind::Const>().as_unsigned();
+            bool is_shift = imm != 0 && imm < vdtype.element_size_bits();
+            if (is_shift && (data.op == ArithBinaryOp::ShiftRightArith || data.op == ArithBinaryOp::ShiftLeftLogical ||
+                             data.op == ArithBinaryOp::ShiftRightLogical || data.op == ArithBinaryOp::RotateLeft ||
+                             data.op == ArithBinaryOp::RotateRight)) {
+                switch (data.op) {
+                case ArithBinaryOp::ShiftRightArith: cc.sshr(result, left, imm); break;
+                case ArithBinaryOp::ShiftRightLogical: cc.ushr(result, left, imm); break;
+                case ArithBinaryOp::ShiftLeftLogical: cc.shl(result, left, imm); break;
+                case ArithBinaryOp::RotateLeft:
+                    cc.shl(result, left, imm);
+                    cc.usra(result, left, vdtype.element_size_bits() - imm);
+                    break;
+                case ArithBinaryOp::RotateRight:
+                    cc.shl(result, left, vdtype.element_size_bits() - imm);
+                    cc.usra(result, left, imm);
+                    break;
+                default: SIMJIT_UNREACHABLE();
                 }
+                return result;
+            }
+        }
+        VecR right = vec_subexpr(data.right);
 
+        // Forbid suggested dst in i64 cases because they will otherwise overwrite accumulator.
+        // Other cases either work (add, and etc.) or not commutative (rotates), meaning they can't have
+        // suggested_dst.
+        //
+        // This is way less clear than similar stuff in x86 backend. Reason for that is we need to
+        // handle possibility of operation not supporting direct write to accumulator either way. Right now
+        // it works because the only place we use suggested_dst is binary op. DO NOT EXTEND THIS TO OTHER
+        // STEPS! Complexity will grow unbounded. Other cases do not usually have redudant moves, and even
+        // if they do (e.g. select), they are way less frequent than stuff with accumulators. On top of that,
+        // the only reason for doing it with accumulators is to make code nicer to look at.
+        VecR result = suggested_dst != nullptr && !(vdtype.elem == VecElemType::I64 &&
+                                                    (data.op == ArithBinaryOp::Min || data.op == ArithBinaryOp::Max ||
+                                                     data.op == ArithBinaryOp::UMin || data.op == ArithBinaryOp::UMax))
+                          ? suggested_dst->take().as<VecR>()
+                          : create_vec_reg(vdtype);
+
+        switch (data.op) {
+        case ArithBinaryOp::Add: cc.add(result, left, right); break;
+        case ArithBinaryOp::Sub: cc.sub(result, left, right); break;
+        case ArithBinaryOp::Mul:
+            if (vdtype.elem == VecElemType::I64) { unsupported("Do not support i64 mul"); }
+            cc.mul(result, left, right);
+            break;
+        case ArithBinaryOp::Mul64SE: {
+            SIMJIT_ASSERT(vdtype.elem == VecElemType::I64);
+            VecR left32 = cc.new_vec128().s2();
+            VecR right32 = cc.new_vec128().s2();
+            cc.xtn(left32, left.d2());
+            cc.xtn(right32, right.d2());
+            cc.smull(result.d2(), left32, right32);
+            break;
+        }
+        case ArithBinaryOp::Mul64ZE: {
+            SIMJIT_ASSERT(vdtype.elem == VecElemType::I64);
+            VecR left32 = cc.new_vec128().s2();
+            VecR right32 = cc.new_vec128().s2();
+            cc.xtn(left32, left.d2());
+            cc.xtn(right32, right.d2());
+            cc.umull(result.d2(), left32, right32);
+            break;
+        }
+        case ArithBinaryOp::Min:
+            if (vdtype.elem == VecElemType::I64) {
+                // There is no direct encoding but this case is easy enough to write by hand
+                cc.cmgt(result, left, right);
+                cc.bsl(result.b16(), right.b16(), left.b16());
+                break;
+            }
+            cc.smin(result, left, right);
+            break;
+        case ArithBinaryOp::Max:
+            if (vdtype.elem == VecElemType::I64) {
+                cc.cmgt(result, left, right);
+                cc.bsl(result.b16(), left.b16(), right.b16());
+                break;
+            }
+            cc.smax(result, left, right);
+            break;
+        case ArithBinaryOp::UMin:
+            if (vdtype.elem == VecElemType::I64) {
+                cc.cmhi(result, left, right);
+                cc.bsl(result.b16(), right.b16(), left.b16());
+                break;
+            }
+            cc.umin(result, left, right);
+            break;
+        case ArithBinaryOp::UMax:
+            if (vdtype.elem == VecElemType::I64) {
+                cc.cmhi(result, left, right);
+                cc.bsl(result.b16(), left.b16(), right.b16());
+                break;
+            }
+            cc.umax(result, left, right);
+            break;
+        case ArithBinaryOp::And: cc.and_(result.b16(), left.b16(), right.b16()); break;
+        case ArithBinaryOp::Or: cc.orr(result.b16(), left.b16(), right.b16()); break;
+        case ArithBinaryOp::Xor: cc.eor(result.b16(), left.b16(), right.b16()); break;
+        case ArithBinaryOp::AndNot: cc.bic(result.b16(), right.b16(), left.b16()); break;
+        case ArithBinaryOp::ShiftRightArith: {
+            cc.neg(result, right);
+            cc.sshl(result, left, result);
+            break;
+        }
+        case ArithBinaryOp::ShiftRightLogical: {
+            cc.neg(result, right);
+            cc.ushl(result, left, result);
+            break;
+        }
+        case ArithBinaryOp::ShiftLeftLogical: cc.ushl(result, left, right); break;
+        case ArithBinaryOp::RotateLeft: {
+            if (vdtype.elem != VecElemType::I32 && vdtype.elem != VecElemType::I64)
+                unsupported("Do not support rotate left for type %s", show_vec_dtype(vdtype));
+            cc.ushl(result, left, right);
+            VecR tmp1 = create_vec_reg(vdtype);
+            auto con = vdtype.elem == VecElemType::I32 ? SpecialConstant::I32_32 : SpecialConstant::I64_64;
+            cc.sub(tmp1, right, vec_special_const(con));
+            cc.ushl(tmp1, left, tmp1);
+            cc.orr(result.b16(), result.b16(), tmp1.b16());
+            break;
+        }
+        case ArithBinaryOp::RotateRight: {
+            if (vdtype.elem != VecElemType::I32 && vdtype.elem != VecElemType::I64)
+                unsupported("Do not support rotate right for type %s", show_vec_dtype(vdtype));
+            VecR tmp1 = create_vec_reg(vdtype);
+            cc.neg(tmp1, right);
+            cc.ushl(result, left, tmp1);
+            auto con = vdtype.elem == VecElemType::I32 ? SpecialConstant::I32_32 : SpecialConstant::I64_64;
+            cc.sub(tmp1, vec_special_const(con), right);
+            cc.ushl(tmp1, left, tmp1);
+            cc.orr(result.b16(), result.b16(), tmp1.b16());
+            break;
+        }
+        case ArithBinaryOp::UDiv:
+        case ArithBinaryOp::Div:
+        case ArithBinaryOp::UMod:
+        case ArithBinaryOp::Mod: unsupported("Do not support int div");
+        }
+        return result;
+    }
+
+    AnyR vec_funnel_shift(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::FunnelShift>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR left = vec_subexpr(data.left);
+        VecR right = vec_subexpr(data.right);
+        VecR result = create_vec_reg(vdtype);
+
+        if (SIMJIT_A64_ASMJIT_CONST_OPS && data.amount->is(StepKind::Const)) {
+            uint64_t imm = data.amount->step_data<StepKind::Const>().as_unsigned();
+            if (data.kind == FunnelShiftKind::Left) {
+                cc.shl(result, left, imm);
+                cc.sri(result, right, vdtype.element_size_bits() - imm);
+            } else {
+                cc.shl(result, left, vdtype.element_size_bits() - imm);
+                cc.sri(result, right, imm);
+            }
+            return result;
+        }
+        VecR amount = vec_subexpr(data.amount);
+        auto width = vdtype.elem == VecElemType::I16   ? SpecialConstant::I16_16
+                     : vdtype.elem == VecElemType::I32 ? SpecialConstant::I32_32
+                                                       : SpecialConstant::I64_64;
+        if (data.kind == FunnelShiftKind::Left) {
+            cc.ushl(result, left, amount);
+            VecR tmp = create_vec_reg(vdtype);
+            cc.sub(tmp, amount, vec_special_const(width));
+            cc.ushl(tmp, right, tmp);
+            cc.orr(result.b16(), result.b16(), tmp.b16());
+        } else {
+            VecR tmp1 = create_vec_reg(vdtype);
+            cc.neg(tmp1, amount);
+            cc.ushl(result, right, tmp1);
+            VecR tmp2 = create_vec_reg(vdtype);
+            cc.sub(tmp2, vec_special_const(width), amount);
+            cc.ushl(tmp2, left, tmp2);
+            cc.orr(result.b16(), result.b16(), tmp2.b16());
+        }
+        return result;
+    }
+
+    AnyR vec_arith_unary(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::ArithUnary>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR arg = float_subexpr(data.arg);
+        VecR result = create_vec_reg(vdtype);
+        if (vdtype.is_float()) {
+            switch (data.op) {
+            case ArithUnaryOp::Lzcnt:
+            case ArithUnaryOp::Tzcnt:
+            case ArithUnaryOp::Popcount:
+                messed_up("Unexpected ArithUnary %s in float context", show_arith_unary_op(data.op));
+            case ArithUnaryOp::Abs: cc.fabs(result, arg); break;
+            case ArithUnaryOp::Not: cc.mvn(result.b16(), arg.b16()); break;
+            case ArithUnaryOp::Negate: cc.fneg(result, arg); break;
+            case ArithUnaryOp::RoundNearest: cc.frintn(result, arg); break;
+            case ArithUnaryOp::RoundDown: cc.frintm(result, arg); break;
+            case ArithUnaryOp::RoundUp: cc.frintp(result, arg); break;
+            case ArithUnaryOp::RoundTruncate: cc.frintz(result, arg); break;
+            case ArithUnaryOp::Rcp: {
+                // Two NR iterations for F32 and three for F64 stay within the 3 ULP runtime comparison
+                // tolerance of the division-based 1/x result; bit-exact match is not expected.
+                cc.frecpe(result, arg);
                 VecR tmp = create_vec_reg(vdtype);
-                size_t cond_sz = vec_elem_size(cond);
-                if (cond_sz != vdtype.element_size_bytes()) {
-                    if (cond_sz < vdtype.element_size_bytes()) {
-                        cond = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
-                    } else {
-                        cond = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
-                    }
+                // 1 NR
+                cc.frecps(tmp, arg, result);
+                cc.fmul(result, result, tmp);
+                // 2 NR
+                cc.frecps(tmp, arg, result);
+                cc.fmul(result, result, tmp);
+                if (vdtype.elem == VecElemType::F64) {
+                    // 3 NR
+                    cc.frecps(tmp, arg, result);
+                    cc.fmul(result, result, tmp);
                 }
-                GpR base = args[data.dst].gp;
-                GpR addr = cc.new_gp64();
-                if (vdtype.elem == VecElemType::I8) {
-                    cc.and_(tmp.b16(), cond.b16(), vec_special_const(SpecialConstant::I8_MaskBits).b16());
-
-                    VecR high_tmp = cc.new_vec128();
-                    cc.ext(high_tmp.b16(), tmp.b16(), tmp.b16(), 8);
-
-                    cc.addv(tmp.b(), tmp.b8());
-                    GpR tmpGp = cc.new_gp64();
-                    cc.umov(tmpGp.w(), tmp.b(0));
-
-                    VecR idx = cc.new_vec128();
-                    cc.ldr(idx.q(),
-                           aja64::ptr(gp_special_const(SpecialConstant::I8_PackIndices), tmpGp.w(), aja64::uxtw(4)));
-                    cc.tbl(idx.b16(), arg.b16(), idx.b16());
-                    cc.add(addr, base, acc);
-                    cc.str(idx.d(), aja64::ptr(addr));
-                    add_u8_popcount_to_acc(acc, tmpGp);
-
-                    cc.addv(high_tmp.b(), high_tmp.b8());
-                    cc.umov(tmpGp.w(), high_tmp.b(0));
-                    cc.ldr(idx.q(),
-                           aja64::ptr(gp_special_const(SpecialConstant::I8_PackIndices), tmpGp.w(), aja64::uxtw(4)));
-                    VecR high_arg = cc.new_vec128();
-                    cc.ext(high_arg.b16(), arg.b16(), arg.b16(), 8);
-                    cc.tbl(idx.b16(), high_arg.b16(), idx.b16());
-                    cc.add(addr, base, acc);
-                    cc.str(idx.d(), aja64::ptr(addr));
-                    add_u8_popcount_to_acc(acc, tmpGp);
-                    return {};
-                }
-                if (vdtype.elem == VecElemType::I16) {
-                    cc.and_(tmp.b16(), cond.b16(), vec_special_const(SpecialConstant::I16_MaskBits).b16());
-                    cc.addv(tmp.h(), tmp.h8());
-                    GpR tmpGp = cc.new_gp64();
-                    cc.umov(tmpGp.w(), tmp.h(0));
-
-                    VecR idx = cc.new_vec128();
-                    cc.ldr(idx.q(),
-                           aja64::ptr(gp_special_const(SpecialConstant::I16_PackIndices), tmpGp.w(), aja64::uxtw(4)));
-                    cc.tbl(idx.b16(), arg.b16(), idx.b16());
-                    cc.add(addr, base, acc, aja64::lsl(1));
-                    cc.str(idx.q(), aja64::ptr(addr));
-                    add_u8_popcount_to_acc(acc, tmpGp);
-                    return {};
-                }
-
-                auto mask =
-                    vdtype.elem == VecElemType::I64 ? SpecialConstant::I64_MaskBits : SpecialConstant::I32_MaskBits;
-                cc.and_(tmp.b16(), cond.b16(), vec_special_const(mask).b16());
-                cc.addv(tmp.s(), tmp.s4());
-                GpR tmpGp = cc.new_gp64();
-                cc.fmov(tmpGp.w(), tmp.s());
-                VecR idx = cc.new_vec128();
-                auto pack_idx = vdtype.elem == VecElemType::I64 ? SpecialConstant::I64_PackIndices
-                                                                : SpecialConstant::I32_PackIndices;
-                cc.ldr(idx.q(), aja64::ptr(gp_special_const(pack_idx), tmpGp.w(), aja64::uxtw(4)));
-                cc.tbl(idx.b16(), arg.b16(), idx.b16());
-                cc.add(addr, base, acc, aja64::lsl(vdtype.elem == VecElemType::I64 ? 3 : 2));
-                cc.str(idx.q(), aja64::ptr(addr));
-                if (vdtype.elem == VecElemType::I64) {
-                    // 2 bit integer. It is trivial to count manually
-                    // Here we do: x - (x >> 1)
-                    cc.sub(tmpGp.w(), tmpGp.w(), tmpGp.w(), aja64::lsr(1));
-                } else {
-                    GpR x = cc.new_gp32();
-                    // Here we have 4 bit integer. Not so trivial to count manually, but still easy.
-                    // Use same trick as for 2 bit integer, since it uses inline shifts nicely and looks smart.
-                    cc.lsr(addr.w(), tmpGp.w(), 2);
-                    cc.sub(x, addr.w(), addr.w(), aja64::lsr(1));
-                    cc.and_(addr.w(), tmpGp.w(), 0b11);
-                    cc.sub(tmpGp.w(), addr.w(), addr.w(), aja64::lsr(1));
-                    cc.add(tmpGp.w(), tmpGp.w(), x);
-                }
-                cc.add(acc, acc, tmpGp);
-                return {};
+                break;
             }
-            SIMJIT_MATCH (StepKind::Pack128) {
-                VecDataType dtype = step->dtype.as_vec();
-                if (dtype.elem != VecElemType::I64 || dtype.nelems() != 2) {
-                    messed_up("i128 vector pack has non-two-i64-lane dtype %s", show_vec_dtype(dtype));
+            case ArithUnaryOp::Sqrt: cc.fsqrt(result, arg); break;
+            case ArithUnaryOp::Rsqrt: {
+                // Same accuracy note as Rcp above.
+                cc.frsqrte(result, arg);
+                VecR tmp = create_vec_reg(vdtype);
+                // 1 NR
+                cc.fmul(tmp, result, result);
+                cc.frsqrts(tmp, arg, tmp);
+                cc.fmul(result, result, tmp);
+                // 2 NR
+                cc.fmul(tmp, result, result);
+                cc.frsqrts(tmp, arg, tmp);
+                cc.fmul(result, result, tmp);
+                if (vdtype.elem == VecElemType::F64) {
+                    // 3 NR
+                    cc.fmul(tmp, result, result);
+                    cc.frsqrts(tmp, arg, tmp);
+                    cc.fmul(result, result, tmp);
                 }
-                GpR acc = accs[mir_func->accs.index(data.acc)].as<GpR>();
-                GpR base = args[data.dst].gp;
-                VecR low = vec_subexpr(data.low);
-                VecR high = vec_subexpr(data.high);
-                VecR cond = vec_subexpr(data.cond);
-                for (size_t lane = 0; lane < 2; ++lane) {
-                    GpR active = cc.new_gp64();
-                    GpR addr = cc.new_gp64();
-                    aj::Label skip_label = cc.new_anonymous_label("skip");
-                    cc.umov(active, cond.d(lane));
-                    cc.cbz(active, skip_label);
-                    cc.add(addr, base, acc, aja64::lsl(4));
-                    cc.st1(low.d(lane), aja64::ptr(addr));
-                    cc.add(addr, addr, 8);
-                    cc.st1(high.d(lane), aja64::ptr(addr));
-                    cc.add(acc, acc, 1);
-                    cc.bind(skip_label);
-                }
-                return {};
+                break;
             }
-            SIMJIT_MATCH (StepKind::Const) {
-                if (step->dtype.is_mask()) {
-                    MaskDataType mdtype = step->dtype.as_mask();
-                    VecR result = cc.new_vec128();
-                    uint8_t imm = data.is_zero() ? 0 : 0xff;
-                    switch (mdtype) {
-                    case MaskDataType::M2: result = result.d2(); break;
-                    case MaskDataType::M4: result = result.s4(); break;
-                    case MaskDataType::M8: result = result.h8(); break;
-                    case MaskDataType::M16: result = result.b16(); break;
-                    case MaskDataType::M32:
-                    case MaskDataType::M64: messed_up("Invalid mask const of type %s", show_mask_dtype(mdtype));
-                    }
-                    cc.movi(result.b16(), imm);
-                    return result;
-                }
-
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR reg = create_vec_reg(vdtype);
-                switch (vdtype.elem) {
-                case VecElemType::I8: cc.movi(reg, data.as_unsigned() & 0xff); break;
-                case VecElemType::I16: {
-                    if (data.as_unsigned() <= 0xff) {
-                        cc.movi(reg, data.as_unsigned());
-                        break;
-                    }
-                    GpR tmp = cc.new_gp32();
-                    init_int_const(tmp, data, ScalarDataType::I16);
-                    cc.dup(reg, tmp);
-                    break;
-                }
-                case VecElemType::I32: {
-                    if (data.as_unsigned() <= 0xff) {
-                        cc.movi(reg, data.as_unsigned());
-                        break;
-                    }
-                    GpR tmp = cc.new_gp32();
-                    init_int_const(tmp, data, ScalarDataType::I32);
-                    cc.dup(reg, tmp);
-                    break;
-                }
-                case VecElemType::I64: {
-                    if (aja64::Utils::is_byte_mask_imm(data.as_unsigned())) {
-                        cc.movi(reg, data.as_unsigned());
-                        break;
-                    }
-                    GpR tmp = cc.new_gp64();
-                    init_int_const(tmp, data, ScalarDataType::I64);
-                    cc.dup(reg, tmp);
-                    break;
-                }
-                case VecElemType::F32: {
-                    init_f32_const(reg, data.as_f32(), true);
-                    break;
-                }
-                case VecElemType::F64: {
-                    init_f64_const(reg, data.as_f64(), true);
-                    break;
-                }
-                }
-                return reg;
             }
-            SIMJIT_MATCH (StepKind::VecConst) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR reg = create_vec_reg(vdtype);
-                aja64::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, data.mem, vdtype.size_bytes());
-                cc.ldr(reg, mem);
-                return reg;
-            }
-            SIMJIT_MATCH (StepKind::LoadDeinterleave) {
-                if (step->dtype.is_mask()) { unsupported("Do not support mask load-deinterleave"); }
-                VecDataType vdtype = step->dtype.as_vec();
-                if (data.lane_count != 2 || data.lane >= data.lane_count) {
-                    unsupported("Unsupported deinterleave lane %u of %u", data.lane, data.lane_count);
-                }
-                // subexpr() returns a cached register when the partner already emitted the pair, so reaching
-                // this point means this lane emits the pair now and fills the partner's slot. Pairing comes
-                // from the MIR interleave lane lists.
-                Step *partner = mir_func->interleave.by_argument[data.addr.arg].find_partner(step);
-                if (vdtype.size_bytes() != 16) messed_up("Invalid deinterleave of dtype %s", show_vec_dtype(vdtype));
-                // The MIR offset counts logical rows; the pair occupies lane_count rows worth of elements.
-                aja64::Mem mem = vec_deinterleave_mem(data.addr, vdtype);
-                VecR even = create_vec_reg(vdtype);
-                VecR odd = create_vec_reg(vdtype);
-                cc.ld2(even, odd, mem);
-                if (partner != nullptr) { step_map[partner->id] = data.lane == 0 ? odd : even; }
-                return data.lane == 0 ? even : odd;
-            }
-            SIMJIT_MATCH (StepKind::Load) {
-                if (step->dtype.is_mask()) {
-                    MaskDataType mdtype = step->dtype.as_mask();
-                    VecR result = cc.new_vec128();
-                    switch (mdtype) {
-                    case MaskDataType::M2: {
-                        GpR row = mask_row_offset(data.addr.offset);
-                        aja64::Mem mem = small_mask_mem(data.addr, row);
-                        GpR loaded = cc.new_gp64();
-                        cc.ldrb(loaded.w(), mem);
-                        GpR tmp = cc.new_gp64();
-                        cc.and_(tmp, row, 7);
-                        cc.lsr(loaded, loaded, tmp);
-                        cc.dup(result.d2(), loaded);
-                        cc.cmtst(result.d2(), result.d2(), vec_special_const(SpecialConstant::I64_MaskBits).d2());
-                        return result.d2();
-                    }
-                    case MaskDataType::M4: {
-                        GpR row = mask_row_offset(data.addr.offset);
-                        aja64::Mem mem = small_mask_mem(data.addr, row);
-                        GpR loaded = cc.new_gp32();
-                        cc.ldrb(loaded, mem);
-                        GpR tmp = cc.new_gp32();
-                        cc.and_(tmp, row.r32(), 7);
-                        cc.lsr(loaded, loaded, tmp);
-                        cc.dup(result.s4(), loaded);
-                        cc.cmtst(result.s4(), result.s4(), vec_special_const(SpecialConstant::I32_MaskBits).s4());
-                        return result.s4();
-                    }
-                    case MaskDataType::M8: {
-                        aja64::Mem mem = mask_mem(data.addr, mdtype);
-                        cc.ld1r(result.b8(), mem);
-                        cc.cmtst(result.b8(), result.b8(), vec_special_const(SpecialConstant::Bits).b8());
-                        return result.b8();
-                    }
-                    case MaskDataType::M16: {
-                        aja64::Mem mem = mask_mem(data.addr, mdtype);
-                        cc.ld1r(result.h4(), mem);
-                        cc.tbl(result.b16(), result.b16(), vec_special_const(SpecialConstant::Zero8One8).b16());
-                        cc.cmtst(result.b16(), result.b16(), vec_special_const(SpecialConstant::Bits).b16());
-                        return result.b16();
-                    }
-                    case MaskDataType::M32:
-                    case MaskDataType::M64: messed_up("unexpected large mask");
-                    }
-                    SIMJIT_UNREACHABLE();
-                }
-                VecDataType vdtype = step->dtype.as_vec();
+            return result;
+        }
 
-                if (SIMJIT_A64_ASMJIT_LDP) {
-                    if (auto *it = paired_ops[step->id]) {
-                        VecR vec1 = create_vec_reg(vdtype);
-                        VecR vec2 = create_vec_reg(vdtype);
-                        aja64::Mem mem = vec_pair_mem(data.addr, vdtype);
-                        cc.ldp(vec1.q(), vec2.q(), mem);
-                        step_map[it->id] = vec2;
-                        return vec1;
-                    }
-                }
-
-                aja64::Mem mem = vec_mem(data.addr, step->dtype.as_vec());
-                if (vdtype.size_bytes() != 16) messed_up("Invalid load of dtype %s", show_vec_dtype(vdtype));
-                VecR reg = create_vec_reg(vdtype);
-                // No special handling for data.kind
-                cc.ldr(reg.q(), mem);
-                return reg;
-            }
-            SIMJIT_MATCH (StepKind::LoadSplat) {
-                const ArgInfo &arg = args[data.addr.arg];
-                GpR base = arg.gp;
-                if (data.byte_offset != 0) {
-                    base = cc.new_gp64();
-                    cc.add(base, arg.gp, data.byte_offset);
-                }
-                if (step->dtype.is_mask()) {
-                    MaskDataType mdtype = step->dtype.as_mask();
-                    if (mdtype != MaskDataType::M8 && mdtype != MaskDataType::M16) {
-                        messed_up("Invalid mask load of type %s", show_mask_dtype(mdtype));
-                    }
-                    VecR result = cc.new_vec128();
-                    aja64::Mem mem = aja64::ptr(base);
-                    GpR w = cc.new_gp32();
-                    cc.ldrb(w, mem);
-                    cc.and_(w, w, 1);
-                    if (mdtype == MaskDataType::M8) {
-                        cc.dup(result.b8(), w);
-                        cc.cmeq(result.b8(), result.b8(), 0);
-                        cc.mvn(result.b8(), result.b8());
-                        return result.b8();
-                    }
-                    cc.dup(result.b16(), w);
-                    cc.cmeq(result.b16(), result.b16(), 0);
-                    cc.mvn(result.b16(), result.b16());
-                    return result.b16();
-                }
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR reg = create_vec_reg(vdtype);
-                cc.ld1r(reg, aja64::ptr(base));
-                return reg;
-            }
-
-            SIMJIT_MATCH (StepKind::Store) {
-                if (step->dtype.is_mask()) {
-                    MaskDataType mdtype = step->dtype.as_mask();
-                    if (mdtype != MaskDataType::M8 && mdtype != MaskDataType::M16) {
-                        messed_up("Invalid mask store of type %s", show_mask_dtype(mdtype));
-                    }
-
-                    VecR arg = vec_subexpr(data.what);
-                    size_t sz = vec_elem_size(arg);
-                    if (sz != 1) { arg = shrink_mask(arg, sz, 1); }
-
-                    aja64::Mem mem = mask_mem(data.addr, mdtype);
-                    if (mdtype == MaskDataType::M8) {
-                        VecR tmp = cc.new_vec128().b8();
-                        cc.and_(tmp, vec_special_const(SpecialConstant::Bits).b8(), arg.b8());
-                        cc.addv(tmp.b(), tmp.b8());
-                        aja64::Gp gp = cc.new_gp32();
-                        cc.umov(gp, tmp.b(0));
-                        cc.strb(gp, mem);
-                    } else if (mdtype == MaskDataType::M16) {
-                        VecR tmp = cc.new_vec128().b16();
-                        cc.and_(tmp, vec_special_const(SpecialConstant::Bits).b16(), arg.b16());
-                        VecR tmp1 = cc.new_vec128();
-                        cc.ext(tmp1.b16(), tmp, tmp, 8);
-                        cc.zip1(tmp.b16(), tmp.b16(), tmp1.b16());
-                        cc.addv(tmp.h(), tmp.h8());
-                        cc.str(tmp.h(), mem);
-                    } else {
-                        SIMJIT_ASSERT(0);
-                    }
-                    return {};
-                }
-                VecDataType vdtype = step->dtype.as_vec();
-                aja64::Mem mem = vec_mem(data.addr, vdtype);
-                VecR reg = vec_subexpr(data.what);
-                if (vdtype.size_bytes() != 16) messed_up("Invalid store of dtype %s", show_vec_dtype(vdtype));
-                // No special handling for data.kind
-                cc.str(reg.q(), mem);
-                return {};
-            }
-
-            SIMJIT_MATCH (StepKind::StoreInterleave) {
-                VecDataType vdtype = step->dtype.as_vec();
-                if (step->dtype.is_mask()) { unsupported("Do not support mask store-interleave"); }
-                if (vdtype.size_bytes() != 16)
-                    messed_up("Invalid store-interleave of dtype %s", show_vec_dtype(vdtype));
-                aja64::Mem mem = vec_deinterleave_mem(data.dst, vdtype, data.cond == nullptr);
-                VecR even = vec_subexpr(data.even);
-                VecR odd = vec_subexpr(data.odd);
-                if (data.cond != nullptr) {
-                    VecR cond = vec_subexpr(data.cond);
-                    size_t cond_sz = vec_elem_size(cond);
-                    if (cond_sz < vdtype.element_size_bytes()) {
-                        cond = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
-                    } else if (cond_sz > vdtype.element_size_bytes()) {
-                        cond = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
-                    }
-                    VecR old_even = create_vec_reg(vdtype);
-                    VecR old_odd = create_vec_reg(vdtype);
-                    cc.ld2(old_even, old_odd, mem);
-                    cc.bit(old_even.b16(), even.b16(), cond.b16());
-                    cc.bit(old_odd.b16(), odd.b16(), cond.b16());
-                    cc.st2(old_even, old_odd, mem);
-                    return {};
-                }
-                if (even.id() == odd.id()) {
-                    VecR copy = create_vec_reg(vdtype);
-                    cc.orr(copy.b16(), odd.b16(), odd.b16());
-                    odd = copy;
-                }
-                cc.st2(even, odd, mem);
-                return {};
-            }
-
-            SIMJIT_MATCH (StepKind::CondStore) {
-                // There is no direct cond store instruction like on x86. We rewrite it manually to
-                // load+blend+store. The performance is actually surprisingly good.
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR arg = vec_subexpr(data.arg);
-                VecR cond = vec_subexpr(data.cond);
-
+        switch (data.op) {
+        case ArithUnaryOp::Not: cc.mvn(result.b16(), arg.b16()); break;
+        case ArithUnaryOp::Negate: cc.neg(result, arg); break;
+        case ArithUnaryOp::Abs: cc.abs(result, arg); break;
+        case ArithUnaryOp::Lzcnt:
+            if (vdtype.elem == VecElemType::I64) {
+                // NOTE: I wrote this myself, didn't look into LLVM output. Probably can be optimized.
                 VecR tmp = cc.new_vec128();
-                cc.ldr(tmp.q(), vec_mem(data.addr, vdtype, false));
-                cc.bit(tmp.b16(), arg.b16(), cond.b16());
-                cc.str(tmp.q(), vec_mem(data.addr, vdtype));
-                return {};
+                cc.clz(tmp.s4(), arg.s4()); // [a0l a0h a1l a1h]
+                VecR tmp1 = cc.new_vec128();
+                cc.ushr(tmp1.d2(), tmp.d2(), 32); // [a0h 0   a1h 0  ]
+                cc.cmeq(result.s4(), tmp1.s4(),
+                        vec_special_const(SpecialConstant::I32_32)); // [a0h == 32, false, a1h == 32, false]
+                // if (a0h == 32) ? 32 + a0l : a0h
+                cc.add(tmp.s4(), tmp1.s4(), tmp.s4());
+                cc.bsl(result.b16(), tmp.b16(), tmp1.b16());
+                break;
             }
+            cc.clz(result, arg);
+            break;
+        case ArithUnaryOp::Tzcnt: messed_up("vector tzcnt should have been rewritten");
+        case ArithUnaryOp::Popcount: {
+            cc.cnt(result.b16(), arg.b16());
+            switch (vdtype.elem) {
+            case VecElemType::I8: break;
+            case VecElemType::I16: cc.uaddlp(result.h8(), result.b16()); break;
+            case VecElemType::I32:
+                cc.uaddlp(result.h8(), result.b16());
+                cc.uaddlp(result.s4(), result.h8());
+                break;
+            case VecElemType::I64: {
+                VecR tmp = cc.new_vec128();
+                cc.movi(tmp.d2(), 0);
+                cc.udot(tmp.s4(), result.b16(), vec_special_const(SpecialConstant::I8_1));
+                cc.uaddlp(result.d2(), tmp.s4());
+                break;
+            }
+            default: SIMJIT_UNREACHABLE();
+            }
+            break;
+        }
+        case ArithUnaryOp::RoundNearest:
+        case ArithUnaryOp::RoundDown:
+        case ArithUnaryOp::RoundUp:
+        case ArithUnaryOp::RoundTruncate:
+        case ArithUnaryOp::Rcp:
+        case ArithUnaryOp::Sqrt:
+        case ArithUnaryOp::Rsqrt: messed_up("Unexpected ArithUnary %s in int context", show_arith_unary_op(data.op));
+        }
+        return result;
+    }
 
-            SIMJIT_MATCH (StepKind::ArithBinary) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR left = vec_subexpr(data.left);
-                if (vdtype.is_float()) {
-                    VecR result = suggested_dst != nullptr ? suggested_dst->take().as<VecR>() : create_vec_reg(vdtype);
-                    VecR right = vec_subexpr(data.right);
-                    switch (data.op) {
-                    case ArithBinaryOp::Add: cc.fadd(result, left, right); break;
-                    case ArithBinaryOp::Sub: cc.fsub(result, left, right); break;
-                    case ArithBinaryOp::Mul: cc.fmul(result, left, right); break;
-                    case ArithBinaryOp::Div: cc.fdiv(result, left, right); break;
-                    case ArithBinaryOp::Min: cc.fminnm(result, left, right); break;
-                    case ArithBinaryOp::Max: cc.fmaxnm(result, left, right); break;
-                    case ArithBinaryOp::And: cc.and_(result.b16(), left.b16(), right.b16()); break;
-                    case ArithBinaryOp::Or: cc.orr(result.b16(), left.b16(), right.b16()); break;
-                    case ArithBinaryOp::Xor: cc.eor(result.b16(), left.b16(), right.b16()); break;
-                    case ArithBinaryOp::AndNot: cc.bic(result.b16(), right.b16(), left.b16()); break;
-                    default: messed_up("Unexpected ArithBinary %s in float context", show_arith_binary_op(data.op));
-                    }
-                    return result;
-                }
-                if (SIMJIT_A64_ASMJIT_CONST_OPS && data.right->is(StepKind::Const)) {
-                    VecR result = create_vec_reg(vdtype);
-                    auto imm = data.right->step_data<StepKind::Const>().as_unsigned();
-                    bool is_shift = imm != 0 && imm < vdtype.element_size_bits();
-                    if (is_shift &&
-                        (data.op == ArithBinaryOp::ShiftRightArith || data.op == ArithBinaryOp::ShiftLeftLogical ||
-                         data.op == ArithBinaryOp::ShiftRightLogical || data.op == ArithBinaryOp::RotateLeft ||
-                         data.op == ArithBinaryOp::RotateRight)) {
-                        switch (data.op) {
-                        case ArithBinaryOp::ShiftRightArith: cc.sshr(result, left, imm); break;
-                        case ArithBinaryOp::ShiftRightLogical: cc.ushr(result, left, imm); break;
-                        case ArithBinaryOp::ShiftLeftLogical: cc.shl(result, left, imm); break;
-                        case ArithBinaryOp::RotateLeft:
-                            cc.shl(result, left, imm);
-                            cc.usra(result, left, vdtype.element_size_bits() - imm);
-                            break;
-                        case ArithBinaryOp::RotateRight:
-                            cc.shl(result, left, vdtype.element_size_bits() - imm);
-                            cc.usra(result, left, imm);
-                            break;
-                        default: SIMJIT_UNREACHABLE();
-                        }
-                        return result;
-                    }
-                }
-                VecR right = vec_subexpr(data.right);
+    AnyR vec_int_cast(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::IntCast>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR result = create_vec_reg(vdtype);
+        VecElemType from = data.arg->dtype.as_vec().elem;
+        VecElemType to = step->dtype.as_vec().elem;
+        VecR arg = vec_subexpr(data.arg);
 
-                // Forbid suggested dst in i64 cases because they will otherwise overwrite accumulator.
-                // Other cases either work (add, and etc.) or not commutative (rotates), meaning they can't have
-                // suggested_dst.
-                //
-                // This is way less clear than similar stuff in x86 backend. Reason for that is we need to
-                // handle possibility of operation not supporting direct write to accumulator either way. Right now
-                // it works because the only place we use suggested_dst is binary op. DO NOT EXTEND THIS TO OTHER
-                // STEPS! Complexity will grow unbounded. Other cases do not usually have redudant moves, and even
-                // if they do (e.g. select), they are way less frequent than stuff with accumulators. On top of that,
-                // the only reason for doing it with accumulators is to make code nicer to look at.
-                VecR result =
-                    suggested_dst != nullptr && !(vdtype.elem == VecElemType::I64 &&
-                                                  (data.op == ArithBinaryOp::Min || data.op == ArithBinaryOp::Max ||
-                                                   data.op == ArithBinaryOp::UMin || data.op == ArithBinaryOp::UMax))
-                        ? suggested_dst->take().as<VecR>()
-                        : create_vec_reg(vdtype);
+        if (vec_elem_size_bytes(from) > vec_elem_size_bytes(to)) {
+            SIMJIT_ASSERT(data.kind == IntCastKind::Trunc);
+            cc.xtn(result, arg);
+            return result;
+        }
+        if (data.kind == IntCastKind::Sext) {
+            cc.sxtl(result, arg);
+        } else {
+            cc.uxtl(result, arg);
+        }
+        return result;
+    }
 
+    AnyR vec_float_cast(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::FloatCast>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR result = create_vec_reg(vdtype);
+        VecElemType from = data.arg->dtype.as_vec().elem;
+        VecElemType to = step->dtype.as_vec().elem;
+        VecR arg = vec_subexpr(data.arg);
+        if (vec_elem_is_float(from) && vec_elem_is_float(to)) {
+            cc.fcvt(result, arg);
+            return result;
+        }
+        if (vec_elem_is_float(to)) {
+            if (data.is_unsigned) {
+                cc.ucvtf(result, arg);
+            } else {
+                cc.scvtf(result, arg);
+            }
+            return result;
+        }
+        if (data.is_unsigned) {
+            cc.fcvtzu(result, arg);
+        } else {
+            cc.fcvtzs(result, arg);
+        }
+        return result;
+    }
+
+    AnyR vec_bit_cast(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::BitCast>();
+        // Yes, we don't do anything here
+        return subexpr(data);
+    }
+
+    AnyR vec_compare(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Compare>();
+        VecDataType arg_dtype = data.left->dtype.as_vec();
+        VecR left = vec_subexpr(data.left);
+        VecR result = create_vec_reg(arg_dtype);
+        if (SIMJIT_A64_ASMJIT_CONST_OPS && step_is_zero(data.right) && !data.is_unsigned) {
+            if (arg_dtype.is_float()) {
                 switch (data.op) {
-                case ArithBinaryOp::Add: cc.add(result, left, right); break;
-                case ArithBinaryOp::Sub: cc.sub(result, left, right); break;
-                case ArithBinaryOp::Mul:
-                    if (vdtype.elem == VecElemType::I64) { unsupported("Do not support i64 mul"); }
-                    cc.mul(result, left, right);
-                    break;
-                case ArithBinaryOp::Mul64SE: {
-                    SIMJIT_ASSERT(vdtype.elem == VecElemType::I64);
-                    VecR left32 = cc.new_vec128().s2();
-                    VecR right32 = cc.new_vec128().s2();
-                    cc.xtn(left32, left.d2());
-                    cc.xtn(right32, right.d2());
-                    cc.smull(result.d2(), left32, right32);
-                    break;
-                }
-                case ArithBinaryOp::Mul64ZE: {
-                    SIMJIT_ASSERT(vdtype.elem == VecElemType::I64);
-                    VecR left32 = cc.new_vec128().s2();
-                    VecR right32 = cc.new_vec128().s2();
-                    cc.xtn(left32, left.d2());
-                    cc.xtn(right32, right.d2());
-                    cc.umull(result.d2(), left32, right32);
-                    break;
-                }
-                case ArithBinaryOp::Min:
-                    if (vdtype.elem == VecElemType::I64) {
-                        // There is no direct encoding but this case is easy enough to write by hand
-                        cc.cmgt(result, left, right);
-                        cc.bsl(result.b16(), right.b16(), left.b16());
-                        break;
-                    }
-                    cc.smin(result, left, right);
-                    break;
-                case ArithBinaryOp::Max:
-                    if (vdtype.elem == VecElemType::I64) {
-                        cc.cmgt(result, left, right);
-                        cc.bsl(result.b16(), left.b16(), right.b16());
-                        break;
-                    }
-                    cc.smax(result, left, right);
-                    break;
-                case ArithBinaryOp::UMin:
-                    if (vdtype.elem == VecElemType::I64) {
-                        cc.cmhi(result, left, right);
-                        cc.bsl(result.b16(), right.b16(), left.b16());
-                        break;
-                    }
-                    cc.umin(result, left, right);
-                    break;
-                case ArithBinaryOp::UMax:
-                    if (vdtype.elem == VecElemType::I64) {
-                        cc.cmhi(result, left, right);
-                        cc.bsl(result.b16(), left.b16(), right.b16());
-                        break;
-                    }
-                    cc.umax(result, left, right);
-                    break;
-                case ArithBinaryOp::And: cc.and_(result.b16(), left.b16(), right.b16()); break;
-                case ArithBinaryOp::Or: cc.orr(result.b16(), left.b16(), right.b16()); break;
-                case ArithBinaryOp::Xor: cc.eor(result.b16(), left.b16(), right.b16()); break;
-                case ArithBinaryOp::AndNot: cc.bic(result.b16(), right.b16(), left.b16()); break;
-                case ArithBinaryOp::ShiftRightArith: {
-                    cc.neg(result, right);
-                    cc.sshl(result, left, result);
-                    break;
-                }
-                case ArithBinaryOp::ShiftRightLogical: {
-                    cc.neg(result, right);
-                    cc.ushl(result, left, result);
-                    break;
-                }
-                case ArithBinaryOp::ShiftLeftLogical: cc.ushl(result, left, right); break;
-                case ArithBinaryOp::RotateLeft: {
-                    if (vdtype.elem != VecElemType::I32 && vdtype.elem != VecElemType::I64)
-                        unsupported("Do not support rotate left for type %s", show_vec_dtype(vdtype));
-                    cc.ushl(result, left, right);
-                    VecR tmp1 = create_vec_reg(vdtype);
-                    auto con = vdtype.elem == VecElemType::I32 ? SpecialConstant::I32_32 : SpecialConstant::I64_64;
-                    cc.sub(tmp1, right, vec_special_const(con));
-                    cc.ushl(tmp1, left, tmp1);
-                    cc.orr(result.b16(), result.b16(), tmp1.b16());
-                    break;
-                }
-                case ArithBinaryOp::RotateRight: {
-                    if (vdtype.elem != VecElemType::I32 && vdtype.elem != VecElemType::I64)
-                        unsupported("Do not support rotate right for type %s", show_vec_dtype(vdtype));
-                    VecR tmp1 = create_vec_reg(vdtype);
-                    cc.neg(tmp1, right);
-                    cc.ushl(result, left, tmp1);
-                    auto con = vdtype.elem == VecElemType::I32 ? SpecialConstant::I32_32 : SpecialConstant::I64_64;
-                    cc.sub(tmp1, vec_special_const(con), right);
-                    cc.ushl(tmp1, left, tmp1);
-                    cc.orr(result.b16(), result.b16(), tmp1.b16());
-                    break;
-                }
-                case ArithBinaryOp::UDiv:
-                case ArithBinaryOp::Div:
-                case ArithBinaryOp::UMod:
-                case ArithBinaryOp::Mod: unsupported("Do not support int div");
-                }
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::FunnelShift) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR left = vec_subexpr(data.left);
-                VecR right = vec_subexpr(data.right);
-                VecR result = create_vec_reg(vdtype);
-
-                if (SIMJIT_A64_ASMJIT_CONST_OPS && data.amount->is(StepKind::Const)) {
-                    uint64_t imm = data.amount->step_data<StepKind::Const>().as_unsigned();
-                    if (data.kind == FunnelShiftKind::Left) {
-                        cc.shl(result, left, imm);
-                        cc.sri(result, right, vdtype.element_size_bits() - imm);
-                    } else {
-                        cc.shl(result, left, vdtype.element_size_bits() - imm);
-                        cc.sri(result, right, imm);
-                    }
-                    return result;
-                }
-                VecR amount = vec_subexpr(data.amount);
-                auto width = vdtype.elem == VecElemType::I16   ? SpecialConstant::I16_16
-                             : vdtype.elem == VecElemType::I32 ? SpecialConstant::I32_32
-                                                               : SpecialConstant::I64_64;
-                if (data.kind == FunnelShiftKind::Left) {
-                    cc.ushl(result, left, amount);
-                    VecR tmp = create_vec_reg(vdtype);
-                    cc.sub(tmp, amount, vec_special_const(width));
-                    cc.ushl(tmp, right, tmp);
-                    cc.orr(result.b16(), result.b16(), tmp.b16());
-                } else {
-                    VecR tmp1 = create_vec_reg(vdtype);
-                    cc.neg(tmp1, amount);
-                    cc.ushl(result, right, tmp1);
-                    VecR tmp2 = create_vec_reg(vdtype);
-                    cc.sub(tmp2, vec_special_const(width), amount);
-                    cc.ushl(tmp2, left, tmp2);
-                    cc.orr(result.b16(), result.b16(), tmp2.b16());
-                }
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::ArithUnary) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR arg = float_subexpr(data.arg);
-                VecR result = create_vec_reg(vdtype);
-                if (vdtype.is_float()) {
-                    switch (data.op) {
-                    case ArithUnaryOp::Lzcnt:
-                    case ArithUnaryOp::Tzcnt:
-                    case ArithUnaryOp::Popcount:
-                        messed_up("Unexpected ArithUnary %s in float context", show_arith_unary_op(data.op));
-                    case ArithUnaryOp::Abs: cc.fabs(result, arg); break;
-                    case ArithUnaryOp::Not: cc.mvn(result.b16(), arg.b16()); break;
-                    case ArithUnaryOp::Negate: cc.fneg(result, arg); break;
-                    case ArithUnaryOp::RoundNearest: cc.frintn(result, arg); break;
-                    case ArithUnaryOp::RoundDown: cc.frintm(result, arg); break;
-                    case ArithUnaryOp::RoundUp: cc.frintp(result, arg); break;
-                    case ArithUnaryOp::RoundTruncate: cc.frintz(result, arg); break;
-                    case ArithUnaryOp::Rcp: {
-                        // Two NR iterations for F32 and three for F64 stay within the 3 ULP runtime comparison
-                        // tolerance of the division-based 1/x result; bit-exact match is not expected.
-                        cc.frecpe(result, arg);
-                        VecR tmp = create_vec_reg(vdtype);
-                        // 1 NR
-                        cc.frecps(tmp, arg, result);
-                        cc.fmul(result, result, tmp);
-                        // 2 NR
-                        cc.frecps(tmp, arg, result);
-                        cc.fmul(result, result, tmp);
-                        if (vdtype.elem == VecElemType::F64) {
-                            // 3 NR
-                            cc.frecps(tmp, arg, result);
-                            cc.fmul(result, result, tmp);
-                        }
-                        break;
-                    }
-                    case ArithUnaryOp::Sqrt: cc.fsqrt(result, arg); break;
-                    case ArithUnaryOp::Rsqrt: {
-                        // Same accuracy note as Rcp above.
-                        cc.frsqrte(result, arg);
-                        VecR tmp = create_vec_reg(vdtype);
-                        // 1 NR
-                        cc.fmul(tmp, result, result);
-                        cc.frsqrts(tmp, arg, tmp);
-                        cc.fmul(result, result, tmp);
-                        // 2 NR
-                        cc.fmul(tmp, result, result);
-                        cc.frsqrts(tmp, arg, tmp);
-                        cc.fmul(result, result, tmp);
-                        if (vdtype.elem == VecElemType::F64) {
-                            // 3 NR
-                            cc.fmul(tmp, result, result);
-                            cc.frsqrts(tmp, arg, tmp);
-                            cc.fmul(result, result, tmp);
-                        }
-                        break;
-                    }
-                    }
-                    return result;
-                }
-
-                switch (data.op) {
-                case ArithUnaryOp::Not: cc.mvn(result.b16(), arg.b16()); break;
-                case ArithUnaryOp::Negate: cc.neg(result, arg); break;
-                case ArithUnaryOp::Abs: cc.abs(result, arg); break;
-                case ArithUnaryOp::Lzcnt:
-                    if (vdtype.elem == VecElemType::I64) {
-                        // NOTE: I wrote this myself, didn't look into LLVM output. Probably can be optimized.
-                        VecR tmp = cc.new_vec128();
-                        cc.clz(tmp.s4(), arg.s4()); // [a0l a0h a1l a1h]
-                        VecR tmp1 = cc.new_vec128();
-                        cc.ushr(tmp1.d2(), tmp.d2(), 32); // [a0h 0   a1h 0  ]
-                        cc.cmeq(result.s4(), tmp1.s4(),
-                                vec_special_const(SpecialConstant::I32_32)); // [a0h == 32, false, a1h == 32, false]
-                        // if (a0h == 32) ? 32 + a0l : a0h
-                        cc.add(tmp.s4(), tmp1.s4(), tmp.s4());
-                        cc.bsl(result.b16(), tmp.b16(), tmp1.b16());
-                        break;
-                    }
-                    cc.clz(result, arg);
-                    break;
-                case ArithUnaryOp::Tzcnt: messed_up("vector tzcnt should have been rewritten");
-                case ArithUnaryOp::Popcount: {
-                    cc.cnt(result.b16(), arg.b16());
-                    switch (vdtype.elem) {
-                    case VecElemType::I8: break;
-                    case VecElemType::I16: cc.uaddlp(result.h8(), result.b16()); break;
-                    case VecElemType::I32:
-                        cc.uaddlp(result.h8(), result.b16());
-                        cc.uaddlp(result.s4(), result.h8());
-                        break;
-                    case VecElemType::I64: {
-                        VecR tmp = cc.new_vec128();
-                        cc.movi(tmp.d2(), 0);
-                        cc.udot(tmp.s4(), result.b16(), vec_special_const(SpecialConstant::I8_1));
-                        cc.uaddlp(result.d2(), tmp.s4());
-                        break;
-                    }
-                    default: SIMJIT_UNREACHABLE();
-                    }
-                    break;
-                }
-                case ArithUnaryOp::RoundNearest:
-                case ArithUnaryOp::RoundDown:
-                case ArithUnaryOp::RoundUp:
-                case ArithUnaryOp::RoundTruncate:
-                case ArithUnaryOp::Rcp:
-                case ArithUnaryOp::Sqrt:
-                case ArithUnaryOp::Rsqrt:
-                    messed_up("Unexpected ArithUnary %s in int context", show_arith_unary_op(data.op));
-                }
-                return result;
-            }
-            SIMJIT_MATCH (StepKind::IntCast) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR result = create_vec_reg(vdtype);
-                VecElemType from = data.arg->dtype.as_vec().elem;
-                VecElemType to = step->dtype.as_vec().elem;
-                VecR arg = vec_subexpr(data.arg);
-
-                if (vec_elem_size_bytes(from) > vec_elem_size_bytes(to)) {
-                    SIMJIT_ASSERT(data.kind == IntCastKind::Trunc);
-                    cc.xtn(result, arg);
-                    return result;
-                }
-                if (data.kind == IntCastKind::Sext) {
-                    cc.sxtl(result, arg);
-                } else {
-                    cc.uxtl(result, arg);
-                }
-                return result;
-            }
-
-            SIMJIT_MATCH (StepKind::FloatCast) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR result = create_vec_reg(vdtype);
-                VecElemType from = data.arg->dtype.as_vec().elem;
-                VecElemType to = step->dtype.as_vec().elem;
-                VecR arg = vec_subexpr(data.arg);
-                if (vec_elem_is_float(from) && vec_elem_is_float(to)) {
-                    cc.fcvt(result, arg);
-                    return result;
-                }
-                if (vec_elem_is_float(to)) {
-                    if (data.is_unsigned) {
-                        cc.ucvtf(result, arg);
-                    } else {
-                        cc.scvtf(result, arg);
-                    }
-                    return result;
-                }
-                if (data.is_unsigned) {
-                    cc.fcvtzu(result, arg);
-                } else {
-                    cc.fcvtzs(result, arg);
-                }
-                return result;
-            }
-            // Yes, we don't do anything here
-            SIMJIT_MATCH (StepKind::BitCast) return subexpr(data);
-            SIMJIT_MATCH (StepKind::Compare) {
-                VecDataType arg_dtype = data.left->dtype.as_vec();
-                VecR left = vec_subexpr(data.left);
-                VecR result = create_vec_reg(arg_dtype);
-                if (SIMJIT_A64_ASMJIT_CONST_OPS && step_is_zero(data.right) && !data.is_unsigned) {
-                    if (arg_dtype.is_float()) {
-                        switch (data.op) {
-                        case CmpOp::Less: cc.fcmlt(result, left, 0); break;
-                        case CmpOp::Greater: cc.fcmgt(result, left, 0); break;
-                        case CmpOp::LessEqual: cc.fcmle(result, left, 0); break;
-                        case CmpOp::GreaterEqual: cc.fcmge(result, left, 0); break;
-                        case CmpOp::Equal: cc.fcmeq(result, left, 0); break;
-                        case CmpOp::NotEqual:
-                            cc.fcmeq(result, left, 0);
-                            cc.mvn(result.b16(), result.b16());
-                            break;
-                        }
-                        return result;
-                    }
-                    switch (data.op) {
-                    case CmpOp::Less: cc.cmlt(result, left, 0); break;
-                    case CmpOp::Greater: cc.cmgt(result, left, 0); break;
-                    case CmpOp::LessEqual: cc.cmle(result, left, 0); break;
-                    case CmpOp::GreaterEqual: cc.cmge(result, left, 0); break;
-                    case CmpOp::Equal: cc.cmeq(result, left, 0); break;
-                    case CmpOp::NotEqual: cc.cmtst(result, left, left); break;
-                    }
-                    return result;
-                }
-
-                VecR right = vec_subexpr(data.right);
-                if (arg_dtype.is_float()) {
-                    // left >= right <=> right <= left
-                    switch (data.op) {
-                    case CmpOp::Less: cc.fcmgt(result, right, left); break;
-                    case CmpOp::Greater: cc.fcmgt(result, left, right); break;
-                    case CmpOp::LessEqual: cc.fcmge(result, right, left); break;
-                    case CmpOp::GreaterEqual: cc.fcmge(result, left, right); break;
-                    case CmpOp::Equal: cc.fcmeq(result, left, right); break;
-                    case CmpOp::NotEqual:
-                        cc.fcmeq(result, left, right);
-                        cc.mvn(result.b16(), result.b16());
-                        break;
-                    }
-                    return result;
-                }
-                if (data.is_unsigned) {
-                    switch (data.op) {
-                    case CmpOp::Less: cc.cmhi(result, right, left); break;
-                    case CmpOp::Greater: cc.cmhi(result, left, right); break;
-                    case CmpOp::LessEqual: cc.cmhs(result, right, left); break;
-                    case CmpOp::GreaterEqual: cc.cmhs(result, left, right); break;
-                    case CmpOp::Equal: cc.cmeq(result, left, right); break;
-                    case CmpOp::NotEqual:
-                        cc.cmeq(result, left, right);
-                        cc.mvn(result.b16(), result.b16());
-                        break;
-                    }
-                    return result;
-                }
-                switch (data.op) {
-                case CmpOp::Less: cc.cmgt(result, right, left); break;
-                case CmpOp::Greater: cc.cmgt(result, left, right); break;
-                case CmpOp::LessEqual: cc.cmge(result, right, left); break;
-                case CmpOp::GreaterEqual: cc.cmge(result, left, right); break;
-                case CmpOp::Equal: cc.cmeq(result, left, right); break;
+                case CmpOp::Less: cc.fcmlt(result, left, 0); break;
+                case CmpOp::Greater: cc.fcmgt(result, left, 0); break;
+                case CmpOp::LessEqual: cc.fcmle(result, left, 0); break;
+                case CmpOp::GreaterEqual: cc.fcmge(result, left, 0); break;
+                case CmpOp::Equal: cc.fcmeq(result, left, 0); break;
                 case CmpOp::NotEqual:
-                    cc.cmeq(result, left, right);
+                    cc.fcmeq(result, left, 0);
                     cc.mvn(result.b16(), result.b16());
                     break;
                 }
                 return result;
             }
-            SIMJIT_MATCH (StepKind::VecReduce) {
-                // I hate this opcode...  A lot of operations are very cumbersome. Normally we would not implement
-                // them, but this step is not performance critical.
-                VecDataType vdtype = data.arg->dtype.as_vec();
-                VecR arg = vec_subexpr(data.arg);
-                VecR dst_v = create_vec_reg(vdtype);
-                switch (vdtype.elem) {
-                case VecElemType::I8: dst_v = dst_v.b(); break;
-                case VecElemType::I16: dst_v = dst_v.h(); break;
-                case VecElemType::I32:
-                case VecElemType::F32: dst_v = dst_v.s(); break;
-                case VecElemType::I64:
-                case VecElemType::F64: dst_v = dst_v.d(); break;
-                }
+            switch (data.op) {
+            case CmpOp::Less: cc.cmlt(result, left, 0); break;
+            case CmpOp::Greater: cc.cmgt(result, left, 0); break;
+            case CmpOp::LessEqual: cc.cmle(result, left, 0); break;
+            case CmpOp::GreaterEqual: cc.cmge(result, left, 0); break;
+            case CmpOp::Equal: cc.cmeq(result, left, 0); break;
+            case CmpOp::NotEqual: cc.cmtst(result, left, left); break;
+            }
+            return result;
+        }
+
+        VecR right = vec_subexpr(data.right);
+        if (arg_dtype.is_float()) {
+            // left >= right <=> right <= left
+            switch (data.op) {
+            case CmpOp::Less: cc.fcmgt(result, right, left); break;
+            case CmpOp::Greater: cc.fcmgt(result, left, right); break;
+            case CmpOp::LessEqual: cc.fcmge(result, right, left); break;
+            case CmpOp::GreaterEqual: cc.fcmge(result, left, right); break;
+            case CmpOp::Equal: cc.fcmeq(result, left, right); break;
+            case CmpOp::NotEqual:
+                cc.fcmeq(result, left, right);
+                cc.mvn(result.b16(), result.b16());
+                break;
+            }
+            return result;
+        }
+        if (data.is_unsigned) {
+            switch (data.op) {
+            case CmpOp::Less: cc.cmhi(result, right, left); break;
+            case CmpOp::Greater: cc.cmhi(result, left, right); break;
+            case CmpOp::LessEqual: cc.cmhs(result, right, left); break;
+            case CmpOp::GreaterEqual: cc.cmhs(result, left, right); break;
+            case CmpOp::Equal: cc.cmeq(result, left, right); break;
+            case CmpOp::NotEqual:
+                cc.cmeq(result, left, right);
+                cc.mvn(result.b16(), result.b16());
+                break;
+            }
+            return result;
+        }
+        switch (data.op) {
+        case CmpOp::Less: cc.cmgt(result, right, left); break;
+        case CmpOp::Greater: cc.cmgt(result, left, right); break;
+        case CmpOp::LessEqual: cc.cmge(result, right, left); break;
+        case CmpOp::GreaterEqual: cc.cmge(result, left, right); break;
+        case CmpOp::Equal: cc.cmeq(result, left, right); break;
+        case CmpOp::NotEqual:
+            cc.cmeq(result, left, right);
+            cc.mvn(result.b16(), result.b16());
+            break;
+        }
+        return result;
+    }
+
+    AnyR vec_reduce(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::VecReduce>();
+        // I hate this opcode...  A lot of operations are very cumbersome. Normally we would not implement
+        // them, but this step is not performance critical.
+        VecDataType vdtype = data.arg->dtype.as_vec();
+        VecR arg = vec_subexpr(data.arg);
+        VecR dst_v = create_vec_reg(vdtype);
+        switch (vdtype.elem) {
+        case VecElemType::I8: dst_v = dst_v.b(); break;
+        case VecElemType::I16: dst_v = dst_v.h(); break;
+        case VecElemType::I32:
+        case VecElemType::F32: dst_v = dst_v.s(); break;
+        case VecElemType::I64:
+        case VecElemType::F64: dst_v = dst_v.d(); break;
+        }
 
 #define manual_impl(_flt, _int, _is_bool)                                                                             \
     do {                                                                                                              \
@@ -3271,599 +3393,687 @@ struct CompileState {
         unsupported("Do not support reduce %s of %s", show_arith_binary_op(data.op), show_vec_dtype(vdtype));         \
     } while (0)
 
-                switch (data.op) {
-                case ArithBinaryOp::Add:
-                    if (vdtype.elem == VecElemType::F32) {
-                        if (vdtype.size == VecSize::X4) {
-                            cc.faddp(dst_v.s4(), arg, arg);
-                            cc.faddp(dst_v, dst_v.s2());
-                        } else if (vdtype.size == VecSize::X2) {
-                            cc.faddp(dst_v, arg);
-                        } else {
-                            SIMJIT_UNREACHABLE();
-                        }
-                    } else if (vdtype.elem == VecElemType::F64) {
-                        cc.faddp(dst_v, arg);
-                    } else if (vdtype.elem == VecElemType::I64) {
-                        cc.addp(dst_v.d2(), arg, arg);
-                    } else {
-                        cc.addv(dst_v, arg);
-                    }
-                    break;
-                case ArithBinaryOp::Mul: manual_impl(fmul, mul, false); break;
-                case ArithBinaryOp::Min:
-                    if (vdtype.elem == VecElemType::I64) {
-                        VecR tmp = cc.new_vec128();
-                        cc.mov(tmp.d(), arg.d(1));
-                        cc.cmgt(dst_v.d2(), arg.d2(), tmp.d2());
-                        cc.bsl(dst_v.b8(), tmp.b8(), arg.b8());
-                        break;
-                    }
-                    if (vdtype.elem == VecElemType::F32) {
-                        cc.fminv(dst_v, arg);
-                        break;
-                    }
-                    if (vdtype.elem == VecElemType::F64) {
-                        cc.fminp(dst_v, arg);
-                        break;
-                    }
-                    cc.sminv(dst_v, arg);
-                    break;
-                case ArithBinaryOp::Max:
-                    if (vdtype.elem == VecElemType::I64) {
-                        VecR tmp = cc.new_vec128();
-                        cc.mov(tmp.d(), arg.d(1));
-                        cc.cmgt(dst_v.d2(), arg.d2(), tmp.d2());
-                        cc.bsl(dst_v.b8(), arg.b8(), tmp.b8());
-                        break;
-                    }
-                    if (vdtype.elem == VecElemType::F32) {
-                        cc.fmaxv(dst_v, arg);
-                        break;
-                    }
-                    if (vdtype.elem == VecElemType::F64) {
-                        cc.fmaxp(dst_v, arg);
-                        break;
-                    }
-                    cc.smaxv(dst_v, arg);
-                    break;
-                case ArithBinaryOp::UMin:
-                    if (vdtype.elem == VecElemType::I64) {
-                        VecR tmp = cc.new_vec128();
-                        cc.mov(tmp.d(), arg.d(1));
-                        cc.cmhi(dst_v.d2(), arg.d2(), tmp.d2());
-                        cc.bsl(dst_v.b8(), tmp.b8(), arg.b8());
-                        break;
-                    }
-                    cc.uminv(dst_v, arg);
-                    break;
-                case ArithBinaryOp::UMax:
-                    if (vdtype.elem == VecElemType::I64) {
-                        VecR tmp = cc.new_vec128();
-                        cc.mov(tmp.d(), arg.d(1));
-                        cc.cmhi(dst_v.d2(), arg.d2(), tmp.d2());
-                        cc.bsl(dst_v.b8(), arg.b8(), tmp.b8());
-                        break;
-                    }
-                    cc.umaxv(dst_v, arg);
-                    break;
-                case ArithBinaryOp::And: manual_impl(and_, and_, true); break;
-                case ArithBinaryOp::Or: manual_impl(orr, orr, true); break;
-                case ArithBinaryOp::Xor: manual_impl(eor, eor, true); break;
-                default: messed_up("Invalid reduce %s of %s", show_arith_binary_op(data.op), show_vec_dtype(vdtype));
-                }
-                if (vdtype.is_float()) { return dst_v; }
-                GpR dst = create_int_reg(vec_elem_to_scalar(vdtype.elem));
-                cc.fmov(dst, dst_v);
-                return dst;
-            }
-            SIMJIT_MATCH (StepKind::MaskReduce) {
-                MaskDataType mdtype = data.arg->dtype.as_mask();
-                VecR arg = vec_subexpr(data.arg);
-                VecR tmp_vec = cc.new_vec128();
-                GpR gp = cc.new_gp32();
-                if (vec_elem_size(arg) != 1) { arg = shrink_mask(arg, vec_elem_size(arg), 1); }
-                switch (data.op) {
-                case PredicateBinaryOp::And:
-                    cc.addv(tmp_vec.b(), arg.b16());
-                    cc.umov(gp, tmp_vec.b(0));
-                    cc.cmp(gp, 0x100 - (int)mask_dtype_bits(mdtype));
-                    cc.cset(gp, aja64::CondCode::kEQ);
-                    break;
-                case PredicateBinaryOp::Or:
-                    cc.addv(tmp_vec.b(), arg.b16());
-                    cc.umov(gp, tmp_vec.b(0));
-                    cc.cmp(gp, 0);
-                    cc.cset(gp, aja64::CondCode::kNE);
-                    break;
-                case PredicateBinaryOp::Xor:
-                    cc.addv(tmp_vec.b(), arg.b16());
-                    cc.umov(gp, tmp_vec.b(0));
-                    cc.and_(gp, gp, 1);
-                    break;
-                case PredicateBinaryOp::AndNot:
-                case PredicateBinaryOp::XNor:
-                    messed_up("Invalid reduce %s of %s", show_predicate_binary_op(data.op), show_mask_dtype(mdtype));
-                }
-                return gp;
-            }
-
-            SIMJIT_MATCH (StepKind::AccLoad) { return accs[mir_func->accs.index(data)]; }
-            SIMJIT_MATCH (StepKind::AccStore) {
-                VecR acc_reg = accs[mir_func->accs.index(data.acc)].as<VecR>();
-                SuggestedReg suggest{acc_reg};
-                VecR arg = vec_subexpr(data.arg, &suggest);
-                if (data.arg->dtype.is_mask()) {
-                    // Unlike other cases where dynamically change either lhs or rhs, here we need to treat accumulator
-                    // as canon, and coerce arg to its format.
-                    size_t acc_sz = vec_elem_size(acc_reg);
-                    size_t arg_sz = vec_elem_size(arg);
-                    if (acc_sz > arg_sz) {
-                        arg = expand_mask(arg, arg_sz, acc_sz);
-                    } else if (acc_sz < arg_sz) {
-                        arg = shrink_mask(arg, arg_sz, acc_sz);
-                    }
-                    // Currently we shouldn't have any suggested regs for masks, although nothing will break if we do.
-                    SIMJIT_ASSERT(!suggest.acknowledge);
-                    cc.mov(acc_reg, arg);
-                    return {};
-                }
-                if (!suggest.acknowledge) { cc.mov(acc_reg, arg); }
-                return {};
-            }
-            SIMJIT_MATCH2 (StepKind::VecWidenHighHalf, StepKind::VecFloatWidenHighHalf) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR arg = vec_subexpr(data.arg);
-                VecR dst = create_vec_reg(step->dtype.as_vec());
-                if (vdtype.is_float()) {
-                    cc.fcvtl2(dst, arg);
-                } else if (data.is_unsigned) {
-                    cc.uxtl2(dst, arg);
+        switch (data.op) {
+        case ArithBinaryOp::Add:
+            if (vdtype.elem == VecElemType::F32) {
+                if (vdtype.size == VecSize::X4) {
+                    cc.faddp(dst_v.s4(), arg, arg);
+                    cc.faddp(dst_v, dst_v.s2());
+                } else if (vdtype.size == VecSize::X2) {
+                    cc.faddp(dst_v, arg);
                 } else {
-                    cc.sxtl2(dst, arg);
+                    SIMJIT_UNREACHABLE();
                 }
-                return dst;
+            } else if (vdtype.elem == VecElemType::F64) {
+                cc.faddp(dst_v, arg);
+            } else if (vdtype.elem == VecElemType::I64) {
+                cc.addp(dst_v.d2(), arg, arg);
+            } else {
+                cc.addv(dst_v, arg);
             }
-            SIMJIT_MATCH2 (StepKind::VecWidenLowHalf, StepKind::VecFloatWidenLowHalf) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR arg = vec_subexpr(data.arg);
-                switch (vdtype.elem) {
-                case VecElemType::I8:
-                    messed_up("invalid vector low-half widen target element %s", show_vec_elem_type(vdtype.elem));
-                case VecElemType::I16: arg = arg.b8(); break;
-                case VecElemType::I32: arg = arg.h4(); break;
-                case VecElemType::I64: arg = arg.s2(); break;
-                case VecElemType::F32:
-                    messed_up("invalid vector low-half float widen target element %s", show_vec_elem_type(vdtype.elem));
-                case VecElemType::F64: arg = arg.s2(); break;
-                }
-
-                VecR dst = create_vec_reg(step->dtype.as_vec());
-                if (vdtype.is_float()) {
-                    cc.fcvtl(dst, arg);
-                } else if (data.is_unsigned) {
-                    cc.uxtl(dst, arg);
-                } else {
-                    cc.sxtl(dst, arg);
-                }
-                return dst;
-            }
-            SIMJIT_MATCH (StepKind::VecNarrowCombine) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR low = vec_subexpr(data.low);
-                VecR high = vec_subexpr(data.high);
-                return emit_vec_narrow_combine(vdtype, low, high);
-            }
-            SIMJIT_MATCH (StepKind::VecFloatNarrowCombine) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR low = vec_subexpr(data.low);
-                VecR high = vec_subexpr(data.high);
-                return emit_vec_float_narrow_combine(vdtype, low, high);
-            }
-            SIMJIT_MATCH (StepKind::MaskBinary) {
-                VecR left = vec_subexpr(data.left);
-                VecR right = vec_subexpr(data.right);
-                VecR result = cc.new_vec128();
-
-                auto adjusted = masks_to_same_size(left, right);
-                left = adjusted.first;
-                right = adjusted.second;
-                SIMJIT_ASSERT(vec_elem_size(left) == vec_elem_size(right));
-
-                switch (data.op) {
-                case PredicateBinaryOp::And: cc.and_(result.b16(), left.b16(), right.b16()); break;
-                case PredicateBinaryOp::Or: cc.orr(result.b16(), left.b16(), right.b16()); break;
-                case PredicateBinaryOp::Xor: cc.eor(result.b16(), left.b16(), right.b16()); break;
-                case PredicateBinaryOp::AndNot: cc.bic(result.b16(), right.b16(), left.b16()); break;
-                case PredicateBinaryOp::XNor:
-                    cc.eor(result.b16(), left.b16(), right.b16());
-                    cc.mvn(result.b16(), result.b16());
-                    break;
-                }
-
-                MaskDataType mdtype = step->dtype.as_mask();
-                size_t sz = vec_elem_size(left);
-                switch (mdtype) {
-                case MaskDataType::M2:
-                    SIMJIT_ASSERT(sz == 8 || sz == 4 || sz == 2 || sz == 1);
-                    if (sz == 8) { return result.d2(); }
-                    if (sz == 4) { return result.s2(); }
-                    if (sz == 2) { return result.h2(); }
-                    return result.b8();
-                case MaskDataType::M4:
-                    SIMJIT_ASSERT(sz == 4 || sz == 2 || sz == 1);
-                    if (sz == 4) { return result.s4(); }
-                    if (sz == 2) { return result.h4(); }
-                    return result.b8();
-                case MaskDataType::M8:
-                    SIMJIT_ASSERT(sz == 2 || sz == 1);
-                    if (sz == 2) { return result.h8(); }
-                    return result.b8();
-                case MaskDataType::M16: SIMJIT_ASSERT(sz == 1); return result.b16();
-                case MaskDataType::M32:
-                case MaskDataType::M64: SIMJIT_UNREACHABLE();
-                }
-                SIMJIT_UNREACHABLE();
-            }
-            SIMJIT_MATCH (StepKind::MaskCount) {
-                VecR arg = vec_subexpr(data);
-                GpR result = create_int_reg(step->dtype.as_scalar());
+            break;
+        case ArithBinaryOp::Mul: manual_impl(fmul, mul, false); break;
+        case ArithBinaryOp::Min:
+            if (vdtype.elem == VecElemType::I64) {
                 VecR tmp = cc.new_vec128();
-                MaskDataType mdtype = data->dtype.as_mask();
-                switch (mdtype) {
-                case MaskDataType::M2:
-                    cc.addp(tmp.d2(), arg.d2(), arg.d2());
-                    cc.neg(tmp.d2(), tmp.d2());
-                    break;
-                case MaskDataType::M4:
-                    cc.addv(tmp.s(), arg.s4());
-                    cc.neg(tmp.s4(), tmp.s4());
-                    break;
-                case MaskDataType::M8:
-                    cc.addv(tmp.h(), arg.h8());
-                    cc.neg(tmp.h8(), tmp.h8());
-                    break;
-                case MaskDataType::M16:
-                    cc.addv(tmp.b(), arg.b16());
-                    cc.neg(tmp.b16(), tmp.b16());
-                    break;
-                case MaskDataType::M32:
-                case MaskDataType::M64: SIMJIT_UNREACHABLE();
-                }
-                cc.umov(result.w(), tmp.b(0));
-                return result;
+                cc.mov(tmp.d(), arg.d(1));
+                cc.cmgt(dst_v.d2(), arg.d2(), tmp.d2());
+                cc.bsl(dst_v.b8(), tmp.b8(), arg.b8());
+                break;
             }
-            SIMJIT_MATCH (StepKind::MaskCombine) {
-                MaskDataType mdtype = step->dtype.as_mask();
-                VecR left = vec_subexpr(data.left);
-                VecR right = vec_subexpr(data.right);
-                VecR result = cc.new_vec128();
-
-                auto adjusted = masks_to_same_size(left, right);
-                left = adjusted.first;
-                right = adjusted.second;
-
-                size_t sz = vec_elem_size(left);
-                if (sz == 1) {
-                    switch (mdtype) {
-                    case MaskDataType::M4:
-                        cc.movi(result, 0);
-                        cc.mov(result.h(), left.h());
-                        cc.mov(result.h(1), right.h());
-                        return result.b8();
-                    case MaskDataType::M8:
-                        cc.movi(result, 0);
-                        cc.mov(result.s(), left.s());
-                        cc.mov(result.s(1), right.s());
-                        return result.b8();
-                    case MaskDataType::M16:
-                        cc.movi(result, 0);
-                        cc.mov(result.d(), left.d());
-                        cc.mov(result.d(1), right.d());
-                        return result.b16();
-                    case MaskDataType::M2:
-                    case MaskDataType::M32:
-                    case MaskDataType::M64: SIMJIT_UNREACHABLE();
-                    }
-                } else if (sz == 2) {
-                    switch (mdtype) {
-                    case MaskDataType::M4:
-                        cc.movi(result, 0);
-                        cc.mov(result.s(), left.s());
-                        cc.mov(result.s(1), right.s());
-                        return result.b8();
-                    case MaskDataType::M8:
-                        cc.movi(result, 0);
-                        cc.mov(result.d(), left.d());
-                        cc.mov(result.d(1), right.d());
-                        return result.b16();
-                    case MaskDataType::M16:
-                        cc.xtn(result.b8(), left.h8());
-                        cc.xtn2(result.b16(), right.h8());
-                        return result.b16();
-                    case MaskDataType::M2:
-                    case MaskDataType::M32:
-                    case MaskDataType::M64: SIMJIT_UNREACHABLE();
-                    }
-                } else if (sz == 4) {
-                    switch (mdtype) {
-                    case MaskDataType::M4:
-                        cc.movi(result, 0);
-                        cc.mov(result.d(), left.d());
-                        cc.mov(result.d(1), right.d());
-                        return result.b16();
-                    case MaskDataType::M8:
-                        cc.xtn(result.h4(), left.s4());
-                        cc.xtn2(result.h8(), right.s4());
-                        return result.h8();
-                    case MaskDataType::M2:
-                    case MaskDataType::M16:
-                    case MaskDataType::M32:
-                    case MaskDataType::M64: SIMJIT_UNREACHABLE();
-                    }
-                } else if (sz == 8) {
-                    switch (mdtype) {
-                    case MaskDataType::M4:
-                        cc.xtn(result.s2(), left.d2());
-                        cc.xtn2(result.s4(), right.d2());
-                        return result.s4();
-                    case MaskDataType::M2:
-                    case MaskDataType::M8:
-                    case MaskDataType::M16:
-                    case MaskDataType::M32:
-                    case MaskDataType::M64: SIMJIT_UNREACHABLE();
-                    }
-                } else {
-                    SIMJIT_UNREACHABLE();
-                }
-                SIMJIT_UNREACHABLE();
+            if (vdtype.elem == VecElemType::F32) {
+                cc.fminv(dst_v, arg);
+                break;
             }
-            SIMJIT_MATCH (StepKind::PredicateNot) {
-                MaskDataType mdtype = step->dtype.as_mask();
-                VecR arg = vec_subexpr(data);
-                size_t sz = vec_elem_size(arg);
-                if (mdtype == MaskDataType::M8 && sz == 1) {
-                    // XXX: This can happen after load... I am not sure if it needs proper fix since this whole dynamic
-                    // mask size idea is not very nice..
-                    sz = 2;
-                    arg = expand_mask(arg, 1, 2);
-                }
-                VecR result = cc.new_similar_reg(arg);
-                cc.mvn(result.b16(), arg.b16());
-                switch (sz) {
-                case 1: return result.b16();
-                case 2: return result.h8();
-                case 4: return result.s4();
-                case 8: return result.d2();
-                default: SIMJIT_UNREACHABLE();
-                }
-                SIMJIT_UNREACHABLE();
+            if (vdtype.elem == VecElemType::F64) {
+                cc.fminp(dst_v, arg);
+                break;
             }
-            SIMJIT_MATCH (StepKind::Select) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR cond = vec_subexpr(data.cond);
-                if (SIMJIT_A64_ASMJIT_BLEND_SUB && vec_elem_size(cond) == vdtype.element_size_bytes()) {
-                    if (data.truthy->is(StepKind::ArithBinary)) {
-                        auto &bin_data = data.truthy->step_data<StepKind::ArithBinary>();
-                        if (bin_data.op == ArithBinaryOp::Add && bin_data.right->is(StepKind::Const) &&
-                            bin_data.right->step_data<StepKind::Const>().as_unsigned() == 1 &&
-                            bin_data.left == data.falsy) {
-                            VecR falsy = vec_subexpr(data.falsy);
-                            VecR result = create_vec_reg(vdtype);
-                            cc.sub(result, falsy, cond);
-                            return result;
-                        }
-                    }
-                }
-                VecR truthy = vec_subexpr(data.truthy);
-                if (SIMJIT_A64_ASMJIT_ZEROBLEND && step_is_zero(data.falsy)) {
-                    size_t cond_sz = vec_elem_size(cond);
-                    VecR result{};
-                    if (cond_sz != vdtype.element_size_bytes()) {
-                        if (cond_sz < vdtype.element_size_bytes()) {
-                            result = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
-                        } else {
-                            result = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
-                        }
-                    } else {
-                        result = create_vec_reg(vdtype);
-                    }
-                    cc.and_(result.b16(), cond.b16(), truthy.b16());
-                    switch (vdtype.element_size_bytes()) {
-                    case 1: return result.b16();
-                    case 2: return result.h8();
-                    case 4: return result.s4();
-                    case 8: return result.d2();
-                    default: SIMJIT_UNREACHABLE();
-                    }
-                    SIMJIT_UNREACHABLE();
-                }
-
-                VecR falsy = vec_subexpr(data.falsy);
-
-                VecR result{};
-                size_t cond_sz = vec_elem_size(cond);
-                if (cond_sz != vdtype.element_size_bytes()) {
-                    if (cond_sz < vdtype.element_size_bytes()) {
-                        result = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
-                    } else {
-                        result = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
-                    }
-                } else {
-                    result = create_vec_reg(vdtype);
-                    cc.mov(result.q(), cond.q());
-                }
-
-                cc.bsl(result.b16(), truthy.b16(), falsy.b16());
-                switch (vdtype.element_size_bytes()) {
-                case 1: return result.b16();
-                case 2: return result.h8();
-                case 4: return result.s4();
-                case 8: return result.d2();
-                default: SIMJIT_UNREACHABLE();
-                }
-                SIMJIT_UNREACHABLE();
+            cc.sminv(dst_v, arg);
+            break;
+        case ArithBinaryOp::Max:
+            if (vdtype.elem == VecElemType::I64) {
+                VecR tmp = cc.new_vec128();
+                cc.mov(tmp.d(), arg.d(1));
+                cc.cmgt(dst_v.d2(), arg.d2(), tmp.d2());
+                cc.bsl(dst_v.b8(), arg.b8(), tmp.b8());
+                break;
             }
-            SIMJIT_MATCH (StepKind::VecIndex) {
-                VecDataType dtype = step->dtype.as_vec();
-                VecR acc = accs[mir_func->accs.index(data.acc)].as<VecR>();
-                VecR inc = vec_subexpr(data.inc);
-                VecR result = create_vec_reg(dtype);
-                cc.mov(result, acc);
-                cc.add(acc, acc, inc);
-                return result;
+            if (vdtype.elem == VecElemType::F32) {
+                cc.fmaxv(dst_v, arg);
+                break;
             }
-
-            SIMJIT_MATCH (StepKind::FMA) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR a = vec_subexpr(data.x1);
-                VecR b = vec_subexpr(data.x2);
-                VecR c = vec_subexpr(data.x3);
-                VecR result = suggested_dst != nullptr ? suggested_dst->take().as<VecR>() : create_vec_reg(vdtype);
-
-                if (vdtype.is_float()) {
-                    switch (data.kind) {
-                    case FmaKind::FMA:
-                        if (!(data.x3->is(StepKind::AccLoad) && suggested_dst != nullptr && suggested_dst->acknowledge))
-                            cc.mov(result, c);
-                        cc.fmla(result, a, b);
-                        break;
-                    case FmaKind::FMS:
-                        cc.fneg(result, c);
-                        cc.fmla(result, a, b);
-                        break;
-                    case FmaKind::FNMA:
-                        if (!(data.x3->is(StepKind::AccLoad) && suggested_dst != nullptr && suggested_dst->acknowledge))
-                            cc.mov(result, c);
-                        cc.fmls(result, a, b);
-                        break;
-                    case FmaKind::FNMS:
-                        cc.fneg(result, c);
-                        cc.fmls(result, a, b);
-                        break;
-                    }
-                } else {
-                    if (vdtype.elem == VecElemType::I64) { unsupported("Do not support i64 mul"); }
-                    switch (data.kind) {
-                    case FmaKind::FMA:
-                        if (!(data.x3->is(StepKind::AccLoad) && suggested_dst != nullptr && suggested_dst->acknowledge))
-                            cc.mov(result, c);
-                        cc.mla(result, a, b);
-                        break;
-                    case FmaKind::FMS:
-                        cc.neg(result, c);
-                        cc.mla(result, a, b);
-                        break;
-                    case FmaKind::FNMA:
-                        if (!(data.x3->is(StepKind::AccLoad) && suggested_dst != nullptr && suggested_dst->acknowledge))
-                            cc.mov(result, c);
-                        cc.mls(result, a, b);
-                        break;
-                    case FmaKind::FNMS:
-                        cc.neg(result, c);
-                        cc.mls(result, a, b);
-                        break;
-                    }
-                }
-                return result;
+            if (vdtype.elem == VecElemType::F64) {
+                cc.fmaxp(dst_v, arg);
+                break;
             }
-            SIMJIT_MATCH (StepKind::Fpclass) {
-                VecDataType vdtype = data.arg->dtype.as_vec();
-                bool is_f32 = vdtype.elem == VecElemType::F32;
-                VecR arg = vec_subexpr(data.arg);
-                std::optional<VecR> acc;
-                auto accumulate = [&](const VecR &x) {
-                    if (acc) {
-                        cc.orr((*acc).b16(), (*acc).b16(), x.b16());
-                    } else {
-                        acc = x;
-                    }
-                };
-
-                if (bool(data.flags & FpClass::FPC_INFINITE)) {
-                    if (is_f32) {
-                        VecR tmp = create_vec_reg(vdtype);
-                        cc.fabs(tmp, arg);
-                        cc.cmeq(tmp, tmp, vec_special_const(SpecialConstant::F32_Inf));
-                        accumulate(tmp);
-                    } else {
-                        VecR tmp = create_vec_reg(vdtype);
-                        cc.fabs(tmp, arg);
-                        cc.cmeq(tmp, tmp, vec_special_const(SpecialConstant::F64_Inf));
-                        accumulate(tmp);
-                    }
-                }
-                if (bool(data.flags & FpClass::FPC_NAN)) {
-                    VecR tmp = create_vec_reg(vdtype);
-                    cc.fcmeq(tmp, arg, arg);
-                    cc.mvn(tmp.b16(), tmp.b16());
-                    accumulate(tmp);
-                }
-
-                if (bool(data.flags & FpClass::FPC_SUBNORMAL)) {
-                    if (is_f32) {
-                        VecR tmp = create_vec_reg(vdtype);
-                        cc.and_(tmp.b16(), vec_special_const(SpecialConstant::F32_Inf).b16(), arg.b16());
-                        cc.cmeq(tmp, tmp, 0);
-
-                        VecR mant = create_vec_reg(vdtype);
-                        cc.and_(mant.b16(), vec_special_const(SpecialConstant::F32_Mant).b16(), arg.b16());
-                        cc.cmtst(mant, mant, mant);
-
-                        cc.and_(tmp.b16(), tmp.b16(), mant.b16());
-                        accumulate(tmp);
-                    } else {
-                        VecR tmp = create_vec_reg(vdtype);
-                        cc.and_(tmp.b16(), vec_special_const(SpecialConstant::F64_Inf).b16(), arg.b16());
-                        cc.cmeq(tmp, tmp, 0);
-
-                        VecR mant = create_vec_reg(vdtype);
-                        cc.and_(mant.b16(), vec_special_const(SpecialConstant::F64_Mant).b16(), arg.b16());
-                        cc.cmtst(mant, mant, mant);
-
-                        cc.and_(tmp.b16(), tmp.b16(), mant.b16());
-                        accumulate(tmp);
-                    }
-                }
-                if (bool(data.flags & FpClass::FPC_ZERO)) {
-                    VecR tmp = create_vec_reg(vdtype);
-                    cc.fabs(tmp, arg);
-                    cc.fcmeq(tmp, tmp, 0);
-                    accumulate(tmp);
-                }
-                SIMJIT_ASSERT(acc);
-                return *acc;
+            cc.smaxv(dst_v, arg);
+            break;
+        case ArithBinaryOp::UMin:
+            if (vdtype.elem == VecElemType::I64) {
+                VecR tmp = cc.new_vec128();
+                cc.mov(tmp.d(), arg.d(1));
+                cc.cmhi(dst_v.d2(), arg.d2(), tmp.d2());
+                cc.bsl(dst_v.b8(), tmp.b8(), arg.b8());
+                break;
             }
+            cc.uminv(dst_v, arg);
+            break;
+        case ArithBinaryOp::UMax:
+            if (vdtype.elem == VecElemType::I64) {
+                VecR tmp = cc.new_vec128();
+                cc.mov(tmp.d(), arg.d(1));
+                cc.cmhi(dst_v.d2(), arg.d2(), tmp.d2());
+                cc.bsl(dst_v.b8(), arg.b8(), tmp.b8());
+                break;
+            }
+            cc.umaxv(dst_v, arg);
+            break;
+        case ArithBinaryOp::And: manual_impl(and_, and_, true); break;
+        case ArithBinaryOp::Or: manual_impl(orr, orr, true); break;
+        case ArithBinaryOp::Xor: manual_impl(eor, eor, true); break;
+        default: messed_up("Invalid reduce %s of %s", show_arith_binary_op(data.op), show_vec_dtype(vdtype));
+        }
+        if (vdtype.is_float()) { return dst_v; }
+        GpR dst = create_int_reg(vec_elem_to_scalar(vdtype.elem));
+        cc.fmov(dst, dst_v);
+        return dst;
+    }
 
-            SIMJIT_MATCH (StepKind::VecPermute) {
-                VecDataType vdtype = step->dtype.as_vec();
-                VecR arg = vec_subexpr(data.arg);
-                VecR result = create_vec_reg(vdtype);
+    AnyR vec_mask_reduce(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::MaskReduce>();
+        MaskDataType mdtype = data.arg->dtype.as_mask();
+        VecR arg = vec_subexpr(data.arg);
+        VecR tmp_vec = cc.new_vec128();
+        GpR gp = cc.new_gp32();
+        if (vec_elem_size(arg) != 1) { arg = shrink_mask(arg, vec_elem_size(arg), 1); }
+        switch (data.op) {
+        case PredicateBinaryOp::And:
+            cc.addv(tmp_vec.b(), arg.b16());
+            cc.umov(gp, tmp_vec.b(0));
+            cc.cmp(gp, 0x100 - (int)mask_dtype_bits(mdtype));
+            cc.cset(gp, aja64::CondCode::kEQ);
+            break;
+        case PredicateBinaryOp::Or:
+            cc.addv(tmp_vec.b(), arg.b16());
+            cc.umov(gp, tmp_vec.b(0));
+            cc.cmp(gp, 0);
+            cc.cset(gp, aja64::CondCode::kNE);
+            break;
+        case PredicateBinaryOp::Xor:
+            cc.addv(tmp_vec.b(), arg.b16());
+            cc.umov(gp, tmp_vec.b(0));
+            cc.and_(gp, gp, 1);
+            break;
+        case PredicateBinaryOp::AndNot:
+        case PredicateBinaryOp::XNor:
+            messed_up("Invalid reduce %s of %s", show_predicate_binary_op(data.op), show_mask_dtype(mdtype));
+        }
+        return gp;
+    }
 
-                if (data.is_bit) {
-                    if (data.permute == REVERSE_BITS) {
-                        cc.rbit(result.b16(), arg.b16());
-                        return result;
-                    }
-                } else {
-                    if (vdtype.elem == VecElemType::I16 && data.permute == REVERSE_BYTES_I16) {
-                        cc.rev16(result.b16(), arg.b16());
-                        return result;
-                    }
-                    if (vdtype.elem == VecElemType::I32 && data.permute == REVERSE_BYTES_I32) {
-                        cc.rev32(result.b16(), arg.b16());
-                        return result;
-                    }
-                    if (vdtype.elem == VecElemType::I64 && data.permute == REVERSE_BYTES_I64) {
-                        cc.rev64(result.b16(), arg.b16());
-                        return result;
-                    }
-                    VecR idxs = vec_subexpr(data.permute_idxs);
-                    cc.tbl(result.b16(), arg.b16(), idxs.b16());
+    AnyR vec_acc_load(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::AccLoad>();
+        return accs[mir_func->accs.index(data)];
+    }
+
+    AnyR vec_acc_store(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::AccStore>();
+        VecR acc_reg = accs[mir_func->accs.index(data.acc)].as<VecR>();
+        SuggestedReg suggest{acc_reg};
+        VecR arg = vec_subexpr(data.arg, &suggest);
+        if (data.arg->dtype.is_mask()) {
+            // Unlike other cases where dynamically change either lhs or rhs, here we need to treat accumulator
+            // as canon, and coerce arg to its format.
+            size_t acc_sz = vec_elem_size(acc_reg);
+            size_t arg_sz = vec_elem_size(arg);
+            if (acc_sz > arg_sz) {
+                arg = expand_mask(arg, arg_sz, acc_sz);
+            } else if (acc_sz < arg_sz) {
+                arg = shrink_mask(arg, arg_sz, acc_sz);
+            }
+            // Currently we shouldn't have any suggested regs for masks, although nothing will break if we do.
+            SIMJIT_ASSERT(!suggest.acknowledge);
+            cc.mov(acc_reg, arg);
+            return {};
+        }
+        if (!suggest.acknowledge) { cc.mov(acc_reg, arg); }
+        return {};
+    }
+
+    AnyR vec_widen_high_half(const Step *step, SuggestedReg *) {
+        auto &data = step->is(StepKind::VecWidenHighHalf) ? step->step_data<StepKind::VecWidenHighHalf>()
+                                                          : step->step_data<StepKind::VecFloatWidenHighHalf>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR arg = vec_subexpr(data.arg);
+        VecR dst = create_vec_reg(step->dtype.as_vec());
+        if (vdtype.is_float()) {
+            cc.fcvtl2(dst, arg);
+        } else if (data.is_unsigned) {
+            cc.uxtl2(dst, arg);
+        } else {
+            cc.sxtl2(dst, arg);
+        }
+        return dst;
+    }
+
+    AnyR vec_widen_low_half(const Step *step, SuggestedReg *) {
+        auto &data = step->is(StepKind::VecWidenLowHalf) ? step->step_data<StepKind::VecWidenLowHalf>()
+                                                         : step->step_data<StepKind::VecFloatWidenLowHalf>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR arg = vec_subexpr(data.arg);
+        switch (vdtype.elem) {
+        case VecElemType::I8:
+            messed_up("invalid vector low-half widen target element %s", show_vec_elem_type(vdtype.elem));
+        case VecElemType::I16: arg = arg.b8(); break;
+        case VecElemType::I32: arg = arg.h4(); break;
+        case VecElemType::I64: arg = arg.s2(); break;
+        case VecElemType::F32:
+            messed_up("invalid vector low-half float widen target element %s", show_vec_elem_type(vdtype.elem));
+        case VecElemType::F64: arg = arg.s2(); break;
+        }
+
+        VecR dst = create_vec_reg(step->dtype.as_vec());
+        if (vdtype.is_float()) {
+            cc.fcvtl(dst, arg);
+        } else if (data.is_unsigned) {
+            cc.uxtl(dst, arg);
+        } else {
+            cc.sxtl(dst, arg);
+        }
+        return dst;
+    }
+
+    AnyR vec_narrow_combine(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::VecNarrowCombine>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR low = vec_subexpr(data.low);
+        VecR high = vec_subexpr(data.high);
+        return emit_vec_narrow_combine(vdtype, low, high);
+    }
+
+    AnyR vec_float_narrow_combine(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::VecFloatNarrowCombine>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR low = vec_subexpr(data.low);
+        VecR high = vec_subexpr(data.high);
+        return emit_vec_float_narrow_combine(vdtype, low, high);
+    }
+
+    AnyR vec_mask_binary(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::MaskBinary>();
+        VecR left = vec_subexpr(data.left);
+        VecR right = vec_subexpr(data.right);
+        VecR result = cc.new_vec128();
+
+        auto adjusted = masks_to_same_size(left, right);
+        left = adjusted.first;
+        right = adjusted.second;
+        SIMJIT_ASSERT(vec_elem_size(left) == vec_elem_size(right));
+
+        switch (data.op) {
+        case PredicateBinaryOp::And: cc.and_(result.b16(), left.b16(), right.b16()); break;
+        case PredicateBinaryOp::Or: cc.orr(result.b16(), left.b16(), right.b16()); break;
+        case PredicateBinaryOp::Xor: cc.eor(result.b16(), left.b16(), right.b16()); break;
+        case PredicateBinaryOp::AndNot: cc.bic(result.b16(), right.b16(), left.b16()); break;
+        case PredicateBinaryOp::XNor:
+            cc.eor(result.b16(), left.b16(), right.b16());
+            cc.mvn(result.b16(), result.b16());
+            break;
+        }
+
+        MaskDataType mdtype = step->dtype.as_mask();
+        size_t sz = vec_elem_size(left);
+        switch (mdtype) {
+        case MaskDataType::M2:
+            SIMJIT_ASSERT(sz == 8 || sz == 4 || sz == 2 || sz == 1);
+            if (sz == 8) { return result.d2(); }
+            if (sz == 4) { return result.s2(); }
+            if (sz == 2) { return result.h2(); }
+            return result.b8();
+        case MaskDataType::M4:
+            SIMJIT_ASSERT(sz == 4 || sz == 2 || sz == 1);
+            if (sz == 4) { return result.s4(); }
+            if (sz == 2) { return result.h4(); }
+            return result.b8();
+        case MaskDataType::M8:
+            SIMJIT_ASSERT(sz == 2 || sz == 1);
+            if (sz == 2) { return result.h8(); }
+            return result.b8();
+        case MaskDataType::M16: SIMJIT_ASSERT(sz == 1); return result.b16();
+        case MaskDataType::M32:
+        case MaskDataType::M64: SIMJIT_UNREACHABLE();
+        }
+        SIMJIT_UNREACHABLE();
+    }
+
+    AnyR vec_mask_count(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::MaskCount>();
+        VecR arg = vec_subexpr(data);
+        GpR result = create_int_reg(step->dtype.as_scalar());
+        VecR tmp = cc.new_vec128();
+        MaskDataType mdtype = data->dtype.as_mask();
+        switch (mdtype) {
+        case MaskDataType::M2:
+            cc.addp(tmp.d2(), arg.d2(), arg.d2());
+            cc.neg(tmp.d2(), tmp.d2());
+            break;
+        case MaskDataType::M4:
+            cc.addv(tmp.s(), arg.s4());
+            cc.neg(tmp.s4(), tmp.s4());
+            break;
+        case MaskDataType::M8:
+            cc.addv(tmp.h(), arg.h8());
+            cc.neg(tmp.h8(), tmp.h8());
+            break;
+        case MaskDataType::M16:
+            cc.addv(tmp.b(), arg.b16());
+            cc.neg(tmp.b16(), tmp.b16());
+            break;
+        case MaskDataType::M32:
+        case MaskDataType::M64: SIMJIT_UNREACHABLE();
+        }
+        cc.umov(result.w(), tmp.b(0));
+        return result;
+    }
+
+    AnyR vec_mask_combine(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::MaskCombine>();
+        MaskDataType mdtype = step->dtype.as_mask();
+        VecR left = vec_subexpr(data.left);
+        VecR right = vec_subexpr(data.right);
+        VecR result = cc.new_vec128();
+
+        auto adjusted = masks_to_same_size(left, right);
+        left = adjusted.first;
+        right = adjusted.second;
+
+        size_t sz = vec_elem_size(left);
+        if (sz == 1) {
+            switch (mdtype) {
+            case MaskDataType::M4:
+                cc.movi(result, 0);
+                cc.mov(result.h(), left.h());
+                cc.mov(result.h(1), right.h());
+                return result.b8();
+            case MaskDataType::M8:
+                cc.movi(result, 0);
+                cc.mov(result.s(), left.s());
+                cc.mov(result.s(1), right.s());
+                return result.b8();
+            case MaskDataType::M16:
+                cc.movi(result, 0);
+                cc.mov(result.d(), left.d());
+                cc.mov(result.d(1), right.d());
+                return result.b16();
+            case MaskDataType::M2:
+            case MaskDataType::M32:
+            case MaskDataType::M64: SIMJIT_UNREACHABLE();
+            }
+        } else if (sz == 2) {
+            switch (mdtype) {
+            case MaskDataType::M4:
+                cc.movi(result, 0);
+                cc.mov(result.s(), left.s());
+                cc.mov(result.s(1), right.s());
+                return result.b8();
+            case MaskDataType::M8:
+                cc.movi(result, 0);
+                cc.mov(result.d(), left.d());
+                cc.mov(result.d(1), right.d());
+                return result.b16();
+            case MaskDataType::M16:
+                cc.xtn(result.b8(), left.h8());
+                cc.xtn2(result.b16(), right.h8());
+                return result.b16();
+            case MaskDataType::M2:
+            case MaskDataType::M32:
+            case MaskDataType::M64: SIMJIT_UNREACHABLE();
+            }
+        } else if (sz == 4) {
+            switch (mdtype) {
+            case MaskDataType::M4:
+                cc.movi(result, 0);
+                cc.mov(result.d(), left.d());
+                cc.mov(result.d(1), right.d());
+                return result.b16();
+            case MaskDataType::M8:
+                cc.xtn(result.h4(), left.s4());
+                cc.xtn2(result.h8(), right.s4());
+                return result.h8();
+            case MaskDataType::M2:
+            case MaskDataType::M16:
+            case MaskDataType::M32:
+            case MaskDataType::M64: SIMJIT_UNREACHABLE();
+            }
+        } else if (sz == 8) {
+            switch (mdtype) {
+            case MaskDataType::M4:
+                cc.xtn(result.s2(), left.d2());
+                cc.xtn2(result.s4(), right.d2());
+                return result.s4();
+            case MaskDataType::M2:
+            case MaskDataType::M8:
+            case MaskDataType::M16:
+            case MaskDataType::M32:
+            case MaskDataType::M64: SIMJIT_UNREACHABLE();
+            }
+        } else {
+            SIMJIT_UNREACHABLE();
+        }
+        SIMJIT_UNREACHABLE();
+    }
+
+    AnyR vec_predicate_not(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::PredicateNot>();
+        MaskDataType mdtype = step->dtype.as_mask();
+        VecR arg = vec_subexpr(data);
+        size_t sz = vec_elem_size(arg);
+        if (mdtype == MaskDataType::M8 && sz == 1) {
+            // XXX: This can happen after load... I am not sure if it needs proper fix since this whole dynamic
+            // mask size idea is not very nice..
+            sz = 2;
+            arg = expand_mask(arg, 1, 2);
+        }
+        VecR result = cc.new_similar_reg(arg);
+        cc.mvn(result.b16(), arg.b16());
+        switch (sz) {
+        case 1: return result.b16();
+        case 2: return result.h8();
+        case 4: return result.s4();
+        case 8: return result.d2();
+        default: SIMJIT_UNREACHABLE();
+        }
+        SIMJIT_UNREACHABLE();
+    }
+
+    AnyR vec_select(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Select>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR cond = vec_subexpr(data.cond);
+        if (SIMJIT_A64_ASMJIT_BLEND_SUB && vec_elem_size(cond) == vdtype.element_size_bytes()) {
+            if (data.truthy->is(StepKind::ArithBinary)) {
+                auto &bin_data = data.truthy->step_data<StepKind::ArithBinary>();
+                if (bin_data.op == ArithBinaryOp::Add && bin_data.right->is(StepKind::Const) &&
+                    bin_data.right->step_data<StepKind::Const>().as_unsigned() == 1 && bin_data.left == data.falsy) {
+                    VecR falsy = vec_subexpr(data.falsy);
+                    VecR result = create_vec_reg(vdtype);
+                    cc.sub(result, falsy, cond);
                     return result;
                 }
-                unsupported("Do not support arbitrary bit permutes");
             }
+        }
+        VecR truthy = vec_subexpr(data.truthy);
+        if (SIMJIT_A64_ASMJIT_ZEROBLEND && step_is_zero(data.falsy)) {
+            size_t cond_sz = vec_elem_size(cond);
+            VecR result{};
+            if (cond_sz != vdtype.element_size_bytes()) {
+                if (cond_sz < vdtype.element_size_bytes()) {
+                    result = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
+                } else {
+                    result = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
+                }
+            } else {
+                result = create_vec_reg(vdtype);
+            }
+            cc.and_(result.b16(), cond.b16(), truthy.b16());
+            switch (vdtype.element_size_bytes()) {
+            case 1: return result.b16();
+            case 2: return result.h8();
+            case 4: return result.s4();
+            case 8: return result.d2();
+            default: SIMJIT_UNREACHABLE();
+            }
+            SIMJIT_UNREACHABLE();
+        }
+
+        VecR falsy = vec_subexpr(data.falsy);
+
+        VecR result{};
+        size_t cond_sz = vec_elem_size(cond);
+        if (cond_sz != vdtype.element_size_bytes()) {
+            if (cond_sz < vdtype.element_size_bytes()) {
+                result = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
+            } else {
+                result = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
+            }
+        } else {
+            result = create_vec_reg(vdtype);
+            cc.mov(result.q(), cond.q());
+        }
+
+        cc.bsl(result.b16(), truthy.b16(), falsy.b16());
+        switch (vdtype.element_size_bytes()) {
+        case 1: return result.b16();
+        case 2: return result.h8();
+        case 4: return result.s4();
+        case 8: return result.d2();
+        default: SIMJIT_UNREACHABLE();
+        }
+        SIMJIT_UNREACHABLE();
+    }
+
+    AnyR vec_index(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::VecIndex>();
+        VecDataType dtype = step->dtype.as_vec();
+        VecR acc = accs[mir_func->accs.index(data.acc)].as<VecR>();
+        VecR inc = vec_subexpr(data.inc);
+        VecR result = create_vec_reg(dtype);
+        cc.mov(result, acc);
+        cc.add(acc, acc, inc);
+        return result;
+    }
+
+    AnyR vec_fma(const Step *step, SuggestedReg *suggested_dst) {
+        auto &data = step->step_data<StepKind::FMA>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR a = vec_subexpr(data.x1);
+        VecR b = vec_subexpr(data.x2);
+        VecR c = vec_subexpr(data.x3);
+        VecR result = suggested_dst != nullptr ? suggested_dst->take().as<VecR>() : create_vec_reg(vdtype);
+
+        if (vdtype.is_float()) {
+            switch (data.kind) {
+            case FmaKind::FMA:
+                if (!(data.x3->is(StepKind::AccLoad) && suggested_dst != nullptr && suggested_dst->acknowledge))
+                    cc.mov(result, c);
+                cc.fmla(result, a, b);
+                break;
+            case FmaKind::FMS:
+                cc.fneg(result, c);
+                cc.fmla(result, a, b);
+                break;
+            case FmaKind::FNMA:
+                if (!(data.x3->is(StepKind::AccLoad) && suggested_dst != nullptr && suggested_dst->acknowledge))
+                    cc.mov(result, c);
+                cc.fmls(result, a, b);
+                break;
+            case FmaKind::FNMS:
+                cc.fneg(result, c);
+                cc.fmls(result, a, b);
+                break;
+            }
+        } else {
+            if (vdtype.elem == VecElemType::I64) { unsupported("Do not support i64 mul"); }
+            switch (data.kind) {
+            case FmaKind::FMA:
+                if (!(data.x3->is(StepKind::AccLoad) && suggested_dst != nullptr && suggested_dst->acknowledge))
+                    cc.mov(result, c);
+                cc.mla(result, a, b);
+                break;
+            case FmaKind::FMS:
+                cc.neg(result, c);
+                cc.mla(result, a, b);
+                break;
+            case FmaKind::FNMA:
+                if (!(data.x3->is(StepKind::AccLoad) && suggested_dst != nullptr && suggested_dst->acknowledge))
+                    cc.mov(result, c);
+                cc.mls(result, a, b);
+                break;
+            case FmaKind::FNMS:
+                cc.neg(result, c);
+                cc.mls(result, a, b);
+                break;
+            }
+        }
+        return result;
+    }
+
+    AnyR vec_fpclass(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Fpclass>();
+        VecDataType vdtype = data.arg->dtype.as_vec();
+        bool is_f32 = vdtype.elem == VecElemType::F32;
+        VecR arg = vec_subexpr(data.arg);
+        std::optional<VecR> acc;
+        auto accumulate = [&](const VecR &x) {
+            if (acc) {
+                cc.orr((*acc).b16(), (*acc).b16(), x.b16());
+            } else {
+                acc = x;
+            }
+        };
+
+        if (bool(data.flags & FpClass::FPC_INFINITE)) {
+            if (is_f32) {
+                VecR tmp = create_vec_reg(vdtype);
+                cc.fabs(tmp, arg);
+                cc.cmeq(tmp, tmp, vec_special_const(SpecialConstant::F32_Inf));
+                accumulate(tmp);
+            } else {
+                VecR tmp = create_vec_reg(vdtype);
+                cc.fabs(tmp, arg);
+                cc.cmeq(tmp, tmp, vec_special_const(SpecialConstant::F64_Inf));
+                accumulate(tmp);
+            }
+        }
+        if (bool(data.flags & FpClass::FPC_NAN)) {
+            VecR tmp = create_vec_reg(vdtype);
+            cc.fcmeq(tmp, arg, arg);
+            cc.mvn(tmp.b16(), tmp.b16());
+            accumulate(tmp);
+        }
+
+        if (bool(data.flags & FpClass::FPC_SUBNORMAL)) {
+            if (is_f32) {
+                VecR tmp = create_vec_reg(vdtype);
+                cc.and_(tmp.b16(), vec_special_const(SpecialConstant::F32_Inf).b16(), arg.b16());
+                cc.cmeq(tmp, tmp, 0);
+
+                VecR mant = create_vec_reg(vdtype);
+                cc.and_(mant.b16(), vec_special_const(SpecialConstant::F32_Mant).b16(), arg.b16());
+                cc.cmtst(mant, mant, mant);
+
+                cc.and_(tmp.b16(), tmp.b16(), mant.b16());
+                accumulate(tmp);
+            } else {
+                VecR tmp = create_vec_reg(vdtype);
+                cc.and_(tmp.b16(), vec_special_const(SpecialConstant::F64_Inf).b16(), arg.b16());
+                cc.cmeq(tmp, tmp, 0);
+
+                VecR mant = create_vec_reg(vdtype);
+                cc.and_(mant.b16(), vec_special_const(SpecialConstant::F64_Mant).b16(), arg.b16());
+                cc.cmtst(mant, mant, mant);
+
+                cc.and_(tmp.b16(), tmp.b16(), mant.b16());
+                accumulate(tmp);
+            }
+        }
+        if (bool(data.flags & FpClass::FPC_ZERO)) {
+            VecR tmp = create_vec_reg(vdtype);
+            cc.fabs(tmp, arg);
+            cc.fcmeq(tmp, tmp, 0);
+            accumulate(tmp);
+        }
+        SIMJIT_ASSERT(acc);
+        return *acc;
+    }
+
+    AnyR vec_permute(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::VecPermute>();
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR arg = vec_subexpr(data.arg);
+        VecR result = create_vec_reg(vdtype);
+
+        if (data.is_bit) {
+            if (data.permute == REVERSE_BITS) {
+                cc.rbit(result.b16(), arg.b16());
+                return result;
+            }
+        } else {
+            if (vdtype.elem == VecElemType::I16 && data.permute == REVERSE_BYTES_I16) {
+                cc.rev16(result.b16(), arg.b16());
+                return result;
+            }
+            if (vdtype.elem == VecElemType::I32 && data.permute == REVERSE_BYTES_I32) {
+                cc.rev32(result.b16(), arg.b16());
+                return result;
+            }
+            if (vdtype.elem == VecElemType::I64 && data.permute == REVERSE_BYTES_I64) {
+                cc.rev64(result.b16(), arg.b16());
+                return result;
+            }
+            VecR idxs = vec_subexpr(data.permute_idxs);
+            cc.tbl(result.b16(), arg.b16(), idxs.b16());
+            return result;
+        }
+        unsupported("Do not support arbitrary bit permutes");
+    }
+
+    SIMJIT_NO_ASAN AnyR subexpr_internal(const Step *step, SuggestedReg *suggested_dst = nullptr) {
+        if (step->dtype.is_scalar() && is_scalar_step(step->kind)) {
+#if defined(__clang__)
+            [[clang::musttail]]
+#endif
+            return scalar_subexpr(step, suggested_dst);
+        }
+        switch (step->kind) {
+        case StepKind::AggResult:
+        case StepKind::ScalarIndex:
+        case StepKind::ScalarArithBinaryOverflow:
+        case StepKind::ScalarPermute:
+        case StepKind::VecExtract:
+        case StepKind::ConstDiv:
+        case StepKind::I128Div: SIMJIT_ASSERT(0); messed_up("Unexpected instruction %s", show_step_kind(step->kind));
+        case StepKind::CondScatter: unsupported("Do not support cond scatter");
+        case StepKind::Ternarylogic: unsupported("Do not support ternarylogic");
+        case StepKind::Gather: return vec_gather(step, suggested_dst);
+        case StepKind::Scatter: return vec_scatter(step, suggested_dst);
+        case StepKind::Pack: return vec_pack(step, suggested_dst);
+        case StepKind::Pack128: return vec_pack128(step, suggested_dst);
+        case StepKind::Const: return vec_const(step, suggested_dst);
+        case StepKind::VecConst: return vec_vec_const(step, suggested_dst);
+        case StepKind::LoadDeinterleave: return vec_load_deinterleave(step, suggested_dst);
+        case StepKind::Load: return vec_load(step, suggested_dst);
+        case StepKind::LoadSplat: return vec_load_splat(step, suggested_dst);
+        case StepKind::Store: return vec_store(step, suggested_dst);
+        case StepKind::StoreInterleave: return vec_store_interleave(step, suggested_dst);
+        case StepKind::CondStore: return vec_cond_store(step, suggested_dst);
+        case StepKind::ArithBinary: return vec_arith_binary(step, suggested_dst);
+        case StepKind::FunnelShift: return vec_funnel_shift(step, suggested_dst);
+        case StepKind::ArithUnary: return vec_arith_unary(step, suggested_dst);
+        case StepKind::IntCast: return vec_int_cast(step, suggested_dst);
+        case StepKind::FloatCast: return vec_float_cast(step, suggested_dst);
+        case StepKind::BitCast: return vec_bit_cast(step, suggested_dst);
+        case StepKind::Compare: return vec_compare(step, suggested_dst);
+        case StepKind::VecReduce: return vec_reduce(step, suggested_dst);
+        case StepKind::MaskReduce: return vec_mask_reduce(step, suggested_dst);
+        case StepKind::AccLoad: return vec_acc_load(step, suggested_dst);
+        case StepKind::AccStore: return vec_acc_store(step, suggested_dst);
+        case StepKind::VecWidenHighHalf:
+        case StepKind::VecFloatWidenHighHalf: return vec_widen_high_half(step, suggested_dst);
+        case StepKind::VecWidenLowHalf:
+        case StepKind::VecFloatWidenLowHalf: return vec_widen_low_half(step, suggested_dst);
+        case StepKind::VecNarrowCombine: return vec_narrow_combine(step, suggested_dst);
+        case StepKind::VecFloatNarrowCombine: return vec_float_narrow_combine(step, suggested_dst);
+        case StepKind::MaskBinary: return vec_mask_binary(step, suggested_dst);
+        case StepKind::MaskCount: return vec_mask_count(step, suggested_dst);
+        case StepKind::MaskCombine: return vec_mask_combine(step, suggested_dst);
+        case StepKind::PredicateNot: return vec_predicate_not(step, suggested_dst);
+        case StepKind::Select: return vec_select(step, suggested_dst);
+        case StepKind::VecIndex: return vec_index(step, suggested_dst);
+        case StepKind::FMA: return vec_fma(step, suggested_dst);
+        case StepKind::Fpclass: return vec_fpclass(step, suggested_dst);
+        case StepKind::VecPermute: return vec_permute(step, suggested_dst);
         }
         SIMJIT_UNREACHABLE();
     }
