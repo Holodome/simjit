@@ -53,11 +53,11 @@ struct BuildLimits {
     size_t max_cached_functions = SIZE_MAX;
 };
 
-struct Context {
-    Context() = delete;
-    explicit Context(MemoryArena &arena_init) : arena(&arena_init) {}
-    Context(MemoryArena &ar, std::string_view n) : arena(&ar), symbol_name(n) {}
-    Context(MemoryArena &ar, std::string_view n, CodeTransformations o, Arch a)
+struct CompilationContext {
+    CompilationContext() = delete;
+    explicit CompilationContext(MemoryArena &arena_init) : arena(&arena_init) {}
+    CompilationContext(MemoryArena &ar, std::string_view n) : arena(&ar), symbol_name(n) {}
+    CompilationContext(MemoryArena &ar, std::string_view n, CodeTransformations o, Arch a)
         : arena(&ar), symbol_name(n), transformations(o), arch(a) {}
 
     MemoryArena *arena = nullptr;

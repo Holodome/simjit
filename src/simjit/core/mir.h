@@ -775,7 +775,7 @@ struct InterleaveInfo {
 };
 
 struct Function {
-    Context *ctx;
+    CompilationContext *ctx;
     const hir::Function *source_hir = nullptr;
     ArenaArray<ArgumentDecl> args;
     AccumulatorInfo accs;

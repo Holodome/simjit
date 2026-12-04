@@ -21,22 +21,22 @@
 namespace simjit {
 namespace tsjit {
 
-struct ContextImpl;
+struct TsjitContextImpl;
 
-class Context {
+class TsjitContext {
 public:
     struct EagerInit {};
     struct DeferredInit {};
 
-    Context() = delete;
-    explicit Context(EagerInit);
-    explicit Context(DeferredInit) noexcept;
-    ~Context() noexcept;
+    TsjitContext() = delete;
+    explicit TsjitContext(EagerInit);
+    explicit TsjitContext(DeferredInit) noexcept;
+    ~TsjitContext() noexcept;
 
-    Context(const Context &) = delete;
-    Context &operator=(const Context &) = delete;
-    Context(Context &&) = delete;
-    Context &operator=(Context &&) = delete;
+    TsjitContext(const TsjitContext &) = delete;
+    TsjitContext &operator=(const TsjitContext &) = delete;
+    TsjitContext(TsjitContext &&) = delete;
+    TsjitContext &operator=(TsjitContext &&) = delete;
 
     void init();
 
@@ -60,11 +60,11 @@ public:
     BuildLimits build_limits() const;
 
 private:
-    std::unique_ptr<ContextImpl> impl_;
+    std::unique_ptr<TsjitContextImpl> impl_;
 };
 
-inline Context &context() {
-    static Context *instance = new Context(Context::DeferredInit{});
+inline TsjitContext &context() {
+    static TsjitContext *instance = new TsjitContext(TsjitContext::DeferredInit{});
     return *instance;
 }
 
@@ -77,7 +77,7 @@ public:
     ~SimjitFunctionBase() noexcept;
 
 protected:
-    SimjitFunctionBase(Context &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &));
+    SimjitFunctionBase(TsjitContext &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &));
 
     uintptr_t load_state() const noexcept { return state_.load(std::memory_order_acquire); }
     static bool is_resolved(uintptr_t state) noexcept { return (state & ~kStateFailed) != 0; }
@@ -90,7 +90,7 @@ private:
     static constexpr uintptr_t kStateNull = 0;
     static constexpr uintptr_t kStateFailed = 1;
 
-    Context *jit_ctx_ = nullptr;
+    TsjitContext *jit_ctx_ = nullptr;
     std::string identifier_{};
     void (*builder_)(FunctionBuilder &) = nullptr;
     std::atomic<uintptr_t> state_{kStateNull};
@@ -101,7 +101,7 @@ public:
     using Holder = jit::FunctionHolder<typename Args::type...>;
     using FnPtr = typename Holder::FnPtr;
 
-    SimjitFunction(Context &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &)) noexcept
+    SimjitFunction(TsjitContext &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &)) noexcept
         : SimjitFunctionBase(ctx, identifier, builder) {}
 
     void operator()(size_t n, typename Args::type... args) {
@@ -113,7 +113,7 @@ public:
 
 template <typename... Args, typename BuildFn>
 jit::FunctionHolder<typename Args::type...>
-vectorized_function(Context &ctx, std::string_view identifier, BuildFn &&build_fn,
+vectorized_function(TsjitContext &ctx, std::string_view identifier, BuildFn &&build_fn,
                     const jit::DebugCapture *capture = nullptr, jit::DebugSnapshot *captured = nullptr) {
     jit::CallerInfo caller = jit::vectorized_caller_info<Args...>();
     auto result = ctx.compile_function(identifier, build_fn, &caller, capture, captured);
@@ -124,7 +124,7 @@ vectorized_function(Context &ctx, std::string_view identifier, BuildFn &&build_f
 
 template <typename... Args, typename BuildFn>
 nonstd::expected<jit::FunctionHolder<typename Args::type...>, jit::FailedCompile>
-try_vectorized_function(Context &ctx, std::string_view identifier, BuildFn &&build_fn,
+try_vectorized_function(TsjitContext &ctx, std::string_view identifier, BuildFn &&build_fn,
                         const jit::DebugCapture *capture = nullptr, jit::DebugSnapshot *captured = nullptr) {
     jit::CallerInfo caller = jit::vectorized_caller_info<Args...>();
     auto result = ctx.compile_function(identifier, build_fn, &caller, capture, captured);
@@ -134,7 +134,7 @@ try_vectorized_function(Context &ctx, std::string_view identifier, BuildFn &&bui
 }
 
 template <typename... Args>
-std::optional<jit::FunctionHolder<typename Args::type...>> find_vectorized_function(Context &ctx,
+std::optional<jit::FunctionHolder<typename Args::type...>> find_vectorized_function(TsjitContext &ctx,
                                                                                     std::string_view identifier) {
     jit::CallerInfo caller = jit::vectorized_caller_info<Args...>();
     void *fn = ctx.find_cached_function(identifier, &caller);

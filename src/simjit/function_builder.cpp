@@ -286,7 +286,7 @@ static ConstClass classify_const(const Step *step) noexcept {
     SIMJIT_UNREACHABLE();
 }
 
-static Step *simplify_optional_cond(Context *ctx, Step *cond) noexcept {
+static Step *simplify_optional_cond(CompilationContext *ctx, Step *cond) noexcept {
     if (bool(ctx->transformations & CodeTransformations::ConstantConditionPeephole) && cond != nullptr &&
         classify_const(cond) == ConstClass::BoolTrue) {
         return nullptr;
@@ -296,7 +296,7 @@ static Step *simplify_optional_cond(Context *ctx, Step *cond) noexcept {
 
 struct FunctionBuilderImpl {
     StepMaker sm;
-    Context *ctx;
+    CompilationContext *ctx;
     std::vector<ArgumentDecl> args{};
     std::optional<ArgumentIdx> safety_check_arg{};
     std::vector<Accumulator> accs{};
@@ -312,7 +312,7 @@ struct FunctionBuilderImpl {
     VectorizationHint vectorization_hint = VectorizationHint::None;
 
     FunctionBuilderImpl() = delete;
-    explicit FunctionBuilderImpl(Context *x) noexcept : sm(x->arena), ctx(x) {}
+    explicit FunctionBuilderImpl(CompilationContext *x) noexcept : sm(x->arena), ctx(x) {}
 
     ArgumentDecl &get_arg(ArgumentIdx idx) { return args.at(idx); }
 
@@ -1104,7 +1104,7 @@ struct FunctionBuilderImpl {
     }
 };
 
-FunctionBuilder::FunctionBuilder(Context &context) {
+FunctionBuilder::FunctionBuilder(CompilationContext &context) {
     // This should be valid because Context can only be constructed with arena &
     SIMJIT_ASSERT(context.arena != nullptr);
     impl_ = new FunctionBuilderImpl(&context);

@@ -550,12 +550,12 @@ struct DeinterleavedPair {
 };
 
 // compiler.h
-struct Context;
+struct CompilationContext;
 
 class FunctionBuilder {
 public:
     FunctionBuilder() = delete;
-    explicit FunctionBuilder(Context &ctx);
+    explicit FunctionBuilder(CompilationContext &ctx);
     FunctionBuilder(const FunctionBuilder &) = delete;
     FunctionBuilder(FunctionBuilder &&other) noexcept;
     FunctionBuilder &operator=(const FunctionBuilder &) = delete;

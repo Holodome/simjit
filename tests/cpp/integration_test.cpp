@@ -40,7 +40,7 @@ static hir::Step *single_stored_step(hir::Function *fn) {
 static void add_argument_usage_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "argument_usage", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "argument_usage", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument index_input = builder.arg(I32);
         Argument table = builder.arg(I32);
@@ -57,7 +57,7 @@ static void add_argument_usage_tests(std::vector<IntegrationTest> &tests) {
 #if SIMJIT_ENABLE_SERIALIZATION
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder builder{ctx};
         bool rejected = false;
         try {
@@ -71,7 +71,7 @@ static void add_argument_usage_tests(std::vector<IntegrationTest> &tests) {
 static void add_pack_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
         FunctionBuilder b{ctx};
         Argument x = b.arg(I32);
         Value idx = b.input_arg(I32);
@@ -92,7 +92,7 @@ static void add_checked_op_shape_tests(std::vector<IntegrationTest> &tests) {
     for (int32_t multiplier : {3, 4}) {
         tests.emplace_back([multiplier] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Value x = builder.input_arg(I32);
@@ -113,7 +113,7 @@ static void add_checked_op_shape_tests(std::vector<IntegrationTest> &tests) {
                              ArithBinaryOp::ShiftLeftLogical, ArithBinaryOp::Div}) {
         tests.emplace_back([op] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Value left = builder.input_arg(I32);
@@ -144,7 +144,7 @@ static void add_checked_op_shape_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         builder.arg_safety_check();
         Value checked = builder.trunc_checked(builder.input_arg(I64), I8);
@@ -162,7 +162,7 @@ static void add_checked_op_shape_tests(std::vector<IntegrationTest> &tests) {
     for (bool is_signed : {false, true}) {
         tests.emplace_back([is_signed] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Value left = builder.input_arg(I32);
@@ -213,7 +213,7 @@ static void add_fast_mul_overflow_tests(std::vector<IntegrationTest> &tests) {
     for (auto dtype : {I32, I64}) {
         tests.emplace_back([dtype, has_lzcnt] {
             MemoryArena arena;
-            Context precise_ctx{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+            CompilationContext precise_ctx{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
             FunctionBuilder precise_builder{precise_ctx};
             precise_builder.arg_safety_check();
             Value x = precise_builder.input_arg(dtype);
@@ -222,8 +222,8 @@ static void add_fast_mul_overflow_tests(std::vector<IntegrationTest> &tests) {
             mir::Function *precise = lower_vectorized(precise_builder.build());
             SIMJIT_ASSERT(!has_lzcnt(precise));
 
-            Context fast_ctx{arena, "expr", CodeTransformations::Default | CodeTransformations::FastMulOverflow,
-                             Arch::Amd64_AVX512};
+            CompilationContext fast_ctx{
+                arena, "expr", CodeTransformations::Default | CodeTransformations::FastMulOverflow, Arch::Amd64_AVX512};
             FunctionBuilder fast_builder{fast_ctx};
             fast_builder.arg_safety_check();
             Value fx = fast_builder.input_arg(dtype);
@@ -236,7 +236,7 @@ static void add_fast_mul_overflow_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context precise_ctx{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+        CompilationContext precise_ctx{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
         FunctionBuilder builder{precise_ctx};
         builder.arg_safety_check();
         Value x = builder.input_arg(I32);
@@ -293,7 +293,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         for (ArithBinaryOp op : {ArithBinaryOp::Add, ArithBinaryOp::Sub, ArithBinaryOp::Mul}) {
             tests.emplace_back([policy, op] {
                 MemoryArena arena;
-                Context ctx{arena, "checked_mask", CodeTransformations::Default, Arch::Native};
+                CompilationContext ctx{arena, "checked_mask", CodeTransformations::Default, Arch::Native};
                 FunctionBuilder builder{ctx};
                 builder.arg_safety_check();
                 Argument left_arg = builder.arg(I32);
@@ -346,7 +346,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([policy] {
             MemoryArena arena;
-            Context ctx{arena, "checked_trunc", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "checked_trunc", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Argument input_arg = builder.arg(I64);
@@ -385,7 +385,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([policy] {
             MemoryArena arena;
-            Context ctx{arena, "checked_rotate", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "checked_rotate", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Argument value_arg = builder.arg(I32);
@@ -421,7 +421,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([policy] {
             MemoryArena arena;
-            Context ctx{arena, "checked_const_div", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "checked_const_div", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Argument input_arg = builder.arg(I32);
@@ -456,7 +456,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "checked_runtime_div", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "checked_runtime_div", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         builder.arg_safety_check();
         Argument left_arg = builder.arg(I32);
@@ -496,7 +496,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
     for (LLVMOptLevel level : {LLVMOptLevel::O1, LLVMOptLevel::O3}) {
         tests.emplace_back([level] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             hir::Function *hir = build_llvm_add(builder);
             llvm_backend::LLVMSession session{Arch::Native, level};
@@ -506,7 +506,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([level] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             hir::Function *hir = build_llvm_add(builder);
             llvm_backend::LLVMSession session{Arch::Native, level};
@@ -515,7 +515,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([level] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             mir::Function *mir = lower_scalar(build_llvm_add(builder));
             llvm_backend::LLVMSession session{Arch::Native, level};
@@ -524,7 +524,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([level] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             std::string ir = emit_llvm_ir(lower_scalar(build_llvm_add(builder)));
             llvm_backend::LLVMSession session{Arch::Native, level};
@@ -534,7 +534,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "expr", CodeTransformations::Default & ~CodeTransformations::AccSplit, Arch::Native};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default & ~CodeTransformations::AccSplit,
+                               Arch::Native};
         FunctionBuilder builder{ctx};
         Argument f64_input = builder.arg(F64);
         Argument f64_output = builder.arg(F64);
@@ -567,7 +568,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_aggregate_shape", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "i128_aggregate_shape", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument dst = builder.arg(I128);
         builder.sum_if(builder.input_arg(I64), builder.input_predicate_arg(), dst);
@@ -598,7 +599,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_aggregate_pair_lowering", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "i128_aggregate_pair_lowering", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Value value = builder.input_arg(I128);
         builder.min_agg(value, builder.arg(I128));
@@ -623,7 +624,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_to_float_fma_shape", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "i128_to_float_fma_shape", CodeTransformations::Default, Arch::Native};
         auto has_positive_fma = [](mir::Function *mir) {
             return mir_has_step(mir, [](mir::Step *step) {
                 return step->is(mir::StepKind::FMA) && step->step_data<mir::StepKind::FMA>().kind == mir::FmaKind::FMA;
@@ -707,7 +708,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         for (Op op : {Op::ShiftLeft, Op::ShiftRightLogical, Op::ShiftRightArith, Op::RotateLeft, Op::RotateRight,
                       Op::Multiply}) {
             MemoryArena arena;
-            Context ctx{arena, "i128_rewrite_execution", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "i128_rewrite_execution", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             Argument value_arg = builder.arg(I128);
             Argument count_arg = builder.arg(I128);
@@ -736,7 +737,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_splat_rewrite", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "i128_splat_rewrite", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument src = builder.arg(I128);
         builder.store(builder.load_splat(src, 16), builder.arg(I128));
@@ -768,7 +769,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 #if SIMJIT_ENABLE_SERIALIZATION
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "checked_i128_pair_shape", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "checked_i128_pair_shape", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         builder.arg_safety_check();
         builder.store(builder.add_checked(builder.input_arg(I128), builder.input_arg(I128)), builder.arg(I128));
@@ -794,7 +795,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         SIMJIT_ASSERT(checked_count == 2);
         std::string serialized = serialize(function);
         MemoryArena roundtrip_arena;
-        Context roundtrip_ctx{roundtrip_arena, "checked_i128_pair_shape", CodeTransformations::Default, Arch::Native};
+        CompilationContext roundtrip_ctx{roundtrip_arena, "checked_i128_pair_shape", CodeTransformations::Default,
+                                         Arch::Native};
         FunctionBuilder roundtrip{roundtrip_ctx};
         deserialize(serialized, roundtrip);
         (void)roundtrip.build();
@@ -802,7 +804,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena source_arena;
-        Context source_ctx{source_arena, "checked_i128_div_serialize", CodeTransformations::Default, Arch::Native};
+        CompilationContext source_ctx{source_arena, "checked_i128_div_serialize", CodeTransformations::Default,
+                                      Arch::Native};
         FunctionBuilder source{source_ctx};
         source.arg_safety_check();
         Argument numerator = source.arg(I128);
@@ -811,8 +814,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         std::string serialized = serialize(source.build());
 
         MemoryArena roundtrip_arena;
-        Context roundtrip_ctx{roundtrip_arena, "checked_i128_div_serialize", CodeTransformations::Default,
-                              Arch::Native};
+        CompilationContext roundtrip_ctx{roundtrip_arena, "checked_i128_div_serialize", CodeTransformations::Default,
+                                         Arch::Native};
         FunctionBuilder roundtrip{roundtrip_ctx};
         deserialize(serialized, roundtrip);
         hir::Function *function = roundtrip.build();
@@ -845,7 +848,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         double unsigned_f64[count]{};
 
         MemoryArena arena;
-        Context ctx{arena, "i128_float_to_float", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "i128_float_to_float", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument value_arg = builder.arg(I128);
         Argument signed_f32_arg = builder.arg(F32);
@@ -899,7 +902,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         U128 unsigned_f64[count]{};
 
         MemoryArena arena;
-        Context ctx{arena, "float_to_i128", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "float_to_i128", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument signed_f32_input = builder.arg(F32);
         Argument unsigned_f32_input = builder.arg(F32);
@@ -950,7 +953,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_shift_scalar_lowering", CodeTransformations::Default, Arch::Native};
+        CompilationContext ctx{arena, "i128_shift_scalar_lowering", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument value_arg = builder.arg(I128);
         Argument dst_arg = builder.arg(I128);
@@ -969,7 +972,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         SIMJIT_ASSERT(saw_fixed_funnel && fixed_counts_are_valid);
 
         MemoryArena variable_arena;
-        Context variable_ctx{variable_arena, "i128_shift_scalar_lowering", CodeTransformations::Default, Arch::Native};
+        CompilationContext variable_ctx{variable_arena, "i128_shift_scalar_lowering", CodeTransformations::Default,
+                                        Arch::Native};
         FunctionBuilder variable_builder{variable_ctx};
         Argument variable_value = variable_builder.arg(I128);
         Argument variable_count = variable_builder.arg(I128);
@@ -1022,7 +1026,7 @@ static bool is_const_zero(hir::Step *step) {
 static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1036,7 +1040,7 @@ static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1050,7 +1054,7 @@ static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Predicate x = local.load_predicate(local.arg(I1));
@@ -1064,7 +1068,7 @@ static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1080,7 +1084,7 @@ static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
 static void add_i128_hir_peephole_shape_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.input_arg(I128);
@@ -1111,7 +1115,7 @@ static void add_i128_hir_peephole_shape_tests(std::vector<IntegrationTest> &test
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.input_arg(I128);
@@ -1132,7 +1136,7 @@ static void add_i128_hir_peephole_shape_tests(std::vector<IntegrationTest> &test
     for (bool is_signed : {false, true}) {
         tests.emplace_back([is_signed] {
             MemoryArena arena;
-            Context ctx{arena};
+            CompilationContext ctx{arena};
             FunctionBuilder local{ctx};
 
             Value x = local.input_arg(I64);
@@ -1146,7 +1150,7 @@ static void add_i128_hir_peephole_shape_tests(std::vector<IntegrationTest> &test
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value product = local.mul(local.input_arg(I128), local.con(13, I128));
@@ -1162,7 +1166,7 @@ static void add_const_div_quotient_cache_tests(std::vector<IntegrationTest> &tes
     for (bool vectorized : {false, true}) {
         tests.emplace_back([vectorized] {
             MemoryArena arena;
-            Context ctx{arena, "const_div_quotient_cache", CodeTransformations::Default, Arch::Native};
+            CompilationContext ctx{arena, "const_div_quotient_cache", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             Value x = builder.load(builder.arg(I32));
             Value y = builder.load(builder.arg(I32));
@@ -1215,7 +1219,7 @@ static void add_const_div_quotient_cache_tests(std::vector<IntegrationTest> &tes
 static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Predicate cond = local.load_predicate(local.arg(I1));
@@ -1233,7 +1237,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value truthy = local.load(local.arg(I32));
@@ -1247,7 +1251,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ConstantConditionPeephole;
         FunctionBuilder local{ctx};
 
@@ -1262,7 +1266,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value zero = local.i32(0);
@@ -1279,7 +1283,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value loaded = local.load(local.arg(I32));
@@ -1296,7 +1300,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value zero = local.i32(0);
@@ -1318,7 +1322,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Predicate left = local.load_predicate(local.arg(I1));
@@ -1337,7 +1341,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1348,7 +1352,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.transformations = CodeTransformations::Default & ~CodeTransformations::BinaryIdentityPeephole;
         FunctionBuilder local{ctx};
 
@@ -1365,7 +1369,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1378,7 +1382,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(F32));
@@ -1393,7 +1397,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Predicate p = local.load_predicate(local.arg(I1));
@@ -1406,7 +1410,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1418,7 +1422,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value chosen = local.load(local.arg(I32));
@@ -1432,7 +1436,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.transformations = CodeTransformations::Default & ~CodeTransformations::BinaryIdentityPeephole;
         FunctionBuilder local{ctx};
 
@@ -1450,7 +1454,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 static void add_conditional_identity_peephole_shape_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1465,7 +1469,7 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1481,7 +1485,7 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I64));
@@ -1496,7 +1500,7 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ConstantConditionPeephole;
         FunctionBuilder local{ctx};
 
@@ -1510,7 +1514,7 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value chosen = local.load(local.arg(I32));
@@ -1537,7 +1541,7 @@ static Value add_f64_constants(FunctionBuilder &b, Value expr, size_t count) {
 static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1551,7 +1555,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -1565,7 +1569,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1580,7 +1584,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -1595,7 +1599,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1611,7 +1615,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -1627,7 +1631,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1640,7 +1644,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll;
         FunctionBuilder local{ctx};
@@ -1654,7 +1658,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll;
         FunctionBuilder local{ctx};
@@ -1669,7 +1673,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll;
         FunctionBuilder local{ctx};
@@ -1696,7 +1700,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         ctx.transformations =
             CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll & ~CodeTransformations::Unroll;
@@ -1714,14 +1718,14 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena split_arena;
-        Context split_ctx{split_arena};
+        CompilationContext split_ctx{split_arena};
         split_ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder split_builder{split_ctx};
         split_builder.sum(split_builder.load(split_builder.arg(F64)), split_builder.arg(F64));
         mir::Function *split = lower_vectorized(split_builder.build());
 
         MemoryArena shared_arena;
-        Context shared_ctx{shared_arena};
+        CompilationContext shared_ctx{shared_arena};
         shared_ctx.arch = Arch::Amd64_AVX512;
         shared_ctx.transformations = CodeTransformations::Default & ~CodeTransformations::AccSplit;
         FunctionBuilder shared_builder{shared_ctx};
@@ -1735,14 +1739,14 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena split_arena;
-        Context split_ctx{split_arena};
+        CompilationContext split_ctx{split_arena};
         split_ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder split_builder{split_ctx};
         split_builder.sum(split_builder.load(split_builder.arg(I64)), split_builder.arg(I128));
         mir::Function *split = lower_vectorized(split_builder.build());
 
         MemoryArena shared_arena;
-        Context shared_ctx{shared_arena};
+        CompilationContext shared_ctx{shared_arena};
         shared_ctx.arch = Arch::Amd64_AVX512;
         shared_ctx.transformations = CodeTransformations::Default & ~CodeTransformations::AccSplit;
         FunctionBuilder shared_builder{shared_ctx};
@@ -1756,7 +1760,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1772,7 +1776,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1786,7 +1790,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1830,7 +1834,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1849,7 +1853,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1867,7 +1871,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1883,7 +1887,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1899,7 +1903,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1917,7 +1921,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1931,7 +1935,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1946,7 +1950,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1959,7 +1963,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1972,7 +1976,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1986,7 +1990,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2003,7 +2007,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 static void add_float_index_lowering_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2043,7 +2047,7 @@ static void add_float_index_lowering_tests(std::vector<IntegrationTest> &tests) 
 static void add_small_gather_scatter_index_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Argument data = local.arg(I32);
@@ -2066,7 +2070,7 @@ static void add_small_gather_scatter_index_tests(std::vector<IntegrationTest> &t
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         local.scatter(local.input_arg(I32), local.input_arg(I16), local.arg(I32));
@@ -2124,7 +2128,7 @@ static void add_llvm_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 #if SIMJIT_LLVM_BACKEND
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2139,7 +2143,7 @@ static void add_llvm_emitter_format_tests(std::vector<IntegrationTest> &tests) {
     });
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2153,7 +2157,7 @@ static void add_llvm_emitter_format_tests(std::vector<IntegrationTest> &tests) {
     });
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2172,7 +2176,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 #if SIMJIT_CPP_BACKEND
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2187,7 +2191,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2200,7 +2204,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2218,7 +2222,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2233,7 +2237,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2248,7 +2252,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2263,7 +2267,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2277,7 +2281,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2292,7 +2296,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2308,7 +2312,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2323,7 +2327,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2336,7 +2340,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2350,7 +2354,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2366,7 +2370,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512_YMM;
         FunctionBuilder local{ctx};
 
@@ -2382,7 +2386,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2396,7 +2400,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2411,7 +2415,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2428,7 +2432,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2444,7 +2448,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2461,7 +2465,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2476,7 +2480,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2491,7 +2495,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2507,7 +2511,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2524,7 +2528,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2542,7 +2546,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2557,7 +2561,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2571,7 +2575,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2586,7 +2590,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2601,7 +2605,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2616,7 +2620,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2632,7 +2636,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2647,7 +2651,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2664,7 +2668,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2680,7 +2684,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2697,7 +2701,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2715,7 +2719,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2733,7 +2737,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2759,7 +2763,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 #if SIMJIT_ASMJIT_BACKEND_X86
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2790,7 +2794,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2822,7 +2826,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2853,7 +2857,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2909,7 +2913,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2941,7 +2945,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2996,7 +3000,7 @@ static void add_asmjit_a64_interleave_tests(std::vector<IntegrationTest> &tests)
 #if SIMJIT_ASMJIT_BACKEND_ARM
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder builder{ctx};
 
@@ -3023,7 +3027,7 @@ static void add_asmjit_a64_interleave_tests(std::vector<IntegrationTest> &tests)
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder builder{ctx};
 

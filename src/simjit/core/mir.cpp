@@ -863,7 +863,7 @@ struct MirConstructState {
         pairs.push_back(InterleavePairDraft{offset, dtype, kind, lane_count, store, even, odd});
     }
 
-    explicit MirConstructState(Context *ctx) : sm(ctx->arena), arch_traits(get_arch_traits(ctx->arch)) {}
+    explicit MirConstructState(CompilationContext *ctx) : sm(ctx->arena), arch_traits(get_arch_traits(ctx->arch)) {}
 
     void count_vectorizer_node_refs_rec(const vect::Node *node, ArenaBitmap &visited) noexcept {
         if (visited.get(node->id)) { return; }

@@ -42,7 +42,7 @@ static void add_build_limit_tests(std::vector<Test> &tests) {
 
     tests.push_back(Test{[](FunctionBuilder &) {
                              MemoryArena arena;
-                             Context ctx{arena};
+                             CompilationContext ctx{arena};
                              ctx.build_limits.max_argument_count = 2;
                              FunctionBuilder limited{ctx};
                              (void)limited.arg(I32);
@@ -60,7 +60,7 @@ static void add_exception_metadata_tests(std::vector<Test> &tests) {
     add_valid(tests, [](FunctionBuilder &b) {
         try {
             MemoryArena arena;
-            Context ctx{arena};
+            CompilationContext ctx{arena};
             FunctionBuilder local{ctx};
             local.arg_safety_check();
             local.arg_safety_check();
@@ -74,7 +74,7 @@ static void add_exception_metadata_tests(std::vector<Test> &tests) {
     add_valid(tests, [](FunctionBuilder &b) {
         try {
             MemoryArena arena;
-            Context ctx{arena};
+            CompilationContext ctx{arena};
             ctx.arch = Arch::Arm64_NEON;
             FunctionBuilder local{ctx};
             Value x = local.input_arg(I64);
@@ -93,7 +93,7 @@ static void add_exception_metadata_tests(std::vector<Test> &tests) {
     add_valid(tests, [](FunctionBuilder &b) {
         try {
             MemoryArena arena;
-            Context ctx{arena};
+            CompilationContext ctx{arena};
             ctx.arch = Arch::Amd64_AVX512;
             FunctionBuilder local{ctx};
             Value x = local.input_arg(I32);

@@ -1337,7 +1337,7 @@ static RunResult run_test(const RegisteredTest &descriptor, const TestRunConfig 
     bool checked = false;
 
     simjit::MemoryArena arena{};
-    simjit::Context opts{arena, "expr"};
+    simjit::CompilationContext opts{arena, "expr"};
     opts.arch = resolve_arch(config.arch);
 
     simjit::FunctionBuilder builder{opts};

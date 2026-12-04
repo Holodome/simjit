@@ -111,7 +111,7 @@ static llvm::CmpInst::Predicate compare_to_llvm_float(CmpOp op) {
 
 namespace {
 struct LLVMBuilder {
-    Context *ctx;
+    CompilationContext *ctx;
     const mir::Function *func = nullptr;
     std::unique_ptr<llvm::LLVMContext> context;
     std::unique_ptr<llvm::IRBuilder<>> b;

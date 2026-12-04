@@ -448,7 +448,7 @@ enum class ArgumentUsage : uint16_t {
 SIMJIT_DEFINE_ENUM_FLAGS(ArgumentUsage)
 
 struct Function {
-    Context *ctx = nullptr;
+    CompilationContext *ctx = nullptr;
     size_t step_id_count = 0;
     ArenaArray<ArgumentDecl> args{};
     ArenaArray<ArgumentUsage> argument_usage{};

@@ -98,7 +98,7 @@ SIMJIT_TS_FUNCTION(tsjit_macro_sum, "tsjit-macro-sum", (InputArr<I32>, OutputSca
 }
 
 static void tsjit_macro_static_object() {
-    tsjit::Context &ctx = tsjit::context();
+    tsjit::TsjitContext &ctx = tsjit::context();
     ctx.init();
     size_t successes_before = ctx.statistics().compilation_successes;
 
@@ -118,7 +118,7 @@ static void tsjit_macro_static_object() {
 }
 
 static void tsjit_concurrent_first_access() {
-    tsjit::Context ctx{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext ctx{tsjit::TsjitContext::EagerInit{}};
     tsjit::SimjitFunction<InputArr<I32>, OutputScalar<I32>> func(ctx, "tsjit-concurrent-sum", tsjit_build_sum);
 
     constexpr size_t kThreads = 8;
@@ -147,7 +147,7 @@ static void tsjit_concurrent_first_access() {
 }
 
 static void tsjit_concurrent_distinct_identifiers() {
-    tsjit::Context ctx{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext ctx{tsjit::TsjitContext::EagerInit{}};
     constexpr size_t kFunctions = 4;
     constexpr size_t kThreads = 8;
 
@@ -182,7 +182,7 @@ static void tsjit_concurrent_distinct_identifiers() {
 }
 
 static void tsjit_sticky_failure() {
-    tsjit::Context ctx{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext ctx{tsjit::TsjitContext::EagerInit{}};
     tsjit::SimjitFunction<InputArr<I32>, OutputScalar<I32>> func(
         ctx, "tsjit-sticky-failure", [](FunctionBuilder &) { throw std::runtime_error("builder exploded"); });
 
@@ -216,7 +216,7 @@ static void tsjit_sticky_failure() {
 }
 
 static void tsjit_eager_mirror() {
-    tsjit::Context ctx{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext ctx{tsjit::TsjitContext::EagerInit{}};
 
     auto func = tsjit::vectorized_function<InputArr<I32>, OutputScalar<I32>>(ctx, "tsjit-eager-sum", tsjit_build_sum);
     std::vector<int32_t> input(kTsjitInputSize);
@@ -247,7 +247,7 @@ static void tsjit_eager_mirror() {
 }
 
 static void tsjit_context_composition() {
-    tsjit::Context ctx{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext ctx{tsjit::TsjitContext::EagerInit{}};
     std::vector<int32_t> input(kTsjitInputSize);
     tsjit_fill_input(input);
     int32_t output = 0;
@@ -279,7 +279,7 @@ static void tsjit_context_composition() {
     require_tsjit(!ctx.delete_cached_function("tsjit-comp-0"), "composition delete missing");
     require_tsjit(ctx.statistics().function_count == kCompiles - 1, "composition delete count");
 
-    tsjit::Context other{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext other{tsjit::TsjitContext::EagerInit{}};
     (void)tsjit::vectorized_function<InputArr<I32>, OutputScalar<I32>>(other, "tsjit-clear-me", tsjit_build_sum);
     require_tsjit(other.statistics().function_count == 1, "clear precheck");
     other.clear();
@@ -301,7 +301,7 @@ static void tsjit_require_summary_error(const std::exception_ptr &error, const c
 
 static void tsjit_deterministic_concurrent_dedup() {
     tsjit_coord_reset();
-    tsjit::Context ctx{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext ctx{tsjit::TsjitContext::EagerInit{}};
     tsjit::SimjitFunction<InputArr<I32>, OutputScalar<I32>> func(ctx, "tsjit-det-dedup",
                                                                  tsjit_coord_build_block_then_sum);
 
@@ -340,7 +340,7 @@ static void tsjit_deterministic_concurrent_dedup() {
 }
 
 static void tsjit_deterministic_failed_then_upgraded() {
-    tsjit::Context sticky_ctx{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext sticky_ctx{tsjit::TsjitContext::EagerInit{}};
     tsjit::SimjitFunction<InputArr<I32>, OutputScalar<I32>> sticky_func(sticky_ctx, "tsjit-det-sticky",
                                                                         tsjit_coord_build_always_fail);
     std::vector<int32_t> input(kTsjitInputSize);
@@ -381,7 +381,7 @@ static void tsjit_deterministic_failed_then_upgraded() {
     require_tsjit(sticky_ctx.statistics().function_count == 0, "sticky keeps no record");
 
     tsjit_coord_reset();
-    tsjit::Context race_ctx{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext race_ctx{tsjit::TsjitContext::EagerInit{}};
     tsjit::SimjitFunction<InputArr<I32>, OutputScalar<I32>> race_func(race_ctx, "tsjit-det-upgrade",
                                                                       tsjit_coord_build_fail_then_sum);
     constexpr size_t kThreads = 2;
@@ -435,7 +435,7 @@ static void tsjit_deterministic_failed_then_upgraded() {
 
 static void tsjit_deterministic_concurrent_failures() {
     tsjit_coord_reset();
-    tsjit::Context ctx{tsjit::Context::EagerInit{}};
+    tsjit::TsjitContext ctx{tsjit::TsjitContext::EagerInit{}};
     tsjit::SimjitFunction<InputArr<I32>, OutputScalar<I32>> func(ctx, "tsjit-det-failures",
                                                                  tsjit_coord_build_always_fail);
 

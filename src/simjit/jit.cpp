@@ -362,7 +362,7 @@ public:
 
 private:
     MemoryArena arena_{};
-    Context ctx_;
+    CompilationContext ctx_;
     AsmjitSession session_;
     FunctionCache funcs_{};
 
