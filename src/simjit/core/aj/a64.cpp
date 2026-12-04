@@ -2393,7 +2393,8 @@ struct CompileState {
         case StepKind::AccStore: SIMJIT_MUSTTAIL return scalar_acc_store(step, suggested_dst);
         case StepKind::PredicateNot: SIMJIT_MUSTTAIL return scalar_predicate_not(step, suggested_dst);
         case StepKind::Select: SIMJIT_MUSTTAIL return scalar_select(step, suggested_dst);
-        case StepKind::ScalarArithBinaryOverflow: SIMJIT_MUSTTAIL return scalar_arith_binary_overflow(step, suggested_dst);
+        case StepKind::ScalarArithBinaryOverflow:
+            SIMJIT_MUSTTAIL return scalar_arith_binary_overflow(step, suggested_dst);
         case StepKind::ScalarIndex: SIMJIT_MUSTTAIL return scalar_index(step, suggested_dst);
         case StepKind::ScalarPermute: SIMJIT_MUSTTAIL return scalar_permute(step, suggested_dst);
         case StepKind::Scatter: SIMJIT_MUSTTAIL return scalar_scatter(step, suggested_dst);

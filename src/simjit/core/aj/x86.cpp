@@ -2970,7 +2970,8 @@ struct CompileState {
         cc.kandb(reg, reg, valid);
     }
 
-    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG AnyR subexpr(const Step *step, const MaskPushdownInfo *mask_pushdown = nullptr) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG AnyR subexpr(const Step *step,
+                                                     const MaskPushdownInfo *mask_pushdown = nullptr) {
         if (step_map[step->id].is_valid()) { return step_map[step->id]; }
         SIMJIT_ASSERT(!const_is_folded_root(step));
         AnyR v = subexpr_internal(step, mask_pushdown);
@@ -3000,7 +3001,8 @@ struct CompileState {
         }
         return reg.as<VecR>();
     }
-    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG MaskR mask_subexpr(const Step *step, const MaskPushdownInfo *pushdown = nullptr) {
+    SIMJIT_ALWAYS_INLINE SIMJIT_NODEBUG MaskR mask_subexpr(const Step *step,
+                                                           const MaskPushdownInfo *pushdown = nullptr) {
         AnyR reg = subexpr(step, pushdown);
         if (!reg.is_mask_reg()) {
             messed_up("expected mask for step %s(%s)", mir::show_step_kind(step->kind), show_dtype(step->dtype));

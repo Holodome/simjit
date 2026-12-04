@@ -28,17 +28,16 @@ static ContextImpl &require_impl(const std::unique_ptr<ContextImpl> &impl) noexc
     return *impl;
 }
 
-SimjitFunctionBase::SimjitFunctionBase(Context &ctx, std::string_view identifier,
-                                       void (*builder)(FunctionBuilder &)) noexcept
+SimjitFunctionBase::SimjitFunctionBase(Context &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &))
     : jit_ctx_(&ctx), identifier_(identifier), builder_(builder) {
 }
 
-SimjitFunctionBase::SimjitFunctionBase(const SimjitFunctionBase &other) noexcept
+SimjitFunctionBase::SimjitFunctionBase(const SimjitFunctionBase &other)
     : jit_ctx_(other.jit_ctx_), identifier_(other.identifier_), builder_(other.builder_),
       state_(other.state_.load(std::memory_order_acquire)) {
 }
 
-SimjitFunctionBase &SimjitFunctionBase::operator=(const SimjitFunctionBase &other) noexcept {
+SimjitFunctionBase &SimjitFunctionBase::operator=(const SimjitFunctionBase &other) {
     if (this != &other) {
         state_.store(other.state_.load(std::memory_order_acquire), std::memory_order_release);
         jit_ctx_ = other.jit_ctx_;
@@ -162,10 +161,10 @@ std::string Context::bug_report() const {
     return impl.jit_ctx.bug_report();
 }
 
-void Context::set_policy(jit::CompilePolicy policy) {
+void Context::set_policy(jit::CompilePolicy p) {
     ContextImpl &impl = require_impl(impl_);
     std::lock_guard<std::mutex> lock(impl.mutex);
-    impl.jit_ctx.set_policy(policy);
+    impl.jit_ctx.set_policy(p);
 }
 
 jit::CompilePolicy Context::policy() const {
@@ -174,10 +173,10 @@ jit::CompilePolicy Context::policy() const {
     return impl.jit_ctx.policy();
 }
 
-void Context::set_transformations(CodeTransformations transformations) {
+void Context::set_transformations(CodeTransformations t) {
     ContextImpl &impl = require_impl(impl_);
     std::lock_guard<std::mutex> lock(impl.mutex);
-    impl.jit_ctx.set_transformations(transformations);
+    impl.jit_ctx.set_transformations(t);
 }
 
 CodeTransformations Context::transformations() const {

@@ -678,8 +678,7 @@ inline bool step_is_zero(const Step *step) noexcept {
 }
 
 template <typename Fn> void traverse_steps_postorder_impl(Step *step, Fn &fn);
-template <typename Fn>
-void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state);
+template <typename Fn> void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state);
 
 template <typename Fn> struct PostorderRecurse {
     Fn &fn;
@@ -703,8 +702,7 @@ template <typename Fn> void traverse_steps_postorder(Step *step, Fn &&fn) {
     traverse_steps_postorder_impl(step, fn);
 }
 
-template <typename Fn>
-void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state) {
+template <typename Fn> void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state) {
     enum : uint8_t {
         White = 0,
         Gray = 1,
@@ -721,13 +719,11 @@ void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_
     fn(step);
 }
 
-template <typename Fn>
-void traverse_steps_postorder_unique(Step *step, std::vector<uint8_t> &state, Fn &&fn) {
+template <typename Fn> void traverse_steps_postorder_unique(Step *step, std::vector<uint8_t> &state, Fn &&fn) {
     traverse_steps_postorder_unique_impl(step, fn, state);
 }
 
-template <typename Fn>
-void traverse_steps_postorder_unique(size_t step_count, nonstd::span<Step *const> roots, Fn fn) {
+template <typename Fn> void traverse_steps_postorder_unique(size_t step_count, nonstd::span<Step *const> roots, Fn fn) {
     std::vector<uint8_t> state(step_count, 0);
     for (Step *s : roots) {
         traverse_steps_postorder_unique(s, state, fn);

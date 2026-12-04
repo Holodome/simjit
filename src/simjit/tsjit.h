@@ -70,14 +70,14 @@ inline Context &context() {
 
 class SimjitFunctionBase {
 public:
-    SimjitFunctionBase(const SimjitFunctionBase &other) noexcept;
-    SimjitFunctionBase &operator=(const SimjitFunctionBase &other) noexcept;
+    SimjitFunctionBase(const SimjitFunctionBase &other);
+    SimjitFunctionBase &operator=(const SimjitFunctionBase &other);
     SimjitFunctionBase(SimjitFunctionBase &&other) noexcept;
     SimjitFunctionBase &operator=(SimjitFunctionBase &&other) noexcept;
     ~SimjitFunctionBase() noexcept;
 
 protected:
-    SimjitFunctionBase(Context &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &)) noexcept;
+    SimjitFunctionBase(Context &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &));
 
     uintptr_t load_state() const noexcept { return state_.load(std::memory_order_acquire); }
     static bool is_resolved(uintptr_t state) noexcept { return (state & ~kStateFailed) != 0; }
