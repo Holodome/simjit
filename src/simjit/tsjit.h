@@ -77,7 +77,7 @@ public:
     ~SimjitFunctionBase() noexcept;
 
 protected:
-    SimjitFunctionBase(TsjitContext &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &));
+    SimjitFunctionBase(TsjitContext &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &)) noexcept;
 
     uintptr_t load_state() const noexcept { return state_.load(std::memory_order_acquire); }
     static bool is_resolved(uintptr_t state) noexcept { return (state & ~kStateFailed) != 0; }

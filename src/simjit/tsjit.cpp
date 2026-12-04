@@ -29,8 +29,11 @@ static TsjitContextImpl &require_impl(const std::unique_ptr<TsjitContextImpl> &i
 }
 
 SimjitFunctionBase::SimjitFunctionBase(TsjitContext &ctx, std::string_view identifier,
-                                       void (*builder)(FunctionBuilder &))
-    : jit_ctx_(&ctx), identifier_(identifier), builder_(builder) {
+                                       void (*builder)(FunctionBuilder &)) noexcept
+    : jit_ctx_(&ctx), builder_(builder) {
+    try {
+        identifier_ = identifier;
+    } catch (const std::bad_alloc &e) { state_ = kStateFailed; }
 }
 
 SimjitFunctionBase::SimjitFunctionBase(const SimjitFunctionBase &other)
@@ -163,10 +166,10 @@ std::string TsjitContext::bug_report() const {
     return impl.jit_ctx.bug_report();
 }
 
-void TsjitContext::set_policy(jit::CompilePolicy policy) {
+void TsjitContext::set_policy(jit::CompilePolicy p) {
     TsjitContextImpl &impl = require_impl(impl_);
     std::lock_guard<std::mutex> lock(impl.mutex);
-    impl.jit_ctx.set_policy(policy);
+    impl.jit_ctx.set_policy(p);
 }
 
 jit::CompilePolicy TsjitContext::policy() const {
@@ -175,10 +178,10 @@ jit::CompilePolicy TsjitContext::policy() const {
     return impl.jit_ctx.policy();
 }
 
-void TsjitContext::set_transformations(CodeTransformations transformations) {
+void TsjitContext::set_transformations(CodeTransformations t) {
     TsjitContextImpl &impl = require_impl(impl_);
     std::lock_guard<std::mutex> lock(impl.mutex);
-    impl.jit_ctx.set_transformations(transformations);
+    impl.jit_ctx.set_transformations(t);
 }
 
 CodeTransformations TsjitContext::transformations() const {
