@@ -8,6 +8,7 @@
 #include "simjit/core/hir.h"
 #include "simjit/core/mir.h"
 #include "simjit/jit.h"
+#include "simjit/overloads.h"
 
 #include <array>
 #include <cmath>
@@ -1305,7 +1306,7 @@ static void api_smoke_operator_overloads() {
     Predicate ge = a >= b;
     Predicate eq = a == b;
     Predicate ne = a != b;
-    builder.store(((lt || eq) && ge) || !(le && ne), builder.arg(I1));
+    builder.store(((lt || eq) && ge) || !(le && (ne || gt)), builder.arg(I1));
     hir::Function *fn = builder.build();
     require_api_smoke(fn->step_roots.size() == 3, "operator-built expression roots");
 

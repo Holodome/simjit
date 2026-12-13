@@ -544,24 +544,6 @@ template <typename T> struct MaybeValueT {
 using MaybeValue = MaybeValueT<struct ValueTag>;
 using MaybePredicate = MaybeValueT<struct PredicateTag>;
 
-// Operator sugar over the builder operations. The builder is resolved from the step of the first operand, so operands
-// must belong to the same builder. Division, remainder, and comparisons are signed; operands are Value/Predicate only.
-Value operator+(Value x, Value y);
-Value operator-(Value x, Value y);
-Value operator*(Value x, Value y);
-Value operator/(Value x, Value y);
-Value operator%(Value x, Value y);
-Value operator-(Value x);
-Predicate operator!(Predicate x);
-Predicate operator&&(Predicate x, Predicate y);
-Predicate operator||(Predicate x, Predicate y);
-Predicate operator==(Value x, Value y);
-Predicate operator!=(Value x, Value y);
-Predicate operator<(Value x, Value y);
-Predicate operator>(Value x, Value y);
-Predicate operator<=(Value x, Value y);
-Predicate operator>=(Value x, Value y);
-
 struct DeinterleavedPair {
     Value even;
     Value odd;
