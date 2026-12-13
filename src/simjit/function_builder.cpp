@@ -7,6 +7,7 @@
 #include "simjit/core/expr.h"
 #include "simjit/core/hir.h"
 #include "simjit/detail/base.h"
+#include "simjit/overloads.h"
 #include "simjit/simjit.h"
 
 #include <algorithm>
@@ -3215,6 +3216,37 @@ std::string ErrorInfo::verbose() const {
     result += ": ";
     result += message;
     return result;
+}
+
+static std::optional<ConstData> try_bind(const Constant &c, ScalarDataType dtype) {
+    switch (c.data.dtype) {
+    case ScalarDataType::F32:
+    case ScalarDataType::F64: {
+        double value = c.data.dtype == ScalarDataType::F32 ? (double)c.data.f32_value : c.data.f64_value;
+        if (dtype == ScalarDataType::F32) { return ConstData::f32((float)value); }
+        if (dtype == ScalarDataType::F64) { return ConstData::f64(value); }
+        return std::nullopt;
+    }
+    case ScalarDataType::I1:
+        if (dtype == ScalarDataType::I1) { return c.data; }
+        return std::nullopt;
+    default:
+        if (dtype == ScalarDataType::F32) { return ConstData::f32((float)(double)c.data.as_signed()); }
+        if (dtype == ScalarDataType::F64) { return ConstData::f64((double)c.data.as_signed()); }
+        return c.data;
+    }
+}
+
+[[noreturn]] static void fail_constant_bind(const Constant &c, ScalarDataType dtype) {
+    simjit_exception(ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError,
+                     "constant of type %s cannot bind to operand of type %s", show_scalar_dtype(c.data.dtype),
+                     show_scalar_dtype(dtype));
+}
+
+Value constant_value(FunctionBuilder *builder, const Constant &c, ScalarDataType dtype) {
+    std::optional<ConstData> bound = try_bind(c, dtype);
+    if (!bound.has_value()) { fail_constant_bind(c, dtype); }
+    return builder->con_internal(*bound, dtype);
 }
 
 } // namespace simjit

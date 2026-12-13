@@ -1307,8 +1307,31 @@ static void api_smoke_operator_overloads() {
     Predicate eq = a == b;
     Predicate ne = a != b;
     builder.store(((lt || eq) && ge) || !(le && (ne || gt)), builder.arg(I1));
+
+    // Constants bind to the operand dtype, both operand orders.
+    builder.store((a + 1) * (2 - a) % (3 * a), builder.arg(I32));
+    builder.store(10 <= a, builder.arg(I1));
+    Value f64a = builder.input_arg(F64);
+    builder.store(f64a * 2.5 + 1.0 - 0.25, builder.arg(F64));
+    Value f32a = builder.input_arg(F32);
+    builder.store(f32a * 0.5 + 1.0, builder.arg(F32));
+    Predicate pc = builder.load_predicate(builder.arg(I1));
+    builder.store(pc && true, builder.arg(I1));
     hir::Function *fn = builder.build();
-    require_api_smoke(fn->step_roots.size() == 3, "operator-built expression roots");
+    require_api_smoke(fn->step_roots.size() == 8, "operator-built expression roots");
+
+    {
+        MemoryArena error_arena{};
+        CompilationContext error_context{error_arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder error_builder{error_context};
+        Value ei = error_builder.input_arg(I32);
+        expect_api_smoke_simjit_error([&] { error_builder.store(ei + 2.0, error_builder.arg(I32)); },
+                                      ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError,
+                                      "float constant on integer operand");
+        expect_api_smoke_simjit_error([&] { error_builder.store(ei + 10000000000LL, error_builder.arg(I32)); },
+                                      ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError,
+                                      "out-of-range constant on integer operand");
+    }
 
     FunctionBuilder moved{std::move(builder)};
     Value reused = moved.load(moved.arg(I32));

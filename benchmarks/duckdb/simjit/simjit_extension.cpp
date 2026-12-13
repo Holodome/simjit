@@ -110,8 +110,7 @@ static void PrintHello() {
 using OutputBoolArr = simjit::jit::JitTypeWrapper<simjit::jit::JitArgumentRole::OutputArray, bool *, I8>;
 
 static simjit::Predicate Between(simjit::Value value, int64_t min_value, int64_t max_value) {
-    auto &builder = *simjit::builder_of(value.step_);
-    return builder.and_(builder.cmp_ge(value, builder.i64(min_value)), builder.cmp_le(value, builder.i64(max_value)));
+    return value >= min_value && value <= max_value;
 }
 
 struct AddI64Kernel {
@@ -129,8 +128,8 @@ struct NetI64Kernel {
     static void build(simjit::FunctionBuilder &builder) {
         auto price = builder.input_arg(I64);
         auto discount = builder.input_arg(I64);
-        auto base = price * (builder.i64(10000) - discount);
-        builder.output_arg(base / builder.i64(10000));
+        auto base = price * (10000 - discount);
+        builder.output_arg(base / 10000);
     }
 
     static inline TsjitKernel<simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::OutputArr<I64>> fn{
@@ -141,7 +140,7 @@ struct ShipFilterKernel {
     static void build(simjit::FunctionBuilder &builder) {
         auto shipdate = builder.input_arg(I32);
         auto quantity = builder.input_arg(I32);
-        auto pred = shipdate <= builder.i32(10592) && quantity < builder.i32(24);
+        auto pred = shipdate <= 10592 && quantity < 24;
         builder.output_arg(builder.bit2bool(pred));
     }
 
@@ -166,8 +165,8 @@ struct SumNetI64Kernel {
         auto price = builder.input_arg(I64);
         auto discount = builder.input_arg(I64);
         auto sum = builder.arg(I64);
-        auto base = price * (builder.i64(10000) - discount);
-        builder.sum(base / builder.i64(10000), sum);
+        auto base = price * (10000 - discount);
+        builder.sum(base / 10000, sum);
     }
 
     static inline TsjitKernel<simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::OutputScalar<I64>>
@@ -179,7 +178,7 @@ struct CountShipFilterKernel {
         auto shipdate = builder.input_arg(I32);
         auto quantity = builder.input_arg(I32);
         auto count = builder.arg(I64);
-        auto pred = shipdate <= builder.i32(10592) && quantity < builder.i32(24);
+        auto pred = shipdate <= 10592 && quantity < 24;
         builder.countif(pred, count);
     }
 
@@ -196,9 +195,9 @@ struct Q1MultiKernel {
         auto sum_charge = builder.arg(I64);
         auto row_count = builder.arg(I64);
 
-        auto discounted = price * (builder.i64(10000) - discount);
-        auto net = discounted / builder.i64(10000);
-        auto charge = (discounted * (builder.i64(10000) + tax)) / builder.i64(100000000);
+        auto discounted = price * (10000 - discount);
+        auto net = discounted / 10000;
+        auto charge = (discounted * (10000 + tax)) / 100000000;
         builder.sum(net, sum_net);
         builder.sum(charge, sum_charge);
         builder.sum(builder.i64(1), row_count);
@@ -226,9 +225,9 @@ struct NullableRevenueKernel {
 
         auto quantity = builder.select(quantity_valid, quantity_raw, builder.i64(0));
         auto discount = builder.select(discount_valid, discount_raw, builder.i64(0));
-        auto valid = price_valid && price != builder.i64(0) && quantity > builder.i64(0);
-        auto delay_valid = valid && delay > builder.i64(30);
-        auto net = (quantity * price) * (builder.i64(10000) - discount) / builder.i64(10000);
+        auto valid = price_valid && price != 0 && quantity > 0;
+        auto delay_valid = valid && delay > 30;
+        auto net = (quantity * price) * (10000 - discount) / 10000;
         builder.sum_if(net, valid, sum_valid_net);
         builder.sum_if(net, delay_valid, sum_delay_net);
         builder.countif(valid, count_valid);
@@ -253,14 +252,11 @@ struct Q19MaskKernel {
         auto row_count = builder.arg(I64);
         auto revenue_sum = builder.arg(I64);
 
-        auto g1 =
-            brand == builder.i64(12) && Between(container, 1, 4) && Between(quantity, 1, 11) && Between(size, 1, 5);
-        auto g2 =
-            brand == builder.i64(23) && Between(container, 5, 8) && Between(quantity, 10, 20) && Between(size, 1, 10);
-        auto g3 =
-            brand == builder.i64(34) && Between(container, 9, 12) && Between(quantity, 20, 30) && Between(size, 1, 15);
+        auto g1 = brand == 12 && Between(container, 1, 4) && Between(quantity, 1, 11) && Between(size, 1, 5);
+        auto g2 = brand == 23 && Between(container, 5, 8) && Between(quantity, 10, 20) && Between(size, 1, 10);
+        auto g3 = brand == 34 && Between(container, 9, 12) && Between(quantity, 20, 30) && Between(size, 1, 15);
         auto pred = g1 || g2 || g3;
-        auto revenue = price * (builder.i64(10000) - discount) / builder.i64(10000);
+        auto revenue = price * (10000 - discount) / 10000;
         builder.countif(pred, row_count);
         builder.sum_if(revenue, pred, revenue_sum);
     }
@@ -289,10 +285,10 @@ static void BuildSalesBody(simjit::FunctionBuilder &builder, simjit::Value quant
     auto revenue_rows = builder.arg(I64);
     auto channel2_rows = builder.arg(I64);
 
-    auto discounted = quantity * price * (builder.i64(10000) - discount);
-    auto net = discounted / builder.i64(10000);
-    auto signed_net = builder.select(return_flag == builder.i64(1), -net, net);
-    auto channel2 = channel == builder.i64(2);
+    auto discounted = quantity * price * (10000 - discount);
+    auto net = discounted / 10000;
+    auto signed_net = builder.select(return_flag == 1, -net, net);
+    auto channel2 = channel == 2;
     if (nullable_price) {
         auto valid = price_valid.value();
         builder.sum_if(signed_net, valid, sum_revenue);
@@ -305,7 +301,7 @@ static void BuildSalesBody(simjit::FunctionBuilder &builder, simjit::Value quant
         builder.sum(builder.i64(1), revenue_rows);
         builder.countif(channel2, channel2_rows);
     }
-    builder.countif(quantity >= builder.i64(10), bulk_count);
+    builder.countif(quantity >= 10, bulk_count);
 }
 
 template <class Q, class D>

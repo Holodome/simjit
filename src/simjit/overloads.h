@@ -5,10 +5,50 @@
 
 #pragma once
 
+#include "simjit/core/expr.h"
 #include "simjit/detail/arena.h"
 #include "simjit/simjit.h"
 
+#include <optional>
+
 namespace simjit {
+
+struct Constant {
+    ConstData data;
+
+    Constant(int x) noexcept : data(ConstData::i32(x)) {}
+    Constant(long x) noexcept : data(ConstData::i64(x)) {}
+    Constant(long long x) noexcept : data(ConstData::i64(x)) {}
+    Constant(double x) noexcept : data(ConstData::f64(x)) {}
+    Constant(bool x) noexcept : data(ConstData::i1(x)) {}
+};
+
+namespace detail {
+constexpr bool arith_constant(int) noexcept {
+    return true;
+}
+constexpr bool arith_constant(long) noexcept {
+    return true;
+}
+constexpr bool arith_constant(long long) noexcept {
+    return true;
+}
+constexpr bool arith_constant(double) noexcept {
+    return true;
+}
+template <typename T> constexpr bool arith_constant(T) noexcept {
+    return false;
+}
+
+constexpr bool predicate_constant(bool) noexcept {
+    return true;
+}
+template <typename T> constexpr bool predicate_constant(T) noexcept {
+    return false;
+}
+} // namespace detail
+
+Value constant_value(FunctionBuilder *builder, const Constant &c, ScalarDataType dtype);
 
 inline FunctionBuilder *builder_of(hir::Step *step) {
     return static_cast<FunctionBuilder *>(MemoryArena::context_of(step));
@@ -63,5 +103,69 @@ inline Predicate operator<=(Value x, Value y) {
 inline Predicate operator>=(Value x, Value y) {
     return builder_of(x.step_)->cmp(x, y, CmpOp::GreaterEqual);
 }
+
+#define SIMJIT_ARITH_CONST_OP(op, arith_op)                                                                \
+    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
+    inline Value operator op(Value x, T c) {                                                               \
+        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double");       \
+        FunctionBuilder *builder = builder_of(x.step_);                                                    \
+        return builder->arith_binary(x, constant_value(builder, Constant(c), x.dtype()), arith_op);        \
+    }                                                                                                      \
+    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
+    inline Value operator op(T c, Value x) {                                                               \
+        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double");       \
+        FunctionBuilder *builder = builder_of(x.step_);                                                    \
+        return builder->arith_binary(constant_value(builder, Constant(c), x.dtype()), x, arith_op);        \
+    }
+
+#define SIMJIT_CMP_CONST_OP(op, cmp_op)                                                                    \
+    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
+    inline Predicate operator op(Value x, T c) {                                                           \
+        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double");       \
+        FunctionBuilder *builder = builder_of(x.step_);                                                    \
+        return builder->cmp(x, constant_value(builder, Constant(c), x.dtype()), cmp_op);                   \
+    }                                                                                                      \
+    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
+    inline Predicate operator op(T c, Value x) {                                                           \
+        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double");       \
+        FunctionBuilder *builder = builder_of(x.step_);                                                    \
+        return builder->cmp(constant_value(builder, Constant(c), x.dtype()), x, cmp_op);                   \
+    }
+
+#define SIMJIT_PRED_CONST_OP(op, pred_op)                                                                              \
+    template <typename T, std::enable_if_t<std::is_same_v<T, bool>, int> = 0>                                          \
+    inline Predicate operator op(Predicate x, T c) {                                                                   \
+        static_assert(detail::predicate_constant(T{}), "predicate constant must be bool");                             \
+        FunctionBuilder *builder = builder_of(x.step_);                                                                \
+        return builder->predicate_binary(x, Predicate{constant_value(builder, Constant(c), ScalarDataType::I1).step_}, \
+                                         pred_op);                                                                     \
+    }                                                                                                                  \
+    template <typename T, std::enable_if_t<std::is_same_v<T, bool>, int> = 0>                                          \
+    inline Predicate operator op(T c, Predicate x) {                                                                   \
+        static_assert(detail::predicate_constant(T{}), "predicate constant must be bool");                             \
+        FunctionBuilder *builder = builder_of(x.step_);                                                                \
+        return builder->predicate_binary(Predicate{constant_value(builder, Constant(c), ScalarDataType::I1).step_}, x, \
+                                         pred_op);                                                                     \
+    }
+
+SIMJIT_ARITH_CONST_OP(+, ArithBinaryOp::Add)
+SIMJIT_ARITH_CONST_OP(-, ArithBinaryOp::Sub)
+SIMJIT_ARITH_CONST_OP(*, ArithBinaryOp::Mul)
+SIMJIT_ARITH_CONST_OP(/, ArithBinaryOp::Div)
+SIMJIT_ARITH_CONST_OP(%, ArithBinaryOp::Mod)
+
+SIMJIT_CMP_CONST_OP(==, CmpOp::Equal)
+SIMJIT_CMP_CONST_OP(!=, CmpOp::NotEqual)
+SIMJIT_CMP_CONST_OP(<, CmpOp::Less)
+SIMJIT_CMP_CONST_OP(>, CmpOp::Greater)
+SIMJIT_CMP_CONST_OP(<=, CmpOp::LessEqual)
+SIMJIT_CMP_CONST_OP(>=, CmpOp::GreaterEqual)
+
+SIMJIT_PRED_CONST_OP(&&, PredicateBinaryOp::And)
+SIMJIT_PRED_CONST_OP(||, PredicateBinaryOp::Or)
+
+#undef SIMJIT_ARITH_CONST_OP
+#undef SIMJIT_CMP_CONST_OP
+#undef SIMJIT_PRED_CONST_OP
 
 } // namespace simjit
