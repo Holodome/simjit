@@ -5,7 +5,6 @@
 
 #pragma once
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdlib>
 #include <memory>
@@ -21,6 +20,7 @@ template <typename T> using ArenaArray = nonstd::span<T>;
 
 // This arena does not track destructors and simply frees whole blocks in clear()/destructor.
 // It should only be used for types with trivial destructors.
+// Every block has a fixed capacity; an allocation larger than one block fails (alloc() throws std::bad_alloc).
 class MemoryArena {
     struct MemoryArenaBlock {
         size_t size;
@@ -31,13 +31,15 @@ class MemoryArena {
 
 public:
     constexpr static size_t alignment = 16;
+    constexpr static size_t block_capacity = 16lu * 1024lu;
     static_assert(alignment != 0 && ((alignment & (alignment - 1)) == 0));
     static_assert(alignment >= alignof(MemoryArenaBlock));
     static_assert(sizeof(MemoryArenaBlock) % alignment == 0);
+    static_assert(block_capacity % alignment == 0);
 
     MemoryArena() noexcept = default;
     MemoryArena(const MemoryArena &) = delete;
-    MemoryArena(MemoryArena &&other) noexcept : current_(other.current_), minimum_block_size(other.minimum_block_size) {
+    MemoryArena(MemoryArena &&other) noexcept : current_(other.current_) {
         other.current_ = nullptr;
     }
     MemoryArena &operator=(const MemoryArena &) = delete;
@@ -45,7 +47,6 @@ public:
         if (this != &other) {
             clear();
             current_ = other.current_;
-            minimum_block_size = other.minimum_block_size;
             other.current_ = nullptr;
         }
         return *this;
@@ -123,13 +124,14 @@ private:
         if (!size_init) return nullptr;
 
         const size_t aligned_size = (size_init + alignment - 1) & ~(alignment - 1);
-        if (!current_ && !create_block(aligned_size)) return nullptr;
+        if (aligned_size > block_capacity) return nullptr;
+        if (!current_ && !create_block()) return nullptr;
 
         uintptr_t current_ptr = reinterpret_cast<uintptr_t>(current_->base) + current_->used;
 
         // Check if allocation fits
         if (current_->used + aligned_size > current_->size) {
-            if (!create_block(aligned_size)) return nullptr;
+            if (!create_block()) return nullptr;
             current_ptr = reinterpret_cast<uintptr_t>(current_->base);
         }
 
@@ -138,13 +140,10 @@ private:
         return result;
     }
 
-    MemoryArenaBlock *create_block(size_t data_size) noexcept {
-        data_size = std::max(data_size, minimum_block_size);
-        data_size = (data_size + alignment - 1) & ~(alignment - 1);
-
-        auto *block = (MemoryArenaBlock *)std::aligned_alloc(alignment, sizeof(MemoryArenaBlock) + data_size);
+    MemoryArenaBlock *create_block() noexcept {
+        auto *block = (MemoryArenaBlock *)std::aligned_alloc(alignment, sizeof(MemoryArenaBlock) + block_capacity);
         if (!block) return nullptr;
-        block->size = data_size;
+        block->size = block_capacity;
         block->used = 0;
         block->base = reinterpret_cast<char *>(block + 1);
         block->next = current_;
@@ -159,7 +158,6 @@ private:
     }
 
     MemoryArenaBlock *current_ = nullptr;
-    size_t minimum_block_size = 16lu * 1024lu;
 };
 
 } // namespace simjit
