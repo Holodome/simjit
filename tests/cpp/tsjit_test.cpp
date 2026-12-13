@@ -467,7 +467,11 @@ static void tsjit_deterministic_concurrent_failures() {
         try {
             std::rethrow_exception(errors[t]);
         } catch (const SimjitException &e) {
-            require_tsjit(e.info().subkind == ErrorSubKind::ExternalFailure, "deterministic failures subkind");
+            // We cannot prevent races between pool lookups and failure publication: a racer whose lookup lands after
+            // another thread published receives the memoized failure (None) instead of its own build failure
+            // (ExternalFailure), and both outcomes are valid for a racer.
+            require_tsjit(e.info().subkind == ErrorSubKind::ExternalFailure || e.info().subkind == ErrorSubKind::None,
+                          "deterministic failures subkind");
         } catch (...) { require_tsjit(false, "deterministic failures error type"); }
     }
     require_tsjit(tsjit_coord_entries.load(std::memory_order_acquire) == kThreads,
