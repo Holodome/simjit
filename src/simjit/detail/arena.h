@@ -22,8 +22,7 @@ template <typename T> using ArenaArray = nonstd::span<T>;
 // It should only be used for types with trivial destructors.
 // Every block has a fixed capacity; an allocation larger than one block fails (alloc() throws std::bad_alloc).
 class MemoryArena {
-    struct MemoryArenaBlock {
-        size_t size;
+    struct alignas(16) MemoryArenaBlock {
         size_t used;
         char *base;
         MemoryArenaBlock *next;
@@ -31,7 +30,7 @@ class MemoryArena {
 
 public:
     constexpr static size_t alignment = 16;
-    constexpr static size_t block_capacity = 16lu * 1024lu;
+    constexpr static size_t block_capacity = 16lu * 1024lu - sizeof(MemoryArenaBlock);
     static_assert(alignment != 0 && ((alignment & (alignment - 1)) == 0));
     static_assert(alignment >= alignof(MemoryArenaBlock));
     static_assert(sizeof(MemoryArenaBlock) % alignment == 0);
@@ -56,7 +55,7 @@ public:
     size_t total_bytes_allocated() const noexcept {
         size_t result = 0;
         for (const MemoryArenaBlock *block = current_; block; block = block->next) {
-            result += block->size + sizeof(MemoryArenaBlock);
+            result += sizeof(MemoryArenaBlock) + block_capacity;
         }
         return result;
     }
@@ -130,7 +129,7 @@ private:
         uintptr_t current_ptr = reinterpret_cast<uintptr_t>(current_->base) + current_->used;
 
         // Check if allocation fits
-        if (current_->used + aligned_size > current_->size) {
+        if (current_->used + aligned_size > block_capacity) {
             if (!create_block()) return nullptr;
             current_ptr = reinterpret_cast<uintptr_t>(current_->base);
         }
@@ -143,7 +142,6 @@ private:
     MemoryArenaBlock *create_block() noexcept {
         auto *block = (MemoryArenaBlock *)std::aligned_alloc(alignment, sizeof(MemoryArenaBlock) + block_capacity);
         if (!block) return nullptr;
-        block->size = block_capacity;
         block->used = 0;
         block->base = reinterpret_cast<char *>(block + 1);
         block->next = current_;
