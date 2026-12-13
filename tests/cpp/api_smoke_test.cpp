@@ -1317,8 +1317,11 @@ static void api_smoke_operator_overloads() {
     builder.store(f32a * 0.5 + 1.0, builder.arg(F32));
     Predicate pc = builder.load_predicate(builder.arg(I1));
     builder.store(pc && true, builder.arg(I1));
+    builder.store(((a & 0x0F) ^ (0xF0 | ~b)) << 2, builder.arg(I32));
+    builder.store(a >> 2, builder.arg(I32));
+    builder.store(1 << a, builder.arg(I32));
     hir::Function *fn = builder.build();
-    require_api_smoke(fn->step_roots.size() == 8, "operator-built expression roots");
+    require_api_smoke(fn->step_roots.size() == 11, "operator-built expression roots");
 
     {
         MemoryArena error_arena{};

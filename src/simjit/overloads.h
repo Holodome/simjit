@@ -40,6 +40,19 @@ template <typename T> constexpr bool arith_constant(T) noexcept {
     return false;
 }
 
+constexpr bool bit_constant(int) noexcept {
+    return true;
+}
+constexpr bool bit_constant(long) noexcept {
+    return true;
+}
+constexpr bool bit_constant(long long) noexcept {
+    return true;
+}
+template <typename T> constexpr bool bit_constant(T) noexcept {
+    return false;
+}
+
 constexpr bool predicate_constant(bool) noexcept {
     return true;
 }
@@ -50,7 +63,7 @@ template <typename T> constexpr bool predicate_constant(T) noexcept {
 
 Value constant_value(FunctionBuilder *builder, const Constant &c, ScalarDataType dtype);
 
-inline FunctionBuilder *builder_of(hir::Step *step) {
+inline FunctionBuilder *builder_of(const hir::Step *step) {
     return static_cast<FunctionBuilder *>(MemoryArena::context_of(step));
 }
 
@@ -71,6 +84,26 @@ inline Value operator%(Value x, Value y) {
 }
 inline Value operator-(Value x) {
     return builder_of(x.step_)->arith_unary(x, ArithUnaryOp::Negate);
+}
+
+inline Value operator&(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::And);
+}
+inline Value operator|(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::Or);
+}
+inline Value operator^(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::Xor);
+}
+inline Value operator~(Value x) {
+    return builder_of(x.step_)->arith_unary(x, ArithUnaryOp::Not);
+}
+inline Value operator<<(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::ShiftLeftLogical,
+                                             ArithBinaryOpFlags::ShiftWraparound);
+}
+inline Value operator>>(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::ShiftRightArith, ArithBinaryOpFlags::ShiftWraparound);
 }
 
 inline Predicate operator!(Predicate x) {
@@ -148,6 +181,20 @@ inline Predicate operator>=(Value x, Value y) {
                                          pred_op);                                                                     \
     }
 
+#define SIMJIT_BIT_CONST_OP(op, bit_op, flags)                                                             \
+    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
+    inline Value operator op(Value x, T c) {                                                               \
+        static_assert(detail::bit_constant(T{}), "bitwise constant must be an integer");                   \
+        FunctionBuilder *builder = builder_of(x.step_);                                                    \
+        return builder->arith_binary(x, constant_value(builder, Constant(c), x.dtype()), bit_op, flags);   \
+    }                                                                                                      \
+    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
+    inline Value operator op(T c, Value x) {                                                               \
+        static_assert(detail::bit_constant(T{}), "bitwise constant must be an integer");                   \
+        FunctionBuilder *builder = builder_of(x.step_);                                                    \
+        return builder->arith_binary(constant_value(builder, Constant(c), x.dtype()), x, bit_op, flags);   \
+    }
+
 SIMJIT_ARITH_CONST_OP(+, ArithBinaryOp::Add)
 SIMJIT_ARITH_CONST_OP(-, ArithBinaryOp::Sub)
 SIMJIT_ARITH_CONST_OP(*, ArithBinaryOp::Mul)
@@ -164,8 +211,15 @@ SIMJIT_CMP_CONST_OP(>=, CmpOp::GreaterEqual)
 SIMJIT_PRED_CONST_OP(&&, PredicateBinaryOp::And)
 SIMJIT_PRED_CONST_OP(||, PredicateBinaryOp::Or)
 
+SIMJIT_BIT_CONST_OP(&, ArithBinaryOp::And, ArithBinaryOpFlags::No)
+SIMJIT_BIT_CONST_OP(|, ArithBinaryOp::Or, ArithBinaryOpFlags::No)
+SIMJIT_BIT_CONST_OP(^, ArithBinaryOp::Xor, ArithBinaryOpFlags::No)
+SIMJIT_BIT_CONST_OP(<<, ArithBinaryOp::ShiftLeftLogical, ArithBinaryOpFlags::ShiftWraparound)
+SIMJIT_BIT_CONST_OP(>>, ArithBinaryOp::ShiftRightArith, ArithBinaryOpFlags::ShiftWraparound)
+
 #undef SIMJIT_ARITH_CONST_OP
 #undef SIMJIT_CMP_CONST_OP
 #undef SIMJIT_PRED_CONST_OP
+#undef SIMJIT_BIT_CONST_OP
 
 } // namespace simjit
