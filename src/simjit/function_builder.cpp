@@ -3199,6 +3199,60 @@ void FunctionBuilder::scalar_only() noexcept {
     impl_->vectorization_hint = VectorizationHint::ScalarOnly;
 }
 
+static FunctionBuilder *builder_of(hir::Step *step) {
+    return static_cast<FunctionBuilder *>(MemoryArena::context_of(step));
+}
+
+Value operator+(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::Add);
+}
+Value operator-(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::Sub);
+}
+Value operator*(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::Mul);
+}
+Value operator/(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::Div);
+}
+Value operator%(Value x, Value y) {
+    return builder_of(x.step_)->arith_binary(x, y, ArithBinaryOp::Mod);
+}
+Value operator-(Value x) {
+    return builder_of(x.step_)->arith_unary(x, ArithUnaryOp::Negate);
+}
+
+Predicate operator!(Predicate x) {
+    return builder_of(x.step_)->predicate_not(x);
+}
+
+Predicate operator&&(Predicate x, Predicate y) {
+    return builder_of(x.step_)->predicate_binary(x, y, PredicateBinaryOp::And);
+}
+
+Predicate operator||(Predicate x, Predicate y) {
+    return builder_of(x.step_)->predicate_binary(x, y, PredicateBinaryOp::Or);
+}
+
+Predicate operator==(Value x, Value y) {
+    return builder_of(x.step_)->cmp(x, y, CmpOp::Equal);
+}
+Predicate operator!=(Value x, Value y) {
+    return builder_of(x.step_)->cmp(x, y, CmpOp::NotEqual);
+}
+Predicate operator<(Value x, Value y) {
+    return builder_of(x.step_)->cmp(x, y, CmpOp::Less);
+}
+Predicate operator>(Value x, Value y) {
+    return builder_of(x.step_)->cmp(x, y, CmpOp::Greater);
+}
+Predicate operator<=(Value x, Value y) {
+    return builder_of(x.step_)->cmp(x, y, CmpOp::LessEqual);
+}
+Predicate operator>=(Value x, Value y) {
+    return builder_of(x.step_)->cmp(x, y, CmpOp::GreaterEqual);
+}
+
 std::string ErrorInfo::verbose() const {
     std::string result{};
     result.reserve(128);

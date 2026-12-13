@@ -1289,10 +1289,37 @@ static void api_smoke_builder_context() {
                       "builder destruction clears arena context");
 }
 
+static void api_smoke_operator_overloads() {
+    MemoryArena arena{};
+    CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+    FunctionBuilder builder{context};
+    Value a = builder.input_arg(I32);
+    Value b = builder.input_arg(I32);
+    builder.store((a + b) * (-a) / b % a, builder.arg(I32));
+    Predicate pa = builder.load_predicate(builder.arg(I1));
+    Predicate pb = builder.load_predicate(builder.arg(I1));
+    builder.store((pa || !pb) && pa, builder.arg(I1));
+    Predicate lt = a < b;
+    Predicate gt = a > b;
+    Predicate le = a <= b;
+    Predicate ge = a >= b;
+    Predicate eq = a == b;
+    Predicate ne = a != b;
+    builder.store(((lt || eq) && ge) || !(le && ne), builder.arg(I1));
+    hir::Function *fn = builder.build();
+    require_api_smoke(fn->step_roots.size() == 3, "operator-built expression roots");
+
+    FunctionBuilder moved{std::move(builder)};
+    Value reused = moved.load(moved.arg(I32));
+    Value doubled = reused + reused;
+    require_api_smoke(MemoryArena::context_of(doubled.step_) == &moved, "operator lookup works after builder move");
+}
+
 static void run_public_api_smoke_tests() {
 #if SIMJIT_ASMJIT_BACKEND
     api_smoke_arena_context();
     api_smoke_builder_context();
+    api_smoke_operator_overloads();
     api_smoke_sum();
     api_smoke_special_op_capabilities();
     api_smoke_load_deinterleave();
