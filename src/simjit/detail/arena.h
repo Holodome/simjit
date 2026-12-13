@@ -13,6 +13,9 @@
 #include <utility>
 
 #include "simjit/detail/span.h"
+#include "simjit/simjit.h"
+
+#include <cstdint>
 
 namespace simjit {
 
@@ -21,8 +24,11 @@ template <typename T> using ArenaArray = nonstd::span<T>;
 // This arena does not track destructors and simply frees whole blocks in clear()/destructor.
 // It should only be used for types with trivial destructors.
 // Every block has a fixed capacity; an allocation larger than one block fails (alloc() throws std::bad_alloc).
+// The constructor takes an optional context pointer stored at the start of every block; context_of() retrieves it
+// from any allocated pointer.
 class MemoryArena {
     struct alignas(16) MemoryArenaBlock {
+        void *ctx;
         size_t used;
         char *base;
         MemoryArenaBlock *next;
@@ -30,15 +36,16 @@ class MemoryArena {
 
 public:
     constexpr static size_t alignment = 16;
-    constexpr static size_t block_capacity = 16lu * 1024lu - sizeof(MemoryArenaBlock);
+    constexpr static size_t block_alignment = 16lu * 1024lu;
+    constexpr static size_t block_capacity = block_alignment - sizeof(MemoryArenaBlock);
     static_assert(alignment != 0 && ((alignment & (alignment - 1)) == 0));
     static_assert(alignment >= alignof(MemoryArenaBlock));
     static_assert(sizeof(MemoryArenaBlock) % alignment == 0);
     static_assert(block_capacity % alignment == 0);
 
-    MemoryArena() noexcept = default;
+    explicit MemoryArena(void *ctx = nullptr) noexcept : context_(ctx) {}
     MemoryArena(const MemoryArena &) = delete;
-    MemoryArena(MemoryArena &&other) noexcept : current_(other.current_) {
+    MemoryArena(MemoryArena &&other) noexcept : current_(other.current_), context_(other.context_) {
         other.current_ = nullptr;
     }
     MemoryArena &operator=(const MemoryArena &) = delete;
@@ -46,11 +53,25 @@ public:
         if (this != &other) {
             clear();
             current_ = other.current_;
+            context_ = other.context_;
             other.current_ = nullptr;
         }
         return *this;
     }
     ~MemoryArena() noexcept { clear(); }
+
+    void set_context(void *ctx) noexcept {
+        context_ = ctx;
+        for (MemoryArenaBlock *block = current_; block; block = block->next) {
+            block->ctx = ctx;
+        }
+    }
+
+    static void *context_of(const void *pointer) noexcept {
+        auto *block =
+            reinterpret_cast<MemoryArenaBlock *>(reinterpret_cast<uintptr_t>(pointer) & ~(block_alignment - 1));
+        return block->ctx;
+    }
 
     size_t total_bytes_allocated() const noexcept {
         size_t result = 0;
@@ -140,8 +161,13 @@ private:
     }
 
     MemoryArenaBlock *create_block() noexcept {
-        auto *block = (MemoryArenaBlock *)std::aligned_alloc(alignment, sizeof(MemoryArenaBlock) + block_capacity);
+        auto *block = (MemoryArenaBlock *)std::aligned_alloc(block_alignment, block_alignment);
         if (!block) return nullptr;
+        // The standard does not guarantee the maximum supported alignment, but everyone supports 16 KB. We decided
+        // it is not worth throwing: failure to ensure the alignment and still returning a pointer would be strange,
+        // and there is no meaningful recovery from such a broken allocator.
+        SIMJIT_ASSERT((reinterpret_cast<uintptr_t>(block) & (block_alignment - 1)) == 0);
+        block->ctx = context_;
         block->used = 0;
         block->base = reinterpret_cast<char *>(block + 1);
         block->next = current_;
@@ -156,6 +182,7 @@ private:
     }
 
     MemoryArenaBlock *current_ = nullptr;
+    void *context_ = nullptr;
 };
 
 } // namespace simjit

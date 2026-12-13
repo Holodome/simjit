@@ -1230,8 +1230,39 @@ static void api_smoke_funnel_shift() {
         ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError, "mixed funnel shift types are rejected");
 }
 
+static void api_smoke_arena_context() {
+    static int context_token = 0;
+    MemoryArena arena{&context_token};
+    require_api_smoke(MemoryArena::context_of(arena.create<int>(42)) == &context_token,
+                      "arena stores context in first block");
+
+    auto first_block = arena.alloc_array<uint64_t>(2042);
+    auto second_block = arena.alloc_array<uint64_t>(64);
+    require_api_smoke(first_block.size() == 2042 && second_block.data() != nullptr, "arena multi-block allocation");
+    require_api_smoke(MemoryArena::context_of(first_block.data()) == &context_token,
+                      "arena context in first block");
+    require_api_smoke(MemoryArena::context_of(second_block.data()) == &context_token,
+                      "arena context in second block");
+
+    MemoryArena moved{std::move(arena)};
+    require_api_smoke(MemoryArena::context_of(moved.create<int>(7)) == &context_token, "moved arena keeps context");
+
+    MemoryArena plain;
+    require_api_smoke(MemoryArena::context_of(plain.create<char>('x')) == nullptr, "default arena has null context");
+
+    MemoryArena restamped;
+    restamped.alloc_array<uint64_t>(2042);
+    auto restamped_second = restamped.alloc_array<uint64_t>(64);
+    restamped.set_context(&context_token);
+    require_api_smoke(MemoryArena::context_of(restamped_second.data()) == &context_token,
+                      "set_context re-stamps existing blocks");
+    require_api_smoke(MemoryArena::context_of(restamped.alloc_array<uint64_t>(8).data()) == &context_token,
+                      "set_context applies to future blocks");
+}
+
 static void run_public_api_smoke_tests() {
 #if SIMJIT_ASMJIT_BACKEND
+    api_smoke_arena_context();
     api_smoke_sum();
     api_smoke_special_op_capabilities();
     api_smoke_load_deinterleave();
