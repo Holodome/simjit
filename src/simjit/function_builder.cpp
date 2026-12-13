@@ -1108,10 +1108,12 @@ FunctionBuilder::FunctionBuilder(CompilationContext &context) {
     // This should be valid because Context can only be constructed with arena &
     SIMJIT_ASSERT(context.arena != nullptr);
     impl_ = new FunctionBuilderImpl(&context);
+    context.arena->set_context(this);
 }
 
 FunctionBuilder::FunctionBuilder(FunctionBuilder &&other) noexcept : impl_(other.impl_) {
     other.impl_ = nullptr;
+    if (impl_ != nullptr) { impl_->ctx->arena->set_context(this); }
 }
 
 FunctionBuilder &FunctionBuilder::operator=(FunctionBuilder &&other) noexcept {
@@ -1119,11 +1121,13 @@ FunctionBuilder &FunctionBuilder::operator=(FunctionBuilder &&other) noexcept {
         delete impl_;
         impl_ = other.impl_;
         other.impl_ = nullptr;
+        if (impl_ != nullptr) { impl_->ctx->arena->set_context(this); }
     }
     return *this;
 }
 
 FunctionBuilder::~FunctionBuilder() noexcept {
+    if (impl_ != nullptr) { impl_->ctx->arena->set_context(nullptr); }
     delete impl_;
 }
 

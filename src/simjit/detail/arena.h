@@ -25,7 +25,8 @@ template <typename T> using ArenaArray = nonstd::span<T>;
 // It should only be used for types with trivial destructors.
 // Every block has a fixed capacity; an allocation larger than one block fails (alloc() throws std::bad_alloc).
 // The constructor takes an optional context pointer stored at the start of every block; context_of() retrieves it
-// from any allocated pointer.
+// from any allocated pointer. An arena is tied to a single builder: the builder installs itself as the context on
+// construction and moves, and clears the context on destruction.
 class MemoryArena {
     struct alignas(16) MemoryArenaBlock {
         void *ctx;

@@ -1260,9 +1260,39 @@ static void api_smoke_arena_context() {
                       "set_context applies to future blocks");
 }
 
+static void api_smoke_builder_context() {
+    MemoryArena arena{};
+    CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+    FunctionBuilder builder{context};
+    Value src = builder.input_arg(I32);
+    Argument dst = builder.arg(I32);
+    builder.sum(src, dst);
+    hir::Function *fn = builder.build();
+    require_api_smoke(fn->step_roots.size() >= 1, "builder produced step roots");
+    require_api_smoke(MemoryArena::context_of(fn->step_roots[0]) == &builder, "step lookup finds builder");
+
+    FunctionBuilder moved{std::move(builder)};
+    require_api_smoke(MemoryArena::context_of(fn->step_roots[0]) == &moved, "move re-stamps arena context");
+
+    MemoryArena target_arena{};
+    CompilationContext target_context{target_arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+    FunctionBuilder target{target_context};
+    target = std::move(moved);
+    require_api_smoke(MemoryArena::context_of(fn->step_roots[0]) == &target,
+                      "move assignment re-stamps arena context");
+
+    {
+        FunctionBuilder scoped{context};
+        require_api_smoke(MemoryArena::context_of(fn->step_roots[0]) == &scoped, "fresh builder re-stamps arena");
+    }
+    require_api_smoke(MemoryArena::context_of(fn->step_roots[0]) == nullptr,
+                      "builder destruction clears arena context");
+}
+
 static void run_public_api_smoke_tests() {
 #if SIMJIT_ASMJIT_BACKEND
     api_smoke_arena_context();
+    api_smoke_builder_context();
     api_smoke_sum();
     api_smoke_special_op_capabilities();
     api_smoke_load_deinterleave();
