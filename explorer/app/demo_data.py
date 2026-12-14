@@ -100,7 +100,7 @@ DUCKDB_BUILDER_SNIPPETS = {
 }""",
     "BuildSumAddI64": """static SumAddI64Kernel BuildSumAddI64(simjit::jit::JitContext &ctx,
                                       const char *name) {
-    return simjit::jit::vectorized_function<void(InputArr<I64>, InputArr<I64>, OutputScalar<I64>)>(
+    return simjit::jit::vectorized_function<void(size_t, InputArr<I64>, InputArr<I64>, OutputScalar<I64>)>(
         ctx, name, [](simjit::FunctionBuilder &b) {
             auto a = b.input_arg(I64);
             auto b_col = b.input_arg(I64);
@@ -110,7 +110,7 @@ DUCKDB_BUILDER_SNIPPETS = {
 }""",
     "BuildSumNetI64": """static SumNetI64Kernel BuildSumNetI64(simjit::jit::JitContext &ctx,
                                       const char *name) {
-    return simjit::jit::vectorized_function<void(InputArr<I64>, InputArr<I64>, OutputScalar<I64>)>(
+    return simjit::jit::vectorized_function<void(size_t, InputArr<I64>, InputArr<I64>, OutputScalar<I64>)>(
         ctx, name, [](simjit::FunctionBuilder &b) {
             auto price = b.input_arg(I64);
             auto discount = b.input_arg(I64);
@@ -120,7 +120,7 @@ DUCKDB_BUILDER_SNIPPETS = {
 }""",
     "BuildCountShipFilter": """static CountShipFilterKernel BuildCountShipFilter(simjit::jit::JitContext &ctx,
                                                 const char *name) {
-    return simjit::jit::vectorized_function<void(InputArr<I32>, InputArr<I32>, OutputScalar<I64>)>(
+    return simjit::jit::vectorized_function<void(size_t, InputArr<I32>, InputArr<I32>, OutputScalar<I64>)>(
         ctx, name, [](simjit::FunctionBuilder &b) {
             auto shipdate = b.input_arg(I32);
             auto quantity = b.input_arg(I32);
@@ -131,7 +131,7 @@ DUCKDB_BUILDER_SNIPPETS = {
 }""",
     "BuildQ1Multi": """static Q1MultiKernel BuildQ1Multi(simjit::jit::JitContext &ctx,
                                 const char *name) {
-    return simjit::jit::vectorized_function<void(InputArr<I64>, InputArr<I64>, InputArr<I64>, OutputScalar<I64>, OutputScalar<I64>, OutputScalar<I64>)>(
+    return simjit::jit::vectorized_function<void(size_t, InputArr<I64>, InputArr<I64>, InputArr<I64>, OutputScalar<I64>, OutputScalar<I64>, OutputScalar<I64>)>(
         ctx, name, [](simjit::FunctionBuilder &b) {
             auto price = b.input_arg(I64);
             auto discount = b.input_arg(I64);
@@ -147,7 +147,7 @@ DUCKDB_BUILDER_SNIPPETS = {
 }""",
     "BuildQ19Mask": """static Q19MaskKernel BuildQ19Mask(simjit::jit::JitContext &ctx,
                                 const char *name) {
-    return simjit::jit::vectorized_function<void(InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I64>, OutputScalar<I64>, OutputScalar<I64>)>(
+    return simjit::jit::vectorized_function<void(size_t, InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I64>, OutputScalar<I64>, OutputScalar<I64>)>(
         ctx, name, [](simjit::FunctionBuilder &b) {
             auto brand = b.input_arg(I64);
             auto container = b.input_arg(I64);
@@ -172,7 +172,7 @@ DUCKDB_BUILDER_SNIPPETS = {
 }""",
     "BuildNullableRevenue": """static NullableRevenueKernel BuildNullableRevenue(simjit::jit::JitContext &ctx,
                                                 const char *name) {
-    return simjit::jit::vectorized_function<void(InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I1>, InputArr<I1>, InputArr<I1>, OutputScalar<I64>, OutputScalar<I64>, OutputScalar<I64>, OutputScalar<I64>)>(
+    return simjit::jit::vectorized_function<void(size_t, InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I64>, InputArr<I1>, InputArr<I1>, InputArr<I1>, OutputScalar<I64>, OutputScalar<I64>, OutputScalar<I64>, OutputScalar<I64>)>(
         ctx, name, [](simjit::FunctionBuilder &b) {
             auto qty_raw = b.input_arg(I64);
             auto price = b.input_arg(I64);
@@ -226,7 +226,7 @@ ENGINE_BENCH_SNIPPETS = {
 }""",
     "BM_simjit_Revenue": """static void BM_simjit_Revenue(benchmark::State &state) {
     simjit::jit::JitContext ctx;
-    auto fn = vectorized_function<void(InputArr<F64>, InputArr<F64>, OutputArr<F64>)>(
+    auto fn = vectorized_function<void(size_t, InputArr<F64>, InputArr<F64>, OutputArr<F64>)>(
         ctx, "revenue", simjit_revenue_builder);
     for (auto _ : state) {
         fn(kNumRows, price_data, discount_data, result_data);
@@ -261,7 +261,7 @@ ENGINE_BENCH_SNIPPETS = {
 }""",
     "BM_simjit_DateQty": """static void BM_simjit_DateQty(benchmark::State &state) {
     simjit::jit::JitContext ctx;
-    auto fn = vectorized_function<void(InputArr<I32>, InputArr<I32>, OutputArr<I1>)>(
+    auto fn = vectorized_function<void(size_t, InputArr<I32>, InputArr<I32>, OutputArr<I1>)>(
         ctx, "date_qty", simjit_Filter_DateQty_builder);
     for (auto _ : state) {
         fn(kNumRows, ship_data, qty_data, result_bits);
@@ -720,7 +720,7 @@ CPP_ENGINE_CODE = """static void build_revenue_kernel(FunctionBuilder &b) {
     Value net = b.mul(price, b.sext(b.sub(b.i32(10000), discount), I64));
     b.sum(b.sext(net, I128), revenue_out);
 }
-auto kernel = vectorized_function<void(InputArr<I64>, InputArr<I32>, OutputScalar<I128>)>(ctx, "revenue_fragment", build_revenue_kernel);
+auto kernel = vectorized_function<void(size_t, InputArr<I64>, InputArr<I32>, OutputScalar<I128>)>(ctx, "revenue_fragment", build_revenue_kernel);
 
 auto price = std::static_pointer_cast<arrow::Int64Array>(batch->column(0));
 auto discount = std::static_pointer_cast<arrow::Int32Array>(batch->column(1));

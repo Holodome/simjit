@@ -123,26 +123,27 @@ static const char *policy_name(CompilePolicy policy) {
     SIMJIT_UNREACHABLE();
 }
 
-static const char *show_jit_argument_role(JitArgumentRole role) {
+static const char *show_jit_argument_role_name(JitArgumentRole role) {
     switch (role) {
     case JitArgumentRole::InputArray: return "input array";
     case JitArgumentRole::InputConstant: return "input constant";
     case JitArgumentRole::OutputArray: return "output array";
     case JitArgumentRole::OutputScalar: return "output scalar";
     case JitArgumentRole::OutputSafetyCheck: return "output safety check";
+    case JitArgumentRole::Unrestricted: return "unrestricted";
     }
     SIMJIT_UNREACHABLE();
 }
 
-static std::string show_jit_argument_role_mask(JitArgumentRole mask) {
-    constexpr JitArgumentRole roles[] = {JitArgumentRole::InputArray, JitArgumentRole::InputConstant,
-                                         JitArgumentRole::OutputArray, JitArgumentRole::OutputScalar,
-                                         JitArgumentRole::OutputSafetyCheck};
+static std::string show_jit_argument_role(JitArgumentRole mask) {
+    constexpr JitArgumentRole named_roles[] = {JitArgumentRole::InputArray, JitArgumentRole::InputConstant,
+                                               JitArgumentRole::OutputArray, JitArgumentRole::OutputScalar,
+                                               JitArgumentRole::OutputSafetyCheck};
     std::string result;
-    for (JitArgumentRole role : roles) {
+    for (JitArgumentRole role : named_roles) {
         if ((mask & role) == role) {
             if (!result.empty()) { result += " | "; }
-            result += show_jit_argument_role(role);
+            result += show_jit_argument_role_name(role);
         }
     }
     return result;
@@ -190,8 +191,8 @@ static void typecheck_function(std::string_view identifier, size_t decl_count, c
         if ((caller->expected_roles[i] & actual_role) != actual_role) {
             jit_failure(ErrorSubKind::ArgumentMismatch,
                         "[%.*s] Argument [%zu] role mismatch: expected one of {%s}, got %s", (int)identifier.length(),
-                        identifier.data(), i, show_jit_argument_role_mask(caller->expected_roles[i]).c_str(),
-                        show_jit_argument_role(actual_role));
+                        identifier.data(), i, show_jit_argument_role(caller->expected_roles[i]).c_str(),
+                        show_jit_argument_role(actual_role).c_str());
         }
         if (caller->expected_types[i] != arg.dtype) {
             jit_failure(ErrorSubKind::ArgumentMismatch, "[%.*s] Argument [%zu] type mismatch: expected %s, got %s",

@@ -44,7 +44,7 @@ enum class DebugStage : uint32_t {
 };
 SIMJIT_DEFINE_ENUM_FLAGS(DebugStage)
 
-enum class JitArgumentRole : uint8_t {
+enum class JitArgumentRole : uint32_t {
     InputArray = 0x1,
     InputConstant = 0x2,
     OutputArray = 0x4,
@@ -233,6 +233,9 @@ SIMJIT_KERNEL_PARAM(F64, double)
 SIMJIT_KERNEL_PARAM(I128, __int128_t)
 #undef SIMJIT_KERNEL_PARAM
 
+template <> struct KernelParamTraits<size_t> {
+    using abi = size_t;
+};
 template <> struct KernelParamTraits<bool *> {
     static constexpr ScalarDataType dtype = ScalarDataType::I8;
     static constexpr JitArgumentRole allowed_roles = JitArgumentRole::Unrestricted;
@@ -257,13 +260,11 @@ template <JitArgumentRole r, typename T, ScalarDataType s> struct KernelParamTra
 };
 
 template <typename Sig> struct KernelSignature {
-    static_assert(sizeof(Sig *) == 0,
-                  "kernel signature must be a void function type over raw scalar pointers and/or jit type wrappers");
+    static_assert(sizeof(Sig *) == 0, "kernel signature must be a void function type starting with size_t, followed by "
+                                      "raw scalar pointers and/or jit type wrappers");
 };
 
-template <typename... Args> struct KernelSignature<void(Args...)> {
-    static_assert(sizeof...(Args) != 0, "kernel signature needs at least one parameter");
-
+template <typename... Args> struct KernelSignature<void(size_t, Args...)> {
     using Abi = void(size_t, typename KernelParamTraits<Args>::abi...);
     using FnPtr = Abi *;
 
@@ -277,13 +278,12 @@ template <typename... Args> struct KernelSignature<void(Args...)> {
 void call_fn_ptr(void *fn, size_t n, nonstd::span<void *> args);
 
 template <typename Sig> struct FunctionHolder {
-    static_assert(sizeof(Sig *) == 0,
-                  "FunctionHolder must be instantiated with a void function type over raw scalar pointers and/or jit "
-                  "type wrappers");
+    static_assert(sizeof(Sig *) == 0, "kernel signature must be a void function type starting with size_t, followed by "
+                                      "raw scalar pointers and/or jit type wrappers");
 };
 
-template <typename... Args> struct FunctionHolder<void(Args...)> {
-    using FnPtr = typename KernelSignature<void(Args...)>::FnPtr;
+template <typename... Args> struct FunctionHolder<void(size_t, Args...)> {
+    using FnPtr = typename KernelSignature<void(size_t, Args...)>::FnPtr;
 
     FunctionHolder() = delete;
     explicit FunctionHolder(FnPtr x) : fn(x) {}

@@ -118,7 +118,7 @@ struct AddI64Kernel {
         builder.output_arg(left + right);
     }
 
-    static inline TsjitKernel<void(const int64_t *, const int64_t *, int64_t *)> fn{
+    static inline TsjitKernel<void(size_t, const int64_t *, const int64_t *, int64_t *)> fn{
         simjit_jit_context, "simjit_add_i64_nn", &AddI64Kernel::build};
 };
 
@@ -130,7 +130,7 @@ struct NetI64Kernel {
         builder.output_arg(base / 10000);
     }
 
-    static inline TsjitKernel<void(const int64_t *, const int64_t *, int64_t *)> fn{
+    static inline TsjitKernel<void(size_t, const int64_t *, const int64_t *, int64_t *)> fn{
         simjit_jit_context, "simjit_net_i64_nn", &NetI64Kernel::build};
 };
 
@@ -142,7 +142,7 @@ struct ShipFilterKernel {
         builder.output_arg(builder.bit2bool(pred));
     }
 
-    static inline TsjitKernel<void(const int32_t *, const int32_t *, bool *)> fn{
+    static inline TsjitKernel<void(size_t, const int32_t *, const int32_t *, bool *)> fn{
         simjit_jit_context, "simjit_ship_filter_i32_nn", &ShipFilterKernel::build};
 };
 
@@ -154,7 +154,7 @@ struct SumAddI64Kernel {
         builder.sum(left + right, sum);
     }
 
-    static inline TsjitKernel<void(const int64_t *, const int64_t *, int64_t *)> fn{
+    static inline TsjitKernel<void(size_t, const int64_t *, const int64_t *, int64_t *)> fn{
         simjit_jit_context, "simjit_sum_add_i64_nn", &SumAddI64Kernel::build};
 };
 
@@ -167,7 +167,7 @@ struct SumNetI64Kernel {
         builder.sum(base / 10000, sum);
     }
 
-    static inline TsjitKernel<void(const int64_t *, const int64_t *, int64_t *)> fn{
+    static inline TsjitKernel<void(size_t, const int64_t *, const int64_t *, int64_t *)> fn{
         simjit_jit_context, "simjit_sum_net_i64_nn", &SumNetI64Kernel::build};
 };
 
@@ -180,7 +180,7 @@ struct CountShipFilterKernel {
         builder.countif(pred, count);
     }
 
-    static inline TsjitKernel<void(const int32_t *, const int32_t *, int64_t *)> fn{
+    static inline TsjitKernel<void(size_t, const int32_t *, const int32_t *, int64_t *)> fn{
         simjit_jit_context, "simjit_count_ship_filter_i32_nn", &CountShipFilterKernel::build};
 };
 
@@ -201,7 +201,8 @@ struct Q1MultiKernel {
         builder.sum(builder.i64(1), row_count);
     }
 
-    static inline TsjitKernel<void(const int64_t *, const int64_t *, const int64_t *, int64_t *, int64_t *, int64_t *)>
+    static inline TsjitKernel<void(size_t, const int64_t *, const int64_t *, const int64_t *, int64_t *, int64_t *,
+                                   int64_t *)>
         fn{simjit_jit_context, "simjit_q1_multi_i64", &Q1MultiKernel::build};
 };
 
@@ -230,7 +231,7 @@ struct NullableRevenueKernel {
         builder.countif(delay_valid, count_delay);
     }
 
-    static inline TsjitKernel<void(const int64_t *, const int64_t *, const int64_t *, const int64_t *,
+    static inline TsjitKernel<void(size_t, const int64_t *, const int64_t *, const int64_t *, const int64_t *,
                                    const simjit::jit::Bitmask *, const simjit::jit::Bitmask *,
                                    const simjit::jit::Bitmask *, int64_t *, int64_t *, int64_t *, int64_t *)>
         fn{simjit_jit_context, "simjit_nullable_revenue_i64", &NullableRevenueKernel::build};
@@ -256,8 +257,8 @@ struct Q19MaskKernel {
         builder.sum_if(revenue, pred, revenue_sum);
     }
 
-    static inline TsjitKernel<void(const int64_t *, const int64_t *, const int64_t *, const int64_t *, const int64_t *,
-                                   const int64_t *, int64_t *, int64_t *)>
+    static inline TsjitKernel<void(size_t, const int64_t *, const int64_t *, const int64_t *, const int64_t *,
+                                   const int64_t *, const int64_t *, int64_t *, int64_t *)>
         fn{simjit_jit_context, "simjit_q19_mask_i64", &Q19MaskKernel::build};
 };
 
@@ -299,29 +300,29 @@ static void BuildSalesBody(simjit::FunctionBuilder &builder, simjit::Value quant
 }
 
 template <class Q, class D>
-using SalesFlatNNSig = void(Q, const int64_t *, D, const int8_t *, const int8_t *, int64_t *, int64_t *, int64_t *,
-                            int64_t *, int64_t *);
+using SalesFlatNNSig = void(size_t, Q, const int64_t *, D, const int8_t *, const int8_t *, int64_t *, int64_t *,
+                            int64_t *, int64_t *, int64_t *);
 template <class Q, class D> using SalesFlatNNKernel = TsjitKernel<SalesFlatNNSig<Q, D>>;
 template <class Q, class D>
-using SalesFlatNullableSig = void(Q, const int64_t *, const simjit::jit::Bitmask *, D, const int8_t *, const int8_t *,
-                                  int64_t *, int64_t *, int64_t *, int64_t *, int64_t *);
+using SalesFlatNullableSig = void(size_t, Q, const int64_t *, const simjit::jit::Bitmask *, D, const int8_t *,
+                                  const int8_t *, int64_t *, int64_t *, int64_t *, int64_t *, int64_t *);
 template <class Q, class D> using SalesFlatNullableKernel = TsjitKernel<SalesFlatNullableSig<Q, D>>;
 template <class Q, class D>
-using SalesGatherNNSig = void(Q, const int64_t *, D, const int8_t *, const int32_t *, const int8_t *, const int32_t *,
-                              int64_t *, int64_t *, int64_t *, int64_t *, int64_t *);
+using SalesGatherNNSig = void(size_t, Q, const int64_t *, D, const int8_t *, const int32_t *, const int8_t *,
+                              const int32_t *, int64_t *, int64_t *, int64_t *, int64_t *, int64_t *);
 template <class Q, class D> using SalesGatherNNKernel = TsjitKernel<SalesGatherNNSig<Q, D>>;
 template <class Q, class D>
-using SalesGatherNullableSig = void(Q, const int64_t *, const simjit::jit::Bitmask *, D, const int8_t *,
+using SalesGatherNullableSig = void(size_t, Q, const int64_t *, const simjit::jit::Bitmask *, D, const int8_t *,
                                     const int32_t *, const int8_t *, const int32_t *, int64_t *, int64_t *, int64_t *,
                                     int64_t *, int64_t *);
 template <class Q, class D> using SalesGatherNullableKernel = TsjitKernel<SalesGatherNullableSig<Q, D>>;
 template <class Q, class D>
-using SalesSpecNNSig = void(Q, const int64_t *, D, const int32_t *, const int32_t *, int64_t *, int64_t *, int64_t *,
-                            int64_t *, int64_t *);
+using SalesSpecNNSig = void(size_t, Q, const int64_t *, D, const int32_t *, const int32_t *, int64_t *, int64_t *,
+                            int64_t *, int64_t *, int64_t *);
 template <class Q, class D> using SalesSpecNNKernel = TsjitKernel<SalesSpecNNSig<Q, D>>;
 template <class Q, class D>
-using SalesSpecNullableSig = void(Q, const int64_t *, const simjit::jit::Bitmask *, D, const int32_t *, const int32_t *,
-                                  int64_t *, int64_t *, int64_t *, int64_t *, int64_t *);
+using SalesSpecNullableSig = void(size_t, Q, const int64_t *, const simjit::jit::Bitmask *, D, const int32_t *,
+                                  const int32_t *, int64_t *, int64_t *, int64_t *, int64_t *, int64_t *);
 template <class Q, class D> using SalesSpecNullableKernel = TsjitKernel<SalesSpecNullableSig<Q, D>>;
 
 #define BUILD_SALES_FLAT_NN(NAME, QWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)                     \

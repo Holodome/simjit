@@ -208,11 +208,11 @@ static void api_smoke_sum() {
     require_api_smoke(outcome->fn != nullptr, "core miss function");
     require_api_smoke(outcome->duration_ns > 0, "successful compilation timing");
 
-    auto func =
-        vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-sum", api_smoke_build_sum_i32);
+    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-sum",
+                                                                                    api_smoke_build_sum_i32);
     (void)func;
 
-    auto cached = find_vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-sum");
+    auto cached = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-sum");
     require_api_smoke(cached.has_value(), "sum cache hit");
 
     auto hit = ctx.compile_function("api-smoke-sum", api_smoke_build_sum_i32);
@@ -234,15 +234,16 @@ static void api_smoke_vectorized_function_types() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto typed =
-        vectorized_function<void(const int32_t *, int32_t *)>(ctx, "api-smoke-typed-sum", api_smoke_build_sum_i32);
-    auto hybrid = vectorized_function<void(InputArr<I32>, OutputScalar<I64>)>(ctx, "api-smoke-hybrid-scaled",
-                                                                              api_smoke_build_scaled_sum_i64);
+    auto typed = vectorized_function<void(size_t, const int32_t *, int32_t *)>(ctx, "api-smoke-typed-sum",
+                                                                               api_smoke_build_sum_i32);
+    auto hybrid = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I64>)>(ctx, "api-smoke-hybrid-scaled",
+                                                                                      api_smoke_build_scaled_sum_i64);
     require_api_smoke(
-        find_vectorized_function<void(const int32_t *, int32_t *)>(ctx, "api-smoke-typed-sum").has_value(),
+        find_vectorized_function<void(size_t, const int32_t *, int32_t *)>(ctx, "api-smoke-typed-sum").has_value(),
         "typed cache hit");
-    require_api_smoke(!find_vectorized_function<void(const int32_t *, int32_t *)>(ctx, "api-smoke-typed-missing"),
-                      "typed cache miss");
+    require_api_smoke(
+        !find_vectorized_function<void(size_t, const int32_t *, int32_t *)>(ctx, "api-smoke-typed-missing"),
+        "typed cache miss");
 
     int32_t input[1000];
     for (int32_t i = 0; i < 1000; ++i) {
@@ -257,13 +258,13 @@ static void api_smoke_vectorized_function_types() {
     hybrid(1000, input, &scaled);
     require_api_smoke(scaled == 499500 * 123, "hybrid scaled result");
 
-    auto wrong_count =
-        try_vectorized_function<void(const int32_t *)>(ctx, "api-smoke-typed-wrong-count", api_smoke_build_sum_i32);
+    auto wrong_count = try_vectorized_function<void(size_t, const int32_t *)>(ctx, "api-smoke-typed-wrong-count",
+                                                                              api_smoke_build_sum_i32);
     require_api_smoke(!wrong_count, "typed wrong prototype should fail");
     require_api_smoke_error_info(wrong_count.error().info, ErrorModule::JIT, ErrorKind::JitFailure,
                                  ErrorSubKind::ArgumentMismatch, "typed wrong prototype error info");
 
-    auto role_mismatch = try_vectorized_function<void(const int32_t *, OutputScalar<I32>)>(
+    auto role_mismatch = try_vectorized_function<void(size_t, const int32_t *, OutputScalar<I32>)>(
         ctx, "api-smoke-hybrid-role", [](FunctionBuilder &b) {
             auto src = b.input_arg(I32);
             auto dst = b.arg(I32);
@@ -282,8 +283,8 @@ static void api_smoke_try_compile_and_debug() {
     capture.on_error = true;
     capture.stages = DebugStage::HIR;
 
-    auto wrong_arg_count =
-        try_vectorized_function<void(InputArr<I32>)>(ctx, "api-smoke-wrong-count", api_smoke_build_sum_i32, &capture);
+    auto wrong_arg_count = try_vectorized_function<void(size_t, InputArr<I32>)>(ctx, "api-smoke-wrong-count",
+                                                                                api_smoke_build_sum_i32, &capture);
     require_api_smoke(!wrong_arg_count, "wrong prototype should fail");
     require_api_smoke_error_info(wrong_arg_count.error().info, ErrorModule::JIT, ErrorKind::JitFailure,
                                  ErrorSubKind::ArgumentMismatch, "wrong prototype error info");
@@ -312,7 +313,7 @@ static void api_smoke_try_compile_generic_error() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto result = try_vectorized_function<void(InputArr<I32>)>(
+    auto result = try_vectorized_function<void(size_t, InputArr<I32>)>(
         ctx, "api-smoke-std-exception", [](FunctionBuilder &) { throw std::runtime_error("builder exploded"); });
 
     require_api_smoke(!result, "std::exception should be returned as expected error");
@@ -330,10 +331,10 @@ static void api_smoke_cache_and_casts() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto sum_func = vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-cache-sum",
-                                                                                api_smoke_build_sum_i32);
-    auto scaled_func = vectorized_function<void(InputArr<I32>, OutputScalar<I64>)>(ctx, "api-smoke-cache-scaled",
-                                                                                   api_smoke_build_scaled_sum_i64);
+    auto sum_func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-cache-sum",
+                                                                                        api_smoke_build_sum_i32);
+    auto scaled_func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I64>)>(
+        ctx, "api-smoke-cache-scaled", api_smoke_build_scaled_sum_i64);
 
     int32_t input[1000];
     for (int32_t i = 0; i < 1000; ++i) {
@@ -355,31 +356,35 @@ static void api_smoke_cache_error_paths() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto sum_func = vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-cache-errors",
-                                                                                api_smoke_build_sum_i32);
+    auto sum_func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-cache-errors",
+                                                                                        api_smoke_build_sum_i32);
     (void)sum_func;
 
     require_api_smoke(ctx.find_cached_function("api-smoke-cache-errors") != nullptr, "raw cache hit");
     require_api_smoke(ctx.find_cached_function("api-smoke-missing") == nullptr, "raw cache miss");
 
-    auto cached = find_vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-cache-errors");
+    auto cached =
+        find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-cache-errors");
     require_api_smoke(cached.has_value(), "typed cache hit");
-    auto missing = find_vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-missing");
+    auto missing = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-missing");
     require_api_smoke(!missing.has_value(), "typed cache miss");
 
     ErrorInfo count_mismatch = expect_api_smoke_simjit_error(
-        [&]() { (void)find_vectorized_function<void(InputArr<I32>)>(ctx, "api-smoke-cache-errors"); }, ErrorModule::JIT,
-        ErrorKind::JitFailure, ErrorSubKind::ArgumentMismatch, "cached argument count mismatch");
+        [&]() { (void)find_vectorized_function<void(size_t, InputArr<I32>)>(ctx, "api-smoke-cache-errors"); },
+        ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::ArgumentMismatch, "cached argument count mismatch");
     require_api_smoke_contains(count_mismatch.message, "Argument count mismatch", "count mismatch message");
 
     ErrorInfo role_mismatch = expect_api_smoke_simjit_error(
-        [&]() { (void)find_vectorized_function<void(InputConst<I32>, int32_t *)>(ctx, "api-smoke-cache-errors"); },
+        [&]() {
+            (void)find_vectorized_function<void(size_t, InputConst<I32>, int32_t *)>(ctx, "api-smoke-cache-errors");
+        },
         ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::ArgumentMismatch, "cached argument role mismatch");
     require_api_smoke_contains(role_mismatch.message, "role mismatch", "role mismatch message");
 
     ErrorInfo type_mismatch = expect_api_smoke_simjit_error(
         [&]() {
-            (void)find_vectorized_function<void(InputArr<I32>, OutputScalar<I64>)>(ctx, "api-smoke-cache-errors");
+            (void)find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I64>)>(ctx,
+                                                                                           "api-smoke-cache-errors");
         },
         ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::ArgumentMismatch, "cached argument type mismatch");
     require_api_smoke_contains(type_mismatch.message, "type mismatch", "type mismatch message");
@@ -398,8 +403,8 @@ static void api_smoke_cache_limit_error() {
 
     ErrorInfo info = expect_api_smoke_simjit_error(
         [&]() {
-            (void)vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-cache-limit",
-                                                                              api_smoke_build_sum_i32);
+            (void)vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-cache-limit",
+                                                                                      api_smoke_build_sum_i32);
         },
         ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::CacheLimitExceeded, "cache limit exceeded");
     require_api_smoke_contains(info.message, "JIT function cache is full", "cache limit message");
@@ -426,11 +431,11 @@ static void api_smoke_vectorized_policy_error() {
 
     ErrorInfo info = expect_api_smoke_simjit_error(
         [&]() {
-            (void)vectorized_function<void(InputArr<I32>, OutputArr<I32>)>(ctx, "api-smoke-vectorized-scalar-only",
-                                                                           [](FunctionBuilder &b) {
-                                                                               b.scalar_only();
-                                                                               b.output_arg(b.input_arg(I32));
-                                                                           });
+            (void)vectorized_function<void(size_t, InputArr<I32>, OutputArr<I32>)>(
+                ctx, "api-smoke-vectorized-scalar-only", [](FunctionBuilder &b) {
+                    b.scalar_only();
+                    b.output_arg(b.input_arg(I32));
+                });
         },
         ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::UnsupportedFeature, "vectorized scalar-only function");
     require_api_smoke_contains(info.message, "only scalar", "vectorized scalar-only message");
@@ -549,8 +554,8 @@ static void api_smoke_jit_context_arch_constructor() {
     JitContext ctx{api_smoke_host_arch()};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto func = vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-arch-ctor",
-                                                                            api_smoke_build_sum_i32);
+    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-smoke-arch-ctor",
+                                                                                    api_smoke_build_sum_i32);
 
     int32_t input[3] = {7, 8, 9};
     int32_t output = 0;
@@ -572,8 +577,8 @@ static void api_smoke_jit_context_move_constructor() {
     limits.max_cached_functions = 4;
     source.set_build_limits(limits);
 
-    auto original = vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(source, "api-smoke-move-ctor",
-                                                                                api_smoke_build_sum_i32);
+    auto original = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(source, "api-smoke-move-ctor",
+                                                                                        api_smoke_build_sum_i32);
     (void)original;
     require_api_smoke(source.statistics().function_count == 1, "move ctor source function count before move");
 
@@ -585,7 +590,8 @@ static void api_smoke_jit_context_move_constructor() {
     require_api_smoke(moved.statistics().function_count == 1, "move ctor moved function count");
     require_api_smoke_identifier(moved.function_identifiers(), "api-smoke-move-ctor", "move ctor function identifier");
 
-    auto cached = find_vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(moved, "api-smoke-move-ctor");
+    auto cached =
+        find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(moved, "api-smoke-move-ctor");
     require_api_smoke(cached.has_value(), "move ctor typed cache lookup");
 
     int32_t input[4] = {1, 2, 3, 4};
@@ -600,14 +606,14 @@ static void api_smoke_jit_context_move_constructor() {
 static void api_smoke_jit_context_move_assignment() {
     JitContext old_owner{};
     old_owner.set_policy(CompilePolicy::Scalar);
-    (void)vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(old_owner, "api-smoke-move-assign-old",
-                                                                      api_smoke_build_sum_i32);
+    (void)vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(old_owner, "api-smoke-move-assign-old",
+                                                                              api_smoke_build_sum_i32);
     require_api_smoke(old_owner.statistics().function_count == 1, "move assignment old owner function count");
 
     JitContext source{};
     source.set_policy(CompilePolicy::Scalar);
-    (void)vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(source, "api-smoke-move-assign-new",
-                                                                      api_smoke_build_sum_i32);
+    (void)vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(source, "api-smoke-move-assign-new",
+                                                                              api_smoke_build_sum_i32);
     require_api_smoke(source.statistics().function_count == 1, "move assignment source function count before move");
 
     old_owner = std::move(source);
@@ -619,8 +625,8 @@ static void api_smoke_jit_context_move_assignment() {
     require_api_smoke(old_owner.find_cached_function("api-smoke-move-assign-old") == nullptr,
                       "move assignment old cache replaced");
 
-    auto cached =
-        find_vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(old_owner, "api-smoke-move-assign-new");
+    auto cached = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(old_owner,
+                                                                                           "api-smoke-move-assign-new");
     require_api_smoke(cached.has_value(), "move assignment typed cache lookup");
 
     int32_t input[5] = {5, 4, 3, 2, 1};
@@ -630,8 +636,8 @@ static void api_smoke_jit_context_move_assignment() {
 
     old_owner = api_smoke_move_ref(old_owner);
     require_api_smoke(old_owner.statistics().function_count == 1, "self move assignment keeps function count");
-    auto cached_after_self_move =
-        find_vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(old_owner, "api-smoke-move-assign-new");
+    auto cached_after_self_move = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(
+        old_owner, "api-smoke-move-assign-new");
     require_api_smoke(cached_after_self_move.has_value(), "self move assignment keeps cache entry");
 
     old_owner.clear();
@@ -644,14 +650,14 @@ static void api_smoke_bitmask_roundtrip() {
     ctx.set_policy(CompilePolicy::Scalar);
 
     auto isnan_func =
-        vectorized_function<void(InputArr<F32>, OutputArr<I1>)>(ctx, "api-smoke-isnan", [](FunctionBuilder &b) {
+        vectorized_function<void(size_t, InputArr<F32>, OutputArr<I1>)>(ctx, "api-smoke-isnan", [](FunctionBuilder &b) {
             Value x = b.input_arg(F32);
             Argument dst = b.arg(I1);
             b.store(b.isnan(x), dst);
         });
 
-    auto count_func =
-        vectorized_function<void(InputArr<I1>, OutputScalar<I64>)>(ctx, "api-smoke-count-bits", [](FunctionBuilder &b) {
+    auto count_func = vectorized_function<void(size_t, InputArr<I1>, OutputScalar<I64>)>(
+        ctx, "api-smoke-count-bits", [](FunctionBuilder &b) {
             Predicate x = b.input_predicate_arg();
             Argument dst = b.arg(I64);
             b.countif(x, dst);
@@ -675,7 +681,7 @@ static void api_smoke_transform_and_aggregate() {
     ctx.set_policy(CompilePolicy::Scalar);
 
     auto func =
-        vectorized_function<void(InputArr<I32>, OutputArr<I32>, OutputScalar<I64>, OutputScalar<I32>,
+        vectorized_function<void(size_t, InputArr<I32>, OutputArr<I32>, OutputScalar<I64>, OutputScalar<I32>,
                                  OutputScalar<I32>)>(ctx, "api-smoke-transform-aggregate", [](FunctionBuilder &b) {
             Value x = b.input_arg(I32);
             Argument transformed_out = b.arg(I32);

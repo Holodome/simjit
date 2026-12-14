@@ -84,7 +84,7 @@ int main() {
     JitContext ctx{};
 
     auto func =
-        vectorized_function<void(InputArr<F64>, InputArr<F64>, OutputArr<F64>)>(
+        vectorized_function<void(size_t, InputArr<F64>, InputArr<F64>, OutputArr<F64>)>(
             ctx, "readme-revenue", build_revenue);
 
     double price[] = {10.0, 20.0, 30.0};

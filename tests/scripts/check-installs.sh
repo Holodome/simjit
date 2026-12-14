@@ -134,7 +134,7 @@ int main() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto func = vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "install-smoke-sum", build_sum_i32);
+    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "install-smoke-sum", build_sum_i32);
 
     int32_t input[1000];
     for (int32_t i = 0; i < 1000; ++i) {
@@ -149,7 +149,7 @@ int main() {
     }
 
     simjit::tsjit::context().init();
-    auto ts_func = simjit::tsjit::vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(
+    auto ts_func = simjit::tsjit::vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(
         simjit::tsjit::context(), "install-smoke-tsjit-sum", build_sum_i32);
     output = 0;
     ts_func(1000, input, &output);
@@ -214,7 +214,7 @@ int main() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto func = vectorized_function<void(InputArr<I32>, OutputScalar<I32>)>(ctx, "toolkit-install-smoke-sum", build_sum_i32);
+    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "toolkit-install-smoke-sum", build_sum_i32);
 
     int32_t input[1000];
     for (int32_t i = 0; i < 1000; ++i) {

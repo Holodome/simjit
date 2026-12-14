@@ -98,12 +98,13 @@ private:
 
 template <typename Sig> class SimjitFunction {
     static_assert(sizeof(Sig *) == 0,
-                  "SimjitFunction must be instantiated with a void function type over raw scalar pointers and/or jit "
-                  "type wrappers");
+                  "SimjitFunction must be instantiated with a void function type starting with size_t (the row "
+                  "count, with no semantic meaning beyond forcing callers to spell it), followed by raw scalar "
+                  "pointers and/or jit type wrappers");
 };
 
-template <typename... Args> class SimjitFunction<void(Args...)> : public SimjitFunctionBase {
-    using Sig = jit::KernelSignature<void(Args...)>;
+template <typename... Args> class SimjitFunction<void(size_t, Args...)> : public SimjitFunctionBase {
+    using Sig = jit::KernelSignature<void(size_t, Args...)>;
 
 public:
     using FnPtr = typename Sig::FnPtr;
