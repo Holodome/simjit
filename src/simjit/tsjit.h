@@ -96,51 +96,54 @@ private:
     std::atomic<uintptr_t> state_{kStateNull};
 };
 
-template <typename... Args> class SimjitFunction : public SimjitFunctionBase {
+template <typename Sig> class SimjitFunction {
+    static_assert(sizeof(Sig *) == 0,
+                  "SimjitFunction must be instantiated with a void function type over raw scalar pointers and/or jit "
+                  "type wrappers");
+};
+
+template <typename... Args> class SimjitFunction<void(Args...)> : public SimjitFunctionBase {
+    using Sig = jit::KernelSignature<void(Args...)>;
+
 public:
-    using Holder = jit::FunctionHolder<typename Args::type...>;
-    using FnPtr = typename Holder::FnPtr;
+    using FnPtr = typename Sig::FnPtr;
 
     SimjitFunction(TsjitContext &ctx, std::string_view identifier, void (*builder)(FunctionBuilder &)) noexcept
         : SimjitFunctionBase(ctx, identifier, builder) {}
 
-    void operator()(size_t n, typename Args::type... args) {
+    void operator()(size_t n, typename jit::KernelParamTraits<Args>::abi... args) {
         uintptr_t state = load_state();
-        if (!is_resolved(state)) { state = ensure_ready(state, jit::vectorized_caller_info<Args...>()); }
+        if (!is_resolved(state)) { state = ensure_ready(state, Sig::caller_info()); }
         reinterpret_cast<FnPtr>(state)(n, args...);
     }
 };
 
-template <typename... Args, typename BuildFn>
-jit::FunctionHolder<typename Args::type...>
-vectorized_function(TsjitContext &ctx, std::string_view identifier, BuildFn &&build_fn,
-                    const jit::DebugCapture *capture = nullptr, jit::DebugSnapshot *captured = nullptr) {
-    jit::CallerInfo caller = jit::vectorized_caller_info<Args...>();
+template <typename Sig, typename BuildFn>
+jit::FunctionHolder<Sig> vectorized_function(TsjitContext &ctx, std::string_view identifier, BuildFn &&build_fn,
+                                             const jit::DebugCapture *capture = nullptr,
+                                             jit::DebugSnapshot *captured = nullptr) {
+    jit::CallerInfo caller = jit::KernelSignature<Sig>::caller_info();
     auto result = ctx.compile_function(identifier, build_fn, &caller, capture, captured);
     if (!result) { throw SimjitException(result.error().info); }
-    using FnHolder = jit::FunctionHolder<typename Args::type...>;
-    return FnHolder{reinterpret_cast<typename FnHolder::FnPtr>(result->fn)};
+    return jit::FunctionHolder<Sig>{reinterpret_cast<typename jit::FunctionHolder<Sig>::FnPtr>(result->fn)};
 }
 
-template <typename... Args, typename BuildFn>
-nonstd::expected<jit::FunctionHolder<typename Args::type...>, jit::FailedCompile>
+template <typename Sig, typename BuildFn>
+nonstd::expected<jit::FunctionHolder<Sig>, jit::FailedCompile>
 try_vectorized_function(TsjitContext &ctx, std::string_view identifier, BuildFn &&build_fn,
                         const jit::DebugCapture *capture = nullptr, jit::DebugSnapshot *captured = nullptr) {
-    jit::CallerInfo caller = jit::vectorized_caller_info<Args...>();
+    jit::CallerInfo caller = jit::KernelSignature<Sig>::caller_info();
     auto result = ctx.compile_function(identifier, build_fn, &caller, capture, captured);
     if (!result) { return nonstd::unexpected<jit::FailedCompile>(std::move(result).error()); }
-    using FnHolder = jit::FunctionHolder<typename Args::type...>;
-    return FnHolder{reinterpret_cast<typename FnHolder::FnPtr>(result->fn)};
+    return jit::FunctionHolder<Sig>{reinterpret_cast<typename jit::FunctionHolder<Sig>::FnPtr>(result->fn)};
 }
 
-template <typename... Args>
-std::optional<jit::FunctionHolder<typename Args::type...>> find_vectorized_function(TsjitContext &ctx,
-                                                                                    std::string_view identifier) {
-    jit::CallerInfo caller = jit::vectorized_caller_info<Args...>();
+template <typename Sig>
+std::optional<jit::FunctionHolder<Sig>> find_vectorized_function(TsjitContext &ctx, std::string_view identifier) {
+    jit::CallerInfo caller = jit::KernelSignature<Sig>::caller_info();
     void *fn = ctx.find_cached_function(identifier, &caller);
     if (fn == nullptr) { return std::nullopt; }
-    using FnHolder = jit::FunctionHolder<typename Args::type...>;
-    return FnHolder{reinterpret_cast<typename FnHolder::FnPtr>(fn)};
+    return jit::FunctionHolder<Sig>{reinterpret_cast<typename jit::FunctionHolder<Sig>::FnPtr>(fn)};
 }
 
 #define SIMJIT_TS_CONCAT_INNER(a, b) a##b

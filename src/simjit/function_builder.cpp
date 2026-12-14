@@ -2400,6 +2400,7 @@ Value FunctionBuilder::gather(Value idx, Argument argument, ScalarDataType dtype
                      show_scalar_dtype(idx.dtype()));
     }
     if (idx.dtype() == I8 || idx.dtype() == I16) { idx = zext(idx, I32); }
+    if (dtype == I1) { invalid_type("gather should not be used with i1 type"); }
     const ArgumentDecl &func_arg = impl_->get_arg(argument.idx_);
     if (dtype != func_arg.dtype && (!func_arg.interleaved || dtype != func_arg.interleaved_half_dtype)) {
         invalid_type("gather type %s does not match argument carrier %s or interleaved half type",

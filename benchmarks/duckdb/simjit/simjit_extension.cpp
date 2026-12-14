@@ -45,9 +45,9 @@ struct TsjitKernelMeta {
 // Concurrent first use of one kernel is not serialized: the benchmark executes kernels serially.
 // simjit_reset_kernels() frees every compiled function and resets these kernels, so it may only run while no kernel
 // call is in flight.
-template <class... ARGS> class TsjitKernel {
+template <typename Sig> class TsjitKernel {
 public:
-    using FnPtr = typename simjit::jit::FunctionHolder<typename ARGS::type...>::FnPtr;
+    using FnPtr = typename simjit::jit::KernelSignature<Sig>::FnPtr;
 
     TsjitKernel(simjit::tsjit::TsjitContext &ctx, std::string name, void (*build)(simjit::FunctionBuilder &))
         : ctx_(&ctx), meta_{std::move(name)}, build_(build) {}
@@ -69,7 +69,7 @@ private:
         capture.on_success = true;
         capture.stages = static_cast<simjit::jit::DebugStage>(0);
         simjit::jit::DebugSnapshot snapshot;
-        auto compiled = simjit::tsjit::try_vectorized_function<ARGS...>(*ctx_, meta_.name, build_, &capture, &snapshot);
+        auto compiled = simjit::tsjit::try_vectorized_function<Sig>(*ctx_, meta_.name, build_, &capture, &snapshot);
         const auto after = std::chrono::steady_clock::now();
         if (!compiled) {
             meta_.state.store(kStateFailed, std::memory_order_release);
@@ -107,8 +107,6 @@ static void PrintHello() {
     std::fflush(stdout);
 }
 
-using OutputBoolArr = simjit::jit::JitTypeWrapper<simjit::jit::JitArgumentRole::OutputArray, bool *, I8>;
-
 static simjit::Predicate Between(simjit::Value value, int64_t min_value, int64_t max_value) {
     return value >= min_value && value <= max_value;
 }
@@ -120,7 +118,7 @@ struct AddI64Kernel {
         builder.output_arg(left + right);
     }
 
-    static inline TsjitKernel<simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::OutputArr<I64>> fn{
+    static inline TsjitKernel<void(const int64_t *, const int64_t *, int64_t *)> fn{
         simjit_jit_context, "simjit_add_i64_nn", &AddI64Kernel::build};
 };
 
@@ -132,7 +130,7 @@ struct NetI64Kernel {
         builder.output_arg(base / 10000);
     }
 
-    static inline TsjitKernel<simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::OutputArr<I64>> fn{
+    static inline TsjitKernel<void(const int64_t *, const int64_t *, int64_t *)> fn{
         simjit_jit_context, "simjit_net_i64_nn", &NetI64Kernel::build};
 };
 
@@ -144,7 +142,7 @@ struct ShipFilterKernel {
         builder.output_arg(builder.bit2bool(pred));
     }
 
-    static inline TsjitKernel<simjit::jit::InputArr<I32>, simjit::jit::InputArr<I32>, OutputBoolArr> fn{
+    static inline TsjitKernel<void(const int32_t *, const int32_t *, bool *)> fn{
         simjit_jit_context, "simjit_ship_filter_i32_nn", &ShipFilterKernel::build};
 };
 
@@ -156,8 +154,8 @@ struct SumAddI64Kernel {
         builder.sum(left + right, sum);
     }
 
-    static inline TsjitKernel<simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::OutputScalar<I64>>
-        fn{simjit_jit_context, "simjit_sum_add_i64_nn", &SumAddI64Kernel::build};
+    static inline TsjitKernel<void(const int64_t *, const int64_t *, int64_t *)> fn{
+        simjit_jit_context, "simjit_sum_add_i64_nn", &SumAddI64Kernel::build};
 };
 
 struct SumNetI64Kernel {
@@ -169,8 +167,8 @@ struct SumNetI64Kernel {
         builder.sum(base / 10000, sum);
     }
 
-    static inline TsjitKernel<simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::OutputScalar<I64>>
-        fn{simjit_jit_context, "simjit_sum_net_i64_nn", &SumNetI64Kernel::build};
+    static inline TsjitKernel<void(const int64_t *, const int64_t *, int64_t *)> fn{
+        simjit_jit_context, "simjit_sum_net_i64_nn", &SumNetI64Kernel::build};
 };
 
 struct CountShipFilterKernel {
@@ -182,8 +180,8 @@ struct CountShipFilterKernel {
         builder.countif(pred, count);
     }
 
-    static inline TsjitKernel<simjit::jit::InputArr<I32>, simjit::jit::InputArr<I32>, simjit::jit::OutputScalar<I64>>
-        fn{simjit_jit_context, "simjit_count_ship_filter_i32_nn", &CountShipFilterKernel::build};
+    static inline TsjitKernel<void(const int32_t *, const int32_t *, int64_t *)> fn{
+        simjit_jit_context, "simjit_count_ship_filter_i32_nn", &CountShipFilterKernel::build};
 };
 
 struct Q1MultiKernel {
@@ -203,9 +201,7 @@ struct Q1MultiKernel {
         builder.sum(builder.i64(1), row_count);
     }
 
-    static inline TsjitKernel<simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>,
-                              simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>,
-                              simjit::jit::OutputScalar<I64>>
+    static inline TsjitKernel<void(const int64_t *, const int64_t *, const int64_t *, int64_t *, int64_t *, int64_t *)>
         fn{simjit_jit_context, "simjit_q1_multi_i64", &Q1MultiKernel::build};
 };
 
@@ -234,10 +230,9 @@ struct NullableRevenueKernel {
         builder.countif(delay_valid, count_delay);
     }
 
-    static inline TsjitKernel<simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>,
-                              simjit::jit::InputArr<I64>, simjit::jit::InputArr<I1>, simjit::jit::InputArr<I1>,
-                              simjit::jit::InputArr<I1>, simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>,
-                              simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>>
+    static inline TsjitKernel<void(const int64_t *, const int64_t *, const int64_t *, const int64_t *,
+                                   const simjit::jit::Bitmask *, const simjit::jit::Bitmask *,
+                                   const simjit::jit::Bitmask *, int64_t *, int64_t *, int64_t *, int64_t *)>
         fn{simjit_jit_context, "simjit_nullable_revenue_i64", &NullableRevenueKernel::build};
 };
 
@@ -261,9 +256,8 @@ struct Q19MaskKernel {
         builder.sum_if(revenue, pred, revenue_sum);
     }
 
-    static inline TsjitKernel<simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>,
-                              simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>, simjit::jit::InputArr<I64>,
-                              simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>>
+    static inline TsjitKernel<void(const int64_t *, const int64_t *, const int64_t *, const int64_t *, const int64_t *,
+                                   const int64_t *, int64_t *, int64_t *)>
         fn{simjit_jit_context, "simjit_q19_mask_i64", &Q19MaskKernel::build};
 };
 
@@ -305,39 +299,32 @@ static void BuildSalesBody(simjit::FunctionBuilder &builder, simjit::Value quant
 }
 
 template <class Q, class D>
-using SalesFlatNNKernel =
-    TsjitKernel<Q, simjit::jit::InputArr<I64>, D, simjit::jit::InputArr<I8>, simjit::jit::InputArr<I8>,
-                simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>,
-                simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>>;
+using SalesFlatNNSig = void(Q, const int64_t *, D, const int8_t *, const int8_t *, int64_t *, int64_t *, int64_t *,
+                            int64_t *, int64_t *);
+template <class Q, class D> using SalesFlatNNKernel = TsjitKernel<SalesFlatNNSig<Q, D>>;
 template <class Q, class D>
-using SalesFlatNullableKernel =
-    TsjitKernel<Q, simjit::jit::InputArr<I64>, simjit::jit::InputArr<I1>, D, simjit::jit::InputArr<I8>,
-                simjit::jit::InputArr<I8>, simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>,
-                simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>>;
+using SalesFlatNullableSig = void(Q, const int64_t *, const simjit::jit::Bitmask *, D, const int8_t *, const int8_t *,
+                                  int64_t *, int64_t *, int64_t *, int64_t *, int64_t *);
+template <class Q, class D> using SalesFlatNullableKernel = TsjitKernel<SalesFlatNullableSig<Q, D>>;
 template <class Q, class D>
-using SalesGatherNNKernel =
-    TsjitKernel<Q, simjit::jit::InputArr<I64>, D, simjit::jit::InputArr<I8>, simjit::jit::InputArr<I32>,
-                simjit::jit::InputArr<I8>, simjit::jit::InputArr<I32>, simjit::jit::OutputScalar<I64>,
-                simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>,
-                simjit::jit::OutputScalar<I64>>;
+using SalesGatherNNSig = void(Q, const int64_t *, D, const int8_t *, const int32_t *, const int8_t *, const int32_t *,
+                              int64_t *, int64_t *, int64_t *, int64_t *, int64_t *);
+template <class Q, class D> using SalesGatherNNKernel = TsjitKernel<SalesGatherNNSig<Q, D>>;
 template <class Q, class D>
-using SalesGatherNullableKernel =
-    TsjitKernel<Q, simjit::jit::InputArr<I64>, simjit::jit::InputArr<I1>, D, simjit::jit::InputArr<I8>,
-                simjit::jit::InputArr<I32>, simjit::jit::InputArr<I8>, simjit::jit::InputArr<I32>,
-                simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>,
-                simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>>;
+using SalesGatherNullableSig = void(Q, const int64_t *, const simjit::jit::Bitmask *, D, const int8_t *,
+                                    const int32_t *, const int8_t *, const int32_t *, int64_t *, int64_t *, int64_t *,
+                                    int64_t *, int64_t *);
+template <class Q, class D> using SalesGatherNullableKernel = TsjitKernel<SalesGatherNullableSig<Q, D>>;
 template <class Q, class D>
-using SalesSpecNNKernel =
-    TsjitKernel<Q, simjit::jit::InputArr<I64>, D, simjit::jit::InputArr<I32>, simjit::jit::InputArr<I32>,
-                simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>,
-                simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>>;
+using SalesSpecNNSig = void(Q, const int64_t *, D, const int32_t *, const int32_t *, int64_t *, int64_t *, int64_t *,
+                            int64_t *, int64_t *);
+template <class Q, class D> using SalesSpecNNKernel = TsjitKernel<SalesSpecNNSig<Q, D>>;
 template <class Q, class D>
-using SalesSpecNullableKernel =
-    TsjitKernel<Q, simjit::jit::InputArr<I64>, simjit::jit::InputArr<I1>, D, simjit::jit::InputArr<I32>,
-                simjit::jit::InputArr<I32>, simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>,
-                simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>, simjit::jit::OutputScalar<I64>>;
+using SalesSpecNullableSig = void(Q, const int64_t *, const simjit::jit::Bitmask *, D, const int32_t *, const int32_t *,
+                                  int64_t *, int64_t *, int64_t *, int64_t *, int64_t *);
+template <class Q, class D> using SalesSpecNullableKernel = TsjitKernel<SalesSpecNullableSig<Q, D>>;
 
-#define BUILD_SALES_FLAT_NN(NAME, QWRAP, DWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)              \
+#define BUILD_SALES_FLAT_NN(NAME, QWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)                     \
     struct NAME {                                                                                                   \
         static void build(simjit::FunctionBuilder &builder) {                                                       \
             auto quantity = builder.input_arg(QDTYPE);                                                              \
@@ -348,26 +335,26 @@ using SalesSpecNullableKernel =
             BuildSalesBody(builder, quantity, price, simjit::MaybePredicate(nullptr), false, discount, return_flag, \
                            channel);                                                                                \
         }                                                                                                           \
-        static inline SalesFlatNNKernel<QWRAP, DWRAP<DTYPE>> fn{                                                    \
+        static inline SalesFlatNNKernel<QWRAP, const typename simjit::ScalarDataTypeMap<DTYPE>::type *> fn{         \
             simjit_jit_context, SalesKernelName(NUMNAME, false, CONST_DISCOUNT, "flat"), &NAME::build};             \
     };
 
-#define BUILD_SALES_FLAT_NULLABLE(NAME, QWRAP, DWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT) \
-    struct NAME {                                                                                            \
-        static void build(simjit::FunctionBuilder &builder) {                                                \
-            auto quantity = builder.input_arg(QDTYPE);                                                       \
-            auto price = builder.input_arg(I64);                                                             \
-            auto price_valid = builder.input_predicate_arg();                                                \
-            auto discount = builder.DISCOUNT_LOAD(DTYPE);                                                    \
-            auto return_flag = builder.input_arg(I8);                                                        \
-            auto channel = builder.input_arg(I8);                                                            \
-            BuildSalesBody(builder, quantity, price, price_valid, true, discount, return_flag, channel);     \
-        }                                                                                                    \
-        static inline SalesFlatNullableKernel<QWRAP, DWRAP<DTYPE>> fn{                                       \
-            simjit_jit_context, SalesKernelName(NUMNAME, true, CONST_DISCOUNT, "flat"), &NAME::build};       \
+#define BUILD_SALES_FLAT_NULLABLE(NAME, QWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)             \
+    struct NAME {                                                                                                 \
+        static void build(simjit::FunctionBuilder &builder) {                                                     \
+            auto quantity = builder.input_arg(QDTYPE);                                                            \
+            auto price = builder.input_arg(I64);                                                                  \
+            auto price_valid = builder.input_predicate_arg();                                                     \
+            auto discount = builder.DISCOUNT_LOAD(DTYPE);                                                         \
+            auto return_flag = builder.input_arg(I8);                                                             \
+            auto channel = builder.input_arg(I8);                                                                 \
+            BuildSalesBody(builder, quantity, price, price_valid, true, discount, return_flag, channel);          \
+        }                                                                                                         \
+        static inline SalesFlatNullableKernel<QWRAP, const typename simjit::ScalarDataTypeMap<DTYPE>::type *> fn{ \
+            simjit_jit_context, SalesKernelName(NUMNAME, true, CONST_DISCOUNT, "flat"), &NAME::build};            \
     };
 
-#define BUILD_SALES_GATHER_NN(NAME, QWRAP, DWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)            \
+#define BUILD_SALES_GATHER_NN(NAME, QWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)                   \
     struct NAME {                                                                                                   \
         static void build(simjit::FunctionBuilder &builder) {                                                       \
             auto quantity = builder.input_arg(QDTYPE);                                                              \
@@ -382,30 +369,30 @@ using SalesSpecNullableKernel =
             BuildSalesBody(builder, quantity, price, simjit::MaybePredicate(nullptr), false, discount, return_flag, \
                            channel);                                                                                \
         }                                                                                                           \
-        static inline SalesGatherNNKernel<QWRAP, DWRAP<DTYPE>> fn{                                                  \
+        static inline SalesGatherNNKernel<QWRAP, const typename simjit::ScalarDataTypeMap<DTYPE>::type *> fn{       \
             simjit_jit_context, SalesKernelName(NUMNAME, false, CONST_DISCOUNT, "dict_gather"), &NAME::build};      \
     };
 
-#define BUILD_SALES_GATHER_NULLABLE(NAME, QWRAP, DWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT) \
-    struct NAME {                                                                                              \
-        static void build(simjit::FunctionBuilder &builder) {                                                  \
-            auto quantity = builder.input_arg(QDTYPE);                                                         \
-            auto price = builder.input_arg(I64);                                                               \
-            auto price_valid = builder.input_predicate_arg();                                                  \
-            auto discount = builder.DISCOUNT_LOAD(DTYPE);                                                      \
-            auto return_child = builder.arg(I8);                                                               \
-            auto return_idx = builder.input_arg(I32);                                                          \
-            auto channel_child = builder.arg(I8);                                                              \
-            auto channel_idx = builder.input_arg(I32);                                                         \
-            auto return_flag = builder.gather(return_idx, return_child);                                       \
-            auto channel = builder.gather(channel_idx, channel_child);                                         \
-            BuildSalesBody(builder, quantity, price, price_valid, true, discount, return_flag, channel);       \
-        }                                                                                                      \
-        static inline SalesGatherNullableKernel<QWRAP, DWRAP<DTYPE>> fn{                                       \
-            simjit_jit_context, SalesKernelName(NUMNAME, true, CONST_DISCOUNT, "dict_gather"), &NAME::build};  \
+#define BUILD_SALES_GATHER_NULLABLE(NAME, QWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)             \
+    struct NAME {                                                                                                   \
+        static void build(simjit::FunctionBuilder &builder) {                                                       \
+            auto quantity = builder.input_arg(QDTYPE);                                                              \
+            auto price = builder.input_arg(I64);                                                                    \
+            auto price_valid = builder.input_predicate_arg();                                                       \
+            auto discount = builder.DISCOUNT_LOAD(DTYPE);                                                           \
+            auto return_child = builder.arg(I8);                                                                    \
+            auto return_idx = builder.input_arg(I32);                                                               \
+            auto channel_child = builder.arg(I8);                                                                   \
+            auto channel_idx = builder.input_arg(I32);                                                              \
+            auto return_flag = builder.gather(return_idx, return_child);                                            \
+            auto channel = builder.gather(channel_idx, channel_child);                                              \
+            BuildSalesBody(builder, quantity, price, price_valid, true, discount, return_flag, channel);            \
+        }                                                                                                           \
+        static inline SalesGatherNullableKernel<QWRAP, const typename simjit::ScalarDataTypeMap<DTYPE>::type *> fn{ \
+            simjit_jit_context, SalesKernelName(NUMNAME, true, CONST_DISCOUNT, "dict_gather"), &NAME::build};       \
     };
 
-#define BUILD_SALES_SPEC_NN(NAME, QWRAP, DWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)              \
+#define BUILD_SALES_SPEC_NN(NAME, QWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)                     \
     struct NAME {                                                                                                   \
         static void build(simjit::FunctionBuilder &builder) {                                                       \
             auto quantity = builder.input_arg(QDTYPE);                                                              \
@@ -416,50 +403,39 @@ using SalesSpecNullableKernel =
             BuildSalesBody(builder, quantity, price, simjit::MaybePredicate(nullptr), false, discount, return_flag, \
                            channel);                                                                                \
         }                                                                                                           \
-        static inline SalesSpecNNKernel<QWRAP, DWRAP<DTYPE>> fn{                                                    \
+        static inline SalesSpecNNKernel<QWRAP, const typename simjit::ScalarDataTypeMap<DTYPE>::type *> fn{         \
             simjit_jit_context, SalesKernelName(NUMNAME, false, CONST_DISCOUNT, "dict_spec"), &NAME::build};        \
     };
 
-#define BUILD_SALES_SPEC_NULLABLE(NAME, QWRAP, DWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT) \
-    struct NAME {                                                                                            \
-        static void build(simjit::FunctionBuilder &builder) {                                                \
-            auto quantity = builder.input_arg(QDTYPE);                                                       \
-            auto price = builder.input_arg(I64);                                                             \
-            auto price_valid = builder.input_predicate_arg();                                                \
-            auto discount = builder.DISCOUNT_LOAD(DTYPE);                                                    \
-            auto return_flag = builder.input_arg(I32);                                                       \
-            auto channel = builder.input_arg(I32);                                                           \
-            BuildSalesBody(builder, quantity, price, price_valid, true, discount, return_flag, channel);     \
-        }                                                                                                    \
-        static inline SalesSpecNullableKernel<QWRAP, DWRAP<DTYPE>> fn{                                       \
-            simjit_jit_context, SalesKernelName(NUMNAME, true, CONST_DISCOUNT, "dict_spec"), &NAME::build};  \
+#define BUILD_SALES_SPEC_NULLABLE(NAME, QWRAP, QDTYPE, DTYPE, DISCOUNT_LOAD, NUMNAME, CONST_DISCOUNT)             \
+    struct NAME {                                                                                                 \
+        static void build(simjit::FunctionBuilder &builder) {                                                     \
+            auto quantity = builder.input_arg(QDTYPE);                                                            \
+            auto price = builder.input_arg(I64);                                                                  \
+            auto price_valid = builder.input_predicate_arg();                                                     \
+            auto discount = builder.DISCOUNT_LOAD(DTYPE);                                                         \
+            auto return_flag = builder.input_arg(I32);                                                            \
+            auto channel = builder.input_arg(I32);                                                                \
+            BuildSalesBody(builder, quantity, price, price_valid, true, discount, return_flag, channel);          \
+        }                                                                                                         \
+        static inline SalesSpecNullableKernel<QWRAP, const typename simjit::ScalarDataTypeMap<DTYPE>::type *> fn{ \
+            simjit_jit_context, SalesKernelName(NUMNAME, true, CONST_DISCOUNT, "dict_spec"), &NAME::build};       \
     };
 
-#define BUILD_SALES_SET(PREFIX, QWRAP, QDTYPE, DTYPE, NUMNAME)                                                         \
-    BUILD_SALES_FLAT_NN(PREFIX##FlatColumnKernel, QWRAP, simjit::jit::InputArr, QDTYPE, DTYPE, input_arg, NUMNAME,     \
-                        false)                                                                                         \
-    BUILD_SALES_FLAT_NN(PREFIX##FlatConstKernel, QWRAP, simjit::jit::InputConst, QDTYPE, DTYPE, input_splat_arg,       \
-                        NUMNAME, true)                                                                                 \
-    BUILD_SALES_FLAT_NULLABLE(PREFIX##NullableFlatColumnKernel, QWRAP, simjit::jit::InputArr, QDTYPE, DTYPE,           \
-                              input_arg, NUMNAME, false)                                                               \
-    BUILD_SALES_FLAT_NULLABLE(PREFIX##NullableFlatConstKernel, QWRAP, simjit::jit::InputConst, QDTYPE, DTYPE,          \
-                              input_splat_arg, NUMNAME, true)                                                          \
-    BUILD_SALES_GATHER_NN(PREFIX##GatherColumnKernel, QWRAP, simjit::jit::InputArr, QDTYPE, DTYPE, input_arg, NUMNAME, \
-                          false)                                                                                       \
-    BUILD_SALES_GATHER_NN(PREFIX##GatherConstKernel, QWRAP, simjit::jit::InputConst, QDTYPE, DTYPE, input_splat_arg,   \
-                          NUMNAME, true)                                                                               \
-    BUILD_SALES_GATHER_NULLABLE(PREFIX##NullableGatherColumnKernel, QWRAP, simjit::jit::InputArr, QDTYPE, DTYPE,       \
-                                input_arg, NUMNAME, false)                                                             \
-    BUILD_SALES_GATHER_NULLABLE(PREFIX##NullableGatherConstKernel, QWRAP, simjit::jit::InputConst, QDTYPE, DTYPE,      \
-                                input_splat_arg, NUMNAME, true)                                                        \
-    BUILD_SALES_SPEC_NN(PREFIX##SpecColumnKernel, QWRAP, simjit::jit::InputArr, QDTYPE, DTYPE, input_arg, NUMNAME,     \
-                        false)                                                                                         \
-    BUILD_SALES_SPEC_NN(PREFIX##SpecConstKernel, QWRAP, simjit::jit::InputConst, QDTYPE, DTYPE, input_splat_arg,       \
-                        NUMNAME, true)                                                                                 \
-    BUILD_SALES_SPEC_NULLABLE(PREFIX##NullableSpecColumnKernel, QWRAP, simjit::jit::InputArr, QDTYPE, DTYPE,           \
-                              input_arg, NUMNAME, false)                                                               \
-    BUILD_SALES_SPEC_NULLABLE(PREFIX##NullableSpecConstKernel, QWRAP, simjit::jit::InputConst, QDTYPE, DTYPE,          \
-                              input_splat_arg, NUMNAME, true)
+#define BUILD_SALES_SET(PREFIX, QWRAP, QDTYPE, DTYPE, NUMNAME)                                                       \
+    BUILD_SALES_FLAT_NN(PREFIX##FlatColumnKernel, QWRAP, QDTYPE, DTYPE, input_arg, NUMNAME, false)                   \
+    BUILD_SALES_FLAT_NN(PREFIX##FlatConstKernel, QWRAP, QDTYPE, DTYPE, input_splat_arg, NUMNAME, true)               \
+    BUILD_SALES_FLAT_NULLABLE(PREFIX##NullableFlatColumnKernel, QWRAP, QDTYPE, DTYPE, input_arg, NUMNAME, false)     \
+    BUILD_SALES_FLAT_NULLABLE(PREFIX##NullableFlatConstKernel, QWRAP, QDTYPE, DTYPE, input_splat_arg, NUMNAME, true) \
+    BUILD_SALES_GATHER_NN(PREFIX##GatherColumnKernel, QWRAP, QDTYPE, DTYPE, input_arg, NUMNAME, false)               \
+    BUILD_SALES_GATHER_NN(PREFIX##GatherConstKernel, QWRAP, QDTYPE, DTYPE, input_splat_arg, NUMNAME, true)           \
+    BUILD_SALES_GATHER_NULLABLE(PREFIX##NullableGatherColumnKernel, QWRAP, QDTYPE, DTYPE, input_arg, NUMNAME, false) \
+    BUILD_SALES_GATHER_NULLABLE(PREFIX##NullableGatherConstKernel, QWRAP, QDTYPE, DTYPE, input_splat_arg, NUMNAME,   \
+                                true)                                                                                \
+    BUILD_SALES_SPEC_NN(PREFIX##SpecColumnKernel, QWRAP, QDTYPE, DTYPE, input_arg, NUMNAME, false)                   \
+    BUILD_SALES_SPEC_NN(PREFIX##SpecConstKernel, QWRAP, QDTYPE, DTYPE, input_splat_arg, NUMNAME, true)               \
+    BUILD_SALES_SPEC_NULLABLE(PREFIX##NullableSpecColumnKernel, QWRAP, QDTYPE, DTYPE, input_arg, NUMNAME, false)     \
+    BUILD_SALES_SPEC_NULLABLE(PREFIX##NullableSpecConstKernel, QWRAP, QDTYPE, DTYPE, input_splat_arg, NUMNAME, true)
 
 BUILD_SALES_SET(SalesWide, simjit::jit::InputArr<I64>, I64, I64, "wide_i64")
 BUILD_SALES_SET(SalesMixed, simjit::jit::InputArr<I16>, I16, I16, "mixed_narrow")

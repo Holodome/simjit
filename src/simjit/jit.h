@@ -33,24 +33,26 @@ enum class CompilePolicy : uint8_t {
 };
 
 enum class DebugStage : uint32_t {
-    HIR = 1,
-    Vectorizer = 2,
-    MIR = 4,
-    ASM = 8,
-    MachineCode = 16,
-    Serialized = 32,
+    HIR = 0x1,
+    Vectorizer = 0x2,
+    MIR = 0x4,
+    ASM = 0x8,
+    MachineCode = 0x10,
+    Serialized = 0x20,
 
     All = HIR | Vectorizer | MIR | ASM | MachineCode | Serialized,
 };
 SIMJIT_DEFINE_ENUM_FLAGS(DebugStage)
 
 enum class JitArgumentRole : uint8_t {
-    InputArray,
-    InputConstant,
-    OutputArray,
-    OutputScalar,
-    OutputSafetyCheck,
+    InputArray = 0x1,
+    InputConstant = 0x2,
+    OutputArray = 0x4,
+    OutputScalar = 0x8,
+    OutputSafetyCheck = 0x10,
+    Unrestricted = InputArray | InputConstant | OutputArray | OutputScalar | OutputSafetyCheck
 };
+SIMJIT_DEFINE_ENUM_FLAGS(JitArgumentRole)
 
 // Per-call capture parameters. When a capture is provided, the vectorization fallback reason is always recorded
 // into the produced snapshot (vectorization_exception); stages gates full stage capture and may be empty for
@@ -190,11 +192,7 @@ template <> struct ArrayTypeMap<ScalarDataType::I1> {
     using type = Bitmask;
 };
 
-template <JitArgumentRole r, typename T, ScalarDataType s> struct JitTypeWrapper {
-    constexpr static JitArgumentRole role = r;
-    constexpr static ScalarDataType scalar = s;
-    using type = T;
-};
+template <JitArgumentRole r, typename T, ScalarDataType s> struct JitTypeWrapper {};
 
 template <ScalarDataType s>
 using InputArr = JitTypeWrapper<JitArgumentRole::InputArray, const typename ArrayTypeMap<s>::type *, s>;
@@ -207,16 +205,90 @@ using OutputScalar = JitTypeWrapper<JitArgumentRole::OutputScalar, typename Scal
 template <ScalarDataType s>
 using OutputSafetyCheck = JitTypeWrapper<JitArgumentRole::OutputSafetyCheck, typename ScalarDataTypeMap<s>::type *, s>;
 
+template <typename P> struct KernelParamTraits {
+    static_assert(sizeof(P *) == 0,
+                  "kernel parameter must be const T*/T* for a scalar T (scalars are passed by pointer, never by "
+                  "value), or a jit type wrapper");
+};
+
+#define SIMJIT_KERNEL_PARAM(_scalar, _cpp)                                                                             \
+    template <> struct KernelParamTraits<const _cpp *> {                                                               \
+        static constexpr ScalarDataType dtype = ScalarDataType::_scalar;                                               \
+        static constexpr JitArgumentRole allowed_roles = JitArgumentRole::InputArray | JitArgumentRole::InputConstant; \
+        using abi = const _cpp *;                                                                                      \
+    };                                                                                                                 \
+    template <> struct KernelParamTraits<_cpp *> {                                                                     \
+        static constexpr ScalarDataType dtype = ScalarDataType::_scalar;                                               \
+        static constexpr JitArgumentRole allowed_roles =                                                               \
+            JitArgumentRole::Unrestricted & ~JitArgumentRole::OutputSafetyCheck;                                       \
+        using abi = _cpp *;                                                                                            \
+    };
+
+SIMJIT_KERNEL_PARAM(I8, int8_t)
+SIMJIT_KERNEL_PARAM(I16, int16_t)
+SIMJIT_KERNEL_PARAM(I32, int32_t)
+SIMJIT_KERNEL_PARAM(I64, int64_t)
+SIMJIT_KERNEL_PARAM(F32, float)
+SIMJIT_KERNEL_PARAM(F64, double)
+SIMJIT_KERNEL_PARAM(I128, __int128_t)
+#undef SIMJIT_KERNEL_PARAM
+
+template <> struct KernelParamTraits<bool *> {
+    static constexpr ScalarDataType dtype = ScalarDataType::I8;
+    static constexpr JitArgumentRole allowed_roles = JitArgumentRole::Unrestricted;
+    using abi = bool *;
+};
+
+template <> struct KernelParamTraits<const Bitmask *> {
+    static constexpr ScalarDataType dtype = ScalarDataType::I1;
+    static constexpr JitArgumentRole allowed_roles = JitArgumentRole::InputArray;
+    using abi = const Bitmask *;
+};
+template <> struct KernelParamTraits<Bitmask *> {
+    static constexpr ScalarDataType dtype = ScalarDataType::I1;
+    static constexpr JitArgumentRole allowed_roles = JitArgumentRole::InputArray | JitArgumentRole::OutputArray;
+    using abi = Bitmask *;
+};
+
+template <JitArgumentRole r, typename T, ScalarDataType s> struct KernelParamTraits<JitTypeWrapper<r, T, s>> {
+    static constexpr ScalarDataType dtype = s;
+    static constexpr JitArgumentRole allowed_roles = r;
+    using abi = T;
+};
+
+template <typename Sig> struct KernelSignature {
+    static_assert(sizeof(Sig *) == 0,
+                  "kernel signature must be a void function type over raw scalar pointers and/or jit type wrappers");
+};
+
+template <typename... Args> struct KernelSignature<void(Args...)> {
+    static_assert(sizeof...(Args) != 0, "kernel signature needs at least one parameter");
+
+    using Abi = void(size_t, typename KernelParamTraits<Args>::abi...);
+    using FnPtr = Abi *;
+
+    static CallerInfo caller_info() {
+        static constexpr ScalarDataType types[] = {KernelParamTraits<Args>::dtype...};
+        static constexpr JitArgumentRole role_masks[] = {KernelParamTraits<Args>::allowed_roles...};
+        return CallerInfo{types, role_masks, sizeof...(Args)};
+    }
+};
+
 void call_fn_ptr(void *fn, size_t n, nonstd::span<void *> args);
 
-template <typename... Types> struct FunctionHolder {
-    using FnPtr = void (*)(size_t, Types...);
+template <typename Sig> struct FunctionHolder {
+    static_assert(sizeof(Sig *) == 0,
+                  "FunctionHolder must be instantiated with a void function type over raw scalar pointers and/or jit "
+                  "type wrappers");
+};
+
+template <typename... Args> struct FunctionHolder<void(Args...)> {
+    using FnPtr = typename KernelSignature<void(Args...)>::FnPtr;
 
     FunctionHolder() = delete;
     explicit FunctionHolder(FnPtr x) : fn(x) {}
 
-    // Thin typed wrapper over a JIT function pointer owned by JitContext.
-    void operator()(size_t n, Types... args) {
+    void operator()(size_t n, typename KernelParamTraits<Args>::abi... args) {
         SIMJIT_ASSERT(fn != nullptr);
         fn(n, args...);
     }
@@ -224,46 +296,38 @@ template <typename... Types> struct FunctionHolder {
     FnPtr fn = nullptr;
 };
 
-template <typename... Args> inline CallerInfo vectorized_caller_info() {
-    static constexpr ScalarDataType mapped_types[] = {Args::scalar...};
-    static constexpr JitArgumentRole roles[] = {Args::role...};
-    return CallerInfo{mapped_types, roles, sizeof...(Args)};
-}
-
-template <typename... Args, typename BuildFn>
-inline FunctionHolder<typename Args::type...>
-vectorized_function(JitContext &ctx, std::string_view identifier, BuildFn build_fn,
-                    const DebugCapture *capture = nullptr, DebugSnapshot *captured = nullptr) {
-    CallerInfo caller = vectorized_caller_info<Args...>();
-    auto result = ctx.compile_function(identifier, build_fn, &caller, capture, captured);
-    if (!result) { throw SimjitException(result.error().info); }
-    using Holder = FunctionHolder<typename Args::type...>;
-    return Holder{(typename Holder::FnPtr)result->fn};
-}
-
-template <typename... Args>
-inline std::optional<FunctionHolder<typename Args::type...>> find_vectorized_function(JitContext &ctx,
-                                                                                      std::string_view identifier) {
-    CallerInfo caller = vectorized_caller_info<Args...>();
-    void *fn = ctx.find_cached_function(identifier, &caller);
-    if (fn == nullptr) return {};
-    using Holder = FunctionHolder<typename Args::type...>;
-    return Holder{(typename Holder::FnPtr)fn};
-}
-
 #define SIMJIT_STRINGIFY(x) #x
 #define SIMJIT_TOSTRING(x) SIMJIT_STRINGIFY(x)
 #define SIMJIT_UNIQUE_FUNCTION_IDENTIFIER __FILE__ ":" SIMJIT_TOSTRING(__LINE__) ":" SIMJIT_TOSTRING(__COUNTER__)
 
-template <typename... Args, typename BuildFn>
-inline simjit::nonstd::expected<FunctionHolder<typename Args::type...>, FailedCompile>
+template <typename Sig, typename BuildFn>
+inline FunctionHolder<Sig> vectorized_function(JitContext &ctx, std::string_view identifier, BuildFn build_fn,
+                                               const DebugCapture *capture = nullptr,
+                                               DebugSnapshot *captured = nullptr) {
+    CallerInfo caller = KernelSignature<Sig>::caller_info();
+    auto result = ctx.compile_function(identifier, build_fn, &caller, capture, captured);
+    if (!result) { throw SimjitException(result.error().info); }
+    return FunctionHolder<Sig>{reinterpret_cast<typename FunctionHolder<Sig>::FnPtr>(result->fn)};
+}
+
+template <typename Sig>
+inline std::optional<FunctionHolder<Sig>> find_vectorized_function(JitContext &ctx, std::string_view identifier) {
+    CallerInfo caller = KernelSignature<Sig>::caller_info();
+    void *fn = ctx.find_cached_function(identifier, &caller);
+    if (fn == nullptr) { return std::nullopt; }
+    using Holder = FunctionHolder<Sig>;
+    return Holder{reinterpret_cast<typename Holder::FnPtr>(fn)};
+}
+
+template <typename Sig, typename BuildFn>
+inline nonstd::expected<FunctionHolder<Sig>, FailedCompile>
 try_vectorized_function(JitContext &ctx, std::string_view identifier, BuildFn build_fn,
                         const DebugCapture *capture = nullptr, DebugSnapshot *captured = nullptr) {
-    CallerInfo caller = vectorized_caller_info<Args...>();
+    CallerInfo caller = KernelSignature<Sig>::caller_info();
     auto result = ctx.compile_function(identifier, build_fn, &caller, capture, captured);
-    if (!result) { return simjit::nonstd::unexpected<FailedCompile>(std::move(result).error()); }
-    using Holder = FunctionHolder<typename Args::type...>;
-    return Holder{(typename Holder::FnPtr)result->fn};
+    if (!result) { return nonstd::unexpected<FailedCompile>(std::move(result).error()); }
+    using Holder = FunctionHolder<Sig>;
+    return Holder{reinterpret_cast<typename Holder::FnPtr>(result->fn)};
 }
 
 } // namespace jit

@@ -64,7 +64,7 @@ struct Fixtures {
     std::unordered_map<std::string_view, void *, StringViewHash> cache;
 
     tsjit::TsjitContext ts_ctx{tsjit::TsjitContext::EagerInit{}};
-    tsjit::SimjitFunction<InputArr<I32>, OutputArr<I32>> ts_func{ts_ctx, kTsKey, bench_build_add};
+    tsjit::SimjitFunction<void(InputArr<I32>, OutputArr<I32>)> ts_func{ts_ctx, kTsKey, bench_build_add};
 
     Fixtures() {
         auto start = std::chrono::steady_clock::now();
@@ -113,7 +113,7 @@ BENCHMARK(BM_RawPointer);
 
 void BM_FunctionHolder(benchmark::State &state) {
     auto &f = Fixtures::get();
-    jit::FunctionHolder<const int32_t *, int32_t *> holder{f.fn};
+    jit::FunctionHolder<void(const int32_t *, int32_t *)> holder{f.fn};
     for (auto _ : state) {
         int32_t out = 0;
         holder(1, f.in_buf, &out);
@@ -221,8 +221,8 @@ BENCHMARK(BM_TsSimjitFunction);
 
 void BM_TsEagerFunction(benchmark::State &state) {
     auto &f = Fixtures::get();
-    auto eager = tsjit::vectorized_function<InputArr<I32>, OutputArr<I32>>(f.ts_ctx, "dispatch-bench-add-tsjit-eager",
-                                                                           bench_build_add);
+    auto eager = tsjit::vectorized_function<void(InputArr<I32>, OutputArr<I32>)>(
+        f.ts_ctx, "dispatch-bench-add-tsjit-eager", bench_build_add);
     for (auto _ : state) {
         int32_t out = 0;
         eager(1, f.in_buf, &out);

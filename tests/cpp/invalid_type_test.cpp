@@ -222,6 +222,8 @@ static void add_gather_scatter_tests(std::vector<Test> &tests) {
             });
         }
     }
+
+    add_invalid(tests, [](FunctionBuilder &b) { b.output_arg(b.gather(b.input_arg(I32), b.arg(I1))); });
 }
 
 static void add_aggregate_tests(std::vector<Test> &tests) {

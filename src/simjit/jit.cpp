@@ -134,6 +134,20 @@ static const char *show_jit_argument_role(JitArgumentRole role) {
     SIMJIT_UNREACHABLE();
 }
 
+static std::string show_jit_argument_role_mask(JitArgumentRole mask) {
+    constexpr JitArgumentRole roles[] = {JitArgumentRole::InputArray, JitArgumentRole::InputConstant,
+                                         JitArgumentRole::OutputArray, JitArgumentRole::OutputScalar,
+                                         JitArgumentRole::OutputSafetyCheck};
+    std::string result;
+    for (JitArgumentRole role : roles) {
+        if ((mask & role) == role) {
+            if (!result.empty()) { result += " | "; }
+            result += show_jit_argument_role(role);
+        }
+    }
+    return result;
+}
+
 static JitArgumentRole derived_jit_argument_role(const hir::ArgumentUsage &usage) {
     if (bool(usage & hir::ArgumentUsage::SafetyCheck)) { return JitArgumentRole::OutputSafetyCheck; }
     if (bool(usage & hir::ArgumentUsage::AggregateWrite)) { return JitArgumentRole::OutputScalar; }
@@ -173,10 +187,11 @@ static void typecheck_function(std::string_view identifier, size_t decl_count, c
     for (size_t i = 0; i < decl_count; ++i) {
         const ArgumentDecl &arg = decls[i];
         JitArgumentRole actual_role = derived_jit_argument_role(usages[i]);
-        if (caller->expected_roles[i] != actual_role) {
-            jit_failure(ErrorSubKind::ArgumentMismatch, "[%.*s] Argument [%zu] role mismatch: expected %s, got %s",
-                        (int)identifier.length(), identifier.data(), i,
-                        show_jit_argument_role(caller->expected_roles[i]), show_jit_argument_role(actual_role));
+        if ((caller->expected_roles[i] & actual_role) != actual_role) {
+            jit_failure(ErrorSubKind::ArgumentMismatch,
+                        "[%.*s] Argument [%zu] role mismatch: expected one of {%s}, got %s", (int)identifier.length(),
+                        identifier.data(), i, show_jit_argument_role_mask(caller->expected_roles[i]).c_str(),
+                        show_jit_argument_role(actual_role));
         }
         if (caller->expected_types[i] != arg.dtype) {
             jit_failure(ErrorSubKind::ArgumentMismatch, "[%.*s] Argument [%zu] type mismatch: expected %s, got %s",
