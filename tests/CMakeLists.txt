@@ -20,6 +20,17 @@ simjit_apply_warnings(integration_test)
 simjit_apply_lto(integration_test)
 simjit_apply_sanitizers(integration_test)
 
+add_executable(experimental_api cpp/experimental_api.cpp)
+target_link_libraries(experimental_api PRIVATE simjit)
+target_compile_features(experimental_api PRIVATE cxx_std_20)
+set_target_properties(experimental_api PROPERTIES
+  CXX_STANDARD_REQUIRED ON
+  CXX_EXTENSIONS OFF
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+simjit_apply_warnings(experimental_api)
+simjit_apply_lto(experimental_api)
+simjit_apply_sanitizers(experimental_api)
+
 set(LOCAL_RUNNER_MISSING_DEPENDENCIES)
 if(NOT SIMJIT_ENABLE_LLVM)
   list(APPEND LOCAL_RUNNER_MISSING_DEPENDENCIES "LLVM backend (SIMJIT_ENABLE_LLVM=OFF)")

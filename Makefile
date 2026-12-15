@@ -231,6 +231,11 @@ local-runner:
 	$(MAKE) --no-print-directory compile-commands
 	cmake --build "$(DEBUG_BUILD_DIR)" --target local_runner --parallel $(WORKERS)
 
+experimental-api:
+	cmake -S "$(ROOT)" --preset debug $(ALL_FLAGS)
+	$(MAKE) --no-print-directory compile-commands
+	cmake --build "$(DEBUG_BUILD_DIR)" --target experimental_api --parallel $(WORKERS)
+
 dump-tests-json: test
 	mkdir -p "$(TEST_DUMP_DIR)"
 	"$(DEBUG_BUILD_DIR)/test" --suite=all --arch=native --mode=all --dump-json "$(TEST_DUMP_DIR)/tests.jsonl"
