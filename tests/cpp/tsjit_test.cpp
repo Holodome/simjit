@@ -92,10 +92,15 @@ static void tsjit_coord_build_always_fail(FunctionBuilder &) {
     throw std::runtime_error("builder exploded");
 }
 
-SIMJIT_TS_FUNCTION(tsjit_macro_sum, "tsjit-macro-sum", (void(size_t, InputArr<I32>, OutputScalar<I32>))) {
-    Value src = b.input_arg(I32);
-    b.sum(src, b.arg(I32));
-}
+struct TsjitMacroSumKernel {
+    static void build(FunctionBuilder &b) {
+        Value src = b.input_arg(I32);
+        b.sum(src, b.arg(I32));
+    }
+    static inline tsjit::SimjitFunction<void(size_t, const int32_t *, int32_t *)> fn{tsjit::context(),
+                                                                                     "tsjit-macro-sum",
+                                                                                     &TsjitMacroSumKernel::build};
+};
 
 static void tsjit_macro_static_object() {
     tsjit::TsjitContext &ctx = tsjit::context();
@@ -105,14 +110,14 @@ static void tsjit_macro_static_object() {
     std::vector<int32_t> input(kTsjitInputSize);
     tsjit_fill_input(input);
     int32_t output = 0;
-    tsjit_macro_sum(input.size(), input.data(), &output);
+    TsjitMacroSumKernel::fn(input.size(), input.data(), &output);
     require_tsjit(output == kTsjitSumResult, "macro static first call");
 
     size_t successes_after_first = ctx.statistics().compilation_successes;
     require_tsjit(successes_after_first == successes_before + 1, "macro static compiled once");
 
     output = 0;
-    tsjit_macro_sum(input.size(), input.data(), &output);
+    TsjitMacroSumKernel::fn(input.size(), input.data(), &output);
     require_tsjit(output == kTsjitSumResult, "macro static second call");
     require_tsjit(ctx.statistics().compilation_successes == successes_after_first, "macro static cache hit");
 }

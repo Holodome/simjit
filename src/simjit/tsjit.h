@@ -147,20 +147,5 @@ std::optional<jit::FunctionHolder<Sig>> find_vectorized_function(TsjitContext &c
     return jit::FunctionHolder<Sig>{reinterpret_cast<typename jit::FunctionHolder<Sig>::FnPtr>(fn)};
 }
 
-#define SIMJIT_TS_CONCAT_INNER(a, b) a##b
-#define SIMJIT_TS_CONCAT(a, b) SIMJIT_TS_CONCAT_INNER(a, b)
-#define SIMJIT_TS_UNPAREN_INNER(...) __VA_ARGS__
-#define SIMJIT_TS_UNPAREN(args) SIMJIT_TS_UNPAREN_INNER args
-
-#define SIMJIT_TS_FUNCTION(name, identifier, args) SIMJIT_TS_FUNCTION_IMPL(name, identifier, SIMJIT_TS_UNPAREN(args))
-
-#define SIMJIT_TS_FUNCTION_IMPL(name, identifier, ...)                                                        \
-    struct SIMJIT_TS_CONCAT(name, _tsjit_builder) {                                                           \
-        static void build(FunctionBuilder &b);                                                                \
-    };                                                                                                        \
-    inline ::simjit::tsjit::SimjitFunction<__VA_ARGS__> name(::simjit::tsjit::context(), identifier,          \
-                                                             &SIMJIT_TS_CONCAT(name, _tsjit_builder)::build); \
-    void SIMJIT_TS_CONCAT(name, _tsjit_builder)::build(FunctionBuilder &b)
-
 } // namespace tsjit
 } // namespace simjit
