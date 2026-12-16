@@ -1242,7 +1242,6 @@ struct MirConstructState {
     }
 #endif
 
-    // FIXME: This takes surprisingly large time. See if we can do it on our own without separate step.
     void loop_invariant_code_motion() {
         auto move_const = [&](Step *x) {
             if ((x->is(StepKind::Const) && !x->dtype.is_scalar()) || x->is(StepKind::LoadSplat) ||

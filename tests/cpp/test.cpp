@@ -89,6 +89,7 @@ struct TestRunConfig {
     bool validate_serialization = false;
     bool dump_json = false;
     std::string json_path = "tests.jsonl";
+    bool no_timing = false;
     bool log_failures = false;
     bool arena_stats = false;
     std::set<LogStage> log_stages;
@@ -900,6 +901,7 @@ static void print_usage(FILE *out) {
                  "  --validate-serialization\n"
                  "                         Run serialize/deserialize/lower checks without JSON dump\n"
                  "  --dump-json <path>     Write JSONL dump to the given path\n"
+                 "  --no-timing            Write zero timing fields into the JSONL dump\n"
                  "  --arena-stats          Print per-test arena used/reserved min, max, and average\n"
                  "\n"
                  "Logging:\n"
@@ -1031,6 +1033,8 @@ static TestRunConfig parse_config(int argc, char **argv) {
         } else if (arg == "--dump-json") {
             config.dump_json = true;
             config.json_path = std::string(require_value("--dump-json"));
+        } else if (arg == "--no-timing") {
+            config.no_timing = true;
         } else if (arg == "--arena-stats") {
             if (inline_value.has_value()) { throw UsageError("unexpected value for --arena-stats"); }
             config.arena_stats = true;
@@ -1239,7 +1243,7 @@ static void append_codes_json(const mir::Function *func, std::vector<std::string
 static std::string build_test_json(const RegisteredTest &descriptor, const hir::Function *hir, std::string_view hir_str,
                                    std::string_view mir_str, std::string_view serialized_str, TestVariant variant,
                                    ExpectedOutcome expected, const PipelineTiming &pipeline_timing, double asmjit_time,
-                                   double llvm_time, std::vector<std::string> &codes, int iteration,
+                                   double llvm_time, bool no_timing, std::vector<std::string> &codes, int iteration,
                                    int total_iterations) {
     std::string obj = "{";
     obj += std::format("\"n\": {}", descriptor.transient_number);
@@ -1271,16 +1275,15 @@ static std::string build_test_json(const RegisteredTest &descriptor, const hir::
     obj += std::format("\"mir\": \"{}\"", escape_json(mir_str));
     obj += ",";
     obj += std::format("\"serialized\": \"{}\"", escape_json(serialized_str));
+    obj += std::format("\"hir_time\": {}", no_timing ? 0.0 : pipeline_timing.hir_us);
     obj += ",";
-    obj += std::format("\"hir_time\": {}", pipeline_timing.hir_us);
+    obj += std::format("\"vectorizer_time\": {}", no_timing ? 0.0 : pipeline_timing.vectorizer_us);
     obj += ",";
-    obj += std::format("\"vectorizer_time\": {}", pipeline_timing.vectorizer_us);
+    obj += std::format("\"mir_time\": {}", no_timing ? 0.0 : pipeline_timing.mir_us);
     obj += ",";
-    obj += std::format("\"mir_time\": {}", pipeline_timing.mir_us);
+    obj += std::format("\"asmjit_time\": {}", no_timing ? 0.0 : asmjit_time);
     obj += ",";
-    obj += std::format("\"asmjit_time\": {}", asmjit_time);
-    obj += ",";
-    obj += std::format("\"llvm_time\": {}", llvm_time);
+    obj += std::format("\"llvm_time\": {}", no_timing ? 0.0 : llvm_time);
     obj += ",";
     obj += "\"codes\": [";
     for (size_t i = 0; i < codes.size(); ++i) {
@@ -1493,7 +1496,8 @@ static RunResult run_test(const RegisteredTest &descriptor, const TestRunConfig 
 
             result.json =
                 build_test_json(descriptor, fn, hir_str, mir_str, serialized_str, resolution.variant, expected,
-                                pipeline_timing, asmjit_time, llvm_time, codes, iteration, config.iterations);
+                                pipeline_timing, asmjit_time, llvm_time, config.no_timing, codes, iteration,
+                                config.iterations);
         }
     } catch (const SimjitException &e) {
         has_exception = true;
