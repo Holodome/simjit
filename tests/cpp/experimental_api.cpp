@@ -61,9 +61,9 @@ static void experimental_build_add(FunctionBuilder &b) {
 
 template <typename Kernel> class ExpTsjitKernel {
 public:
-    explicit ExpTsjitKernel(TsjitContext &ctx) : ctx_(&ctx), name_(experimental_type_name<Kernel>()) {}
+    static constexpr std::string_view name = experimental_type_name<Kernel>();
 
-    const std::string &name() const { return name_; }
+    explicit ExpTsjitKernel(TsjitContext &ctx) noexcept : ctx_(&ctx) {}
 
     auto Get() {
         using Sig = typename Kernel::Sig;
@@ -78,10 +78,11 @@ private:
 
     uintptr_t compile() {
         using Sig = typename Kernel::Sig;
-        auto compiled = simjit::tsjit::try_vectorized_function<Sig>(*ctx_, name_, &Kernel::build);
+        auto compiled = simjit::tsjit::try_vectorized_function<Sig>(*ctx_, name, &Kernel::build);
         if (!compiled) {
             state_.store(kStateFailed, std::memory_order_release);
-            throw std::runtime_error("[" + name_ + "] failed to compile: " + simjit::jit::failure_report(compiled.error()));
+            throw std::runtime_error("[" + std::string(name) + "] failed to compile: " +
+                                     simjit::jit::failure_report(compiled.error()));
         }
         uintptr_t fn = reinterpret_cast<uintptr_t>(compiled->fn);
         state_.store(fn, std::memory_order_release);
@@ -89,11 +90,13 @@ private:
     }
 
     TsjitContext *ctx_ = nullptr;
-    std::string name_;
     std::atomic<uintptr_t> state_{0};
 };
 
 template <typename Kernel> class ExpKernel {
+    ExpKernel() = default;
+    friend Kernel;
+
 public:
     static inline ExpTsjitKernel<Kernel> fn{exp_tsjit_context};
 };
@@ -193,7 +196,7 @@ static void experimental_option_4(JitContext &) {
 
 static void experimental_option_5(JitContext &) {
     std::printf("5. duckdb-like lazy kernel, name derived from the type\n");
-    std::printf("   name = \"%s\"\n", exp_add_fn.name().c_str());
+    std::printf("   name = \"%.*s\"\n", static_cast<int>(exp_add_fn.name.size()), exp_add_fn.name.data());
     auto fn = exp_add_fn.Get();
     int32_t left[5];
     int32_t right[5];
@@ -205,8 +208,10 @@ static void experimental_option_5(JitContext &) {
 
 static void experimental_option_6(JitContext &) {
     std::printf("6. CRTP kernel, fn and name owned by the parent\n");
-    std::printf("   add name = \"%s\"\n", ExpAddCrtpKernel::fn.name().c_str());
-    std::printf("   net name = \"%s\"\n", ExpNetCrtpKernel::fn.name().c_str());
+    std::printf("   add name = \"%.*s\"\n", static_cast<int>(ExpAddCrtpKernel::fn.name.size()),
+                ExpAddCrtpKernel::fn.name.data());
+    std::printf("   net name = \"%.*s\"\n", static_cast<int>(ExpNetCrtpKernel::fn.name.size()),
+                ExpNetCrtpKernel::fn.name.data());
     int32_t left[5];
     int32_t right[5];
     int32_t out[5];
