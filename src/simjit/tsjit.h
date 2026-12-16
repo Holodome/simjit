@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -83,6 +84,15 @@ protected:
     static bool is_resolved(uintptr_t state) noexcept { return (state & ~kStateFailed) != 0; }
     uintptr_t ensure_ready(uintptr_t state, const jit::CallerInfo &caller);
 
+    template <typename Sig, typename... A>
+    void invoke(size_t n, A... args) {
+        static_assert(std::is_same_v<void(size_t, A...), typename jit::KernelSignature<Sig>::Abi>,
+                      "kernel call arguments do not match the kernel signature");
+        uintptr_t state = load_state();
+        if (!is_resolved(state)) { state = ensure_ready(state, jit::KernelSignature<Sig>::caller_info()); }
+        reinterpret_cast<typename jit::KernelSignature<Sig>::FnPtr>(state)(n, args...);
+    }
+
 private:
     void publish(uintptr_t fn) noexcept;
     [[noreturn]] void throw_sticky() const;
@@ -113,9 +123,7 @@ public:
         : SimjitFunctionBase(ctx, identifier, builder) {}
 
     void operator()(size_t n, typename jit::KernelParamTraits<Args>::abi... args) {
-        uintptr_t state = load_state();
-        if (!is_resolved(state)) { state = ensure_ready(state, Sig::caller_info()); }
-        reinterpret_cast<FnPtr>(state)(n, args...);
+        this->template invoke<void(size_t, Args...)>(n, args...);
     }
 };
 

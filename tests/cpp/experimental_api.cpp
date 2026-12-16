@@ -6,14 +6,15 @@
 #include "simjit/overloads.h"
 #include "simjit/tsjit.h"
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
+using namespace std::literals::string_view_literals;
 using simjit::FunctionBuilder;
 using simjit::jit::JitContext;
 using simjit::types::I32;
@@ -40,6 +41,28 @@ template <typename T> constexpr std::string_view experimental_type_name() {
 
 static TsjitContext exp_tsjit_context{TsjitContext::DeferredInit{}};
 
+template <typename Kernel> class ExpTsjitKernel : simjit::tsjit::SimjitFunctionBase {
+    explicit ExpTsjitKernel(TsjitContext &ctx) noexcept : simjit::tsjit::SimjitFunctionBase{ctx, name, &Kernel::build} {}
+    friend Kernel;
+    template <typename K> friend class ExpKernel;
+
+public:
+    static constexpr std::string_view name = experimental_type_name<Kernel>();
+
+    template <typename... A>
+    void operator()(size_t n, A... args) {
+        this->template invoke<typename Kernel::Sig>(n, args...);
+    }
+};
+
+template <typename Kernel> class ExpKernel {
+    ExpKernel() = default;
+    friend Kernel;
+
+public:
+    static inline ExpTsjitKernel<Kernel> fn{exp_tsjit_context};
+};
+
 struct ExpAddKernel {
     using Sig = void(size_t, const int32_t *, const int32_t *, int32_t *);
 
@@ -48,6 +71,8 @@ struct ExpAddKernel {
         auto right = b.input_arg(I32);
         b.output_arg(left + right);
     }
+
+    static inline ExpTsjitKernel<ExpAddKernel> fn{exp_tsjit_context};
 };
 
 static_assert(experimental_type_name<ExpAddKernel>().find("ExpAddKernel") != std::string_view::npos,
@@ -58,48 +83,6 @@ static void experimental_build_add(FunctionBuilder &b) {
     auto right = b.input_arg(I32);
     b.output_arg(left + right);
 }
-
-template <typename Kernel> class ExpTsjitKernel {
-public:
-    static constexpr std::string_view name = experimental_type_name<Kernel>();
-
-    explicit ExpTsjitKernel(TsjitContext &ctx) noexcept : ctx_(&ctx) {}
-
-    auto Get() {
-        using Sig = typename Kernel::Sig;
-        using FnPtr = typename simjit::jit::KernelSignature<Sig>::FnPtr;
-        uintptr_t state = state_.load(std::memory_order_acquire);
-        if ((state & ~kStateFailed) == 0) { state = compile(); }
-        return reinterpret_cast<FnPtr>(state);
-    }
-
-private:
-    static constexpr uintptr_t kStateFailed = 1;
-
-    uintptr_t compile() {
-        using Sig = typename Kernel::Sig;
-        auto compiled = simjit::tsjit::try_vectorized_function<Sig>(*ctx_, name, &Kernel::build);
-        if (!compiled) {
-            state_.store(kStateFailed, std::memory_order_release);
-            throw std::runtime_error("[" + std::string(name) + "] failed to compile: " +
-                                     simjit::jit::failure_report(compiled.error()));
-        }
-        uintptr_t fn = reinterpret_cast<uintptr_t>(compiled->fn);
-        state_.store(fn, std::memory_order_release);
-        return fn;
-    }
-
-    TsjitContext *ctx_ = nullptr;
-    std::atomic<uintptr_t> state_{0};
-};
-
-template <typename Kernel> class ExpKernel {
-    ExpKernel() = default;
-    friend Kernel;
-
-public:
-    static inline ExpTsjitKernel<Kernel> fn{exp_tsjit_context};
-};
 
 struct ExpAddCrtpKernel : ExpKernel<ExpAddCrtpKernel> {
     using Sig = void(size_t, const int32_t *, const int32_t *, int32_t *);
@@ -122,15 +105,31 @@ struct ExpNetCrtpKernel : ExpKernel<ExpNetCrtpKernel> {
     }
 };
 
-static inline ExpTsjitKernel<ExpAddKernel> exp_add_fn{exp_tsjit_context};
+static struct ExpObjectAddKernel : ExpTsjitKernel<ExpObjectAddKernel> {
+    using Sig = void(size_t, const int32_t *, const int32_t *, int32_t *);
 
-static void fill_add_inputs(int32_t *left, int32_t *right, int32_t *out) {
-    for (size_t i = 0; i < 5; ++i) {
-        left[i] = static_cast<int32_t>(i + 1);
-        right[i] = static_cast<int32_t>(10 * (i + 1));
-        out[i] = 0;
+    static void build(FunctionBuilder &b) {
+        auto left = b.input_arg(I32);
+        auto right = b.input_arg(I32);
+        b.output_arg(left + right);
     }
-}
+
+    explicit ExpObjectAddKernel(TsjitContext &ctx) noexcept : ExpTsjitKernel{ctx} {}
+} exp_object_add{exp_tsjit_context};
+
+struct ExpDuckdbAddKernel {
+    static void build(FunctionBuilder &b) {
+        auto left = b.input_arg(I32);
+        auto right = b.input_arg(I32);
+        b.output_arg(left + right);
+    }
+
+    static inline simjit::tsjit::SimjitFunction<void(size_t, const int32_t *, const int32_t *, int32_t *)> fn{
+        exp_tsjit_context, "exp-duckdb-add"sv, &ExpDuckdbAddKernel::build};
+};
+
+constexpr int32_t kExpAddLeft[5] = {1, 2, 3, 4, 5};
+constexpr int32_t kExpAddRight[5] = {10, 20, 30, 40, 50};
 
 static void require_add_output(const int32_t *out) {
     for (size_t i = 0; i < 5; ++i) {
@@ -143,11 +142,8 @@ static void experimental_option_1(JitContext &ctx) {
     void *raw = ctx.build_and_compile("exp-manual-add", experimental_build_add);
     require_experimental(raw != nullptr, "build_and_compile returned null");
     auto fn = reinterpret_cast<void (*)(size_t, const int32_t *, const int32_t *, int32_t *)>(raw);
-    int32_t left[5];
-    int32_t right[5];
-    int32_t out[5];
-    fill_add_inputs(left, right, out);
-    fn(5, left, right, out);
+    int32_t out[5] = {};
+    fn(5, kExpAddLeft, kExpAddRight, out);
     require_add_output(out);
     void *again = ctx.find_cached_function("exp-manual-add");
     require_experimental(again == raw, "cache hit returns the same function");
@@ -157,11 +153,8 @@ static void experimental_option_2(JitContext &ctx) {
     using Sig = void(size_t, const int32_t *, const int32_t *, int32_t *);
     std::printf("2. jit.h FunctionHolder, identifier \"exp-holder-add\"\n");
     auto held = simjit::jit::vectorized_function<Sig>(ctx, "exp-holder-add", experimental_build_add);
-    int32_t left[5];
-    int32_t right[5];
-    int32_t out[5];
-    fill_add_inputs(left, right, out);
-    held(5, left, right, out);
+    int32_t out[5] = {};
+    held(5, kExpAddLeft, kExpAddRight, out);
     require_add_output(out);
     auto found = simjit::jit::find_vectorized_function<Sig>(ctx, "exp-holder-add");
     require_experimental(found.has_value(), "find_vectorized_function missed");
@@ -173,11 +166,8 @@ static void experimental_option_3(JitContext &) {
     auto outcome = tctx.compile_function("exp-tsjit-manual-add", experimental_build_add);
     require_experimental(outcome.has_value(), "tsjit compile_function failed");
     auto fn = reinterpret_cast<void (*)(size_t, const int32_t *, const int32_t *, int32_t *)>(outcome->fn);
-    int32_t left[5];
-    int32_t right[5];
-    int32_t out[5];
-    fill_add_inputs(left, right, out);
-    fn(5, left, right, out);
+    int32_t out[5] = {};
+    fn(5, kExpAddLeft, kExpAddRight, out);
     require_add_output(out);
 }
 
@@ -186,23 +176,23 @@ static void experimental_option_4(JitContext &) {
     TsjitContext tctx{TsjitContext::EagerInit{}};
     SimjitFunction<void(size_t, const int32_t *, const int32_t *, int32_t *)> kernel(tctx, "exp-simjit-add",
                                                                                      experimental_build_add);
-    int32_t left[5];
-    int32_t right[5];
-    int32_t out[5];
-    fill_add_inputs(left, right, out);
-    kernel(5, left, right, out);
+    int32_t out[5] = {};
+    kernel(5, kExpAddLeft, kExpAddRight, out);
+    require_add_output(out);
+}
+
+static void experimental_option_4b(JitContext &) {
+    std::printf("4b. current duckdb style: Sig at the fn variable, hand-typed name\n");
+    int32_t out[5] = {};
+    ExpDuckdbAddKernel::fn(5, kExpAddLeft, kExpAddRight, out);
     require_add_output(out);
 }
 
 static void experimental_option_5(JitContext &) {
-    std::printf("5. duckdb-like lazy kernel, name derived from the type\n");
-    std::printf("   name = \"%.*s\"\n", static_cast<int>(exp_add_fn.name.size()), exp_add_fn.name.data());
-    auto fn = exp_add_fn.Get();
-    int32_t left[5];
-    int32_t right[5];
-    int32_t out[5];
-    fill_add_inputs(left, right, out);
-    fn(5, left, right, out);
+    std::printf("5. type-named lazy kernel: Sig in the struct, name from the type\n");
+    std::printf("   name = \"%.*s\"\n", static_cast<int>(ExpAddKernel::fn.name.size()), ExpAddKernel::fn.name.data());
+    int32_t out[5] = {};
+    ExpAddKernel::fn(5, kExpAddLeft, kExpAddRight, out);
     require_add_output(out);
 }
 
@@ -212,29 +202,36 @@ static void experimental_option_6(JitContext &) {
                 ExpAddCrtpKernel::fn.name.data());
     std::printf("   net name = \"%.*s\"\n", static_cast<int>(ExpNetCrtpKernel::fn.name.size()),
                 ExpNetCrtpKernel::fn.name.data());
-    int32_t left[5];
-    int32_t right[5];
-    int32_t out[5];
-    fill_add_inputs(left, right, out);
-    ExpAddCrtpKernel::fn.Get()(5, left, right, out);
+    int32_t out[5] = {};
+    ExpAddCrtpKernel::fn(5, kExpAddLeft, kExpAddRight, out);
     require_add_output(out);
-    int64_t price[4] = {100000, 200000, 50000, 300000};
-    int64_t discount[4] = {1000, 2500, 0, 10000};
+    constexpr int64_t price[4] = {100000, 200000, 50000, 300000};
+    constexpr int64_t discount[4] = {1000, 2500, 0, 10000};
     int64_t net[4] = {};
-    ExpNetCrtpKernel::fn.Get()(4, price, discount, net);
+    ExpNetCrtpKernel::fn(4, price, discount, net);
     require_experimental(net[0] == 90000, "net output 0");
     require_experimental(net[1] == 150000, "net output 1");
     require_experimental(net[2] == 50000, "net output 2");
     require_experimental(net[3] == 0, "net output 3");
 }
 
+static void experimental_option_5b(JitContext &) {
+    std::printf("5b. single-declaration kernel object, state in the instance\n");
+    std::printf("   name = \"%.*s\"\n", static_cast<int>(exp_object_add.name.size()), exp_object_add.name.data());
+    int32_t out[5] = {};
+    exp_object_add(5, kExpAddLeft, kExpAddRight, out);
+    require_add_output(out);
+}
+
 int main() {
     exp_tsjit_context.init();
     JitContext ctx;
     void (*sections[])(JitContext &) = {experimental_option_1, experimental_option_2, experimental_option_3,
-                                        experimental_option_4, experimental_option_5, experimental_option_6};
+                                        experimental_option_4, experimental_option_4b, experimental_option_5,
+                                        experimental_option_5b, experimental_option_6};
+    constexpr size_t kSectionCount = sizeof(sections) / sizeof(sections[0]);
     size_t failures = 0;
-    for (size_t i = 0; i < 6; ++i) {
+    for (size_t i = 0; i < kSectionCount; ++i) {
         try {
             sections[i](ctx);
         } catch (const std::exception &e) {
@@ -243,10 +240,10 @@ int main() {
         }
     }
     if (failures != 0) {
-        std::printf("%zu of 6 experimental examples failed\n", failures);
+        std::printf("%zu of %zu experimental examples failed\n", failures, kSectionCount);
         return 1;
     }
-    std::printf("All 6 experimental examples passed\n");
+    std::printf("All %zu experimental examples passed\n", kSectionCount);
     return 0;
 }
 
