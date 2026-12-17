@@ -1757,7 +1757,7 @@ int main(int argc, char **argv) {
     g_use_ansi = detect_ansi_output();
     try {
         TestRunConfig config = parse_config(argc, argv);
-        run_public_api_smoke_tests();
+        run_public_api_rt_tests();
         run_tsjit_tests();
         std::vector<RegisteredTest> all_tests = register_tests();
 
