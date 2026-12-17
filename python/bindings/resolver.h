@@ -426,12 +426,12 @@ struct DslOutput {
 
 struct DslProgram {
     sj::MemoryArena arena{};
-    sj::ArenaArray<DslNode> nodes{};
-    sj::ArenaArray<DslTypeSlot> declared_types{};
-    sj::ArenaArray<DslTypeSlot> resolved_types{};
-    sj::ArenaArray<NodeId> child_edges{};
+    std::vector<DslNode> nodes{};
+    std::vector<DslTypeSlot> declared_types{};
+    std::vector<DslTypeSlot> resolved_types{};
+    std::vector<NodeId> child_edges{};
     sj::ArenaArray<DslOutput> outputs{};
-    sj::ArenaArray<std::string_view> strings{};
+    std::vector<std::string_view> strings{};
     uint32_t node_count = 0;
     uint32_t edge_count = 0;
     uint32_t output_count = 0;
@@ -475,7 +475,7 @@ struct DslTypeEntry {
 };
 
 struct DslTypeMap {
-    sj::ArenaArray<DslTypeEntry> entries{};
+    std::vector<DslTypeEntry> entries{};
     uint32_t count = 0;
 
     static size_t hash_name(std::string_view name);

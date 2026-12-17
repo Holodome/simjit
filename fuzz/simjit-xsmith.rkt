@@ -432,7 +432,7 @@
        (define arg-id (alloc-arg dtype))
        (alloc-step (format "gather ~a ~a (arg ~a)" dtype (emit-ref idx-id) arg-id))]
       [(index-ir dtype)
-       (alloc-step (format "numeral index ~a" dtype))]
+       (alloc-step (format "numeral ~a index" dtype))]
       [(binary-ir dtype op left right)
        (define left-id (emit-expr left))
        (define right-id (emit-expr right))

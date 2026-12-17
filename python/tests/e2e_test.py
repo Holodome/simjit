@@ -588,7 +588,7 @@ def test_dsl_numeral():
     result = np.zeros(32, dtype=np.int32)
     run_ir(
         {"result": ir.BufferHandle(ty=ir.I32, buf=result)},
-        {"result": sj.numeral("index", sj.I32)},
+        {"result": sj.numeral("index", ir.I32)._expr},
         len(result),
     )
     assert_array_equal(result, np.arange(len(result), dtype=np.int32))

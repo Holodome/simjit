@@ -316,11 +316,11 @@ struct DslImportState {
 
     explicit DslImportState(size_t output_count, DslImportLimits limits = {}) {
         program.outputs = program.arena.alloc_array<DslOutput>(output_count);
-        program.nodes = program.arena.alloc_array<DslNode>(limits.node_capacity);
-        program.declared_types = program.arena.alloc_array<DslTypeSlot>(limits.node_capacity);
-        program.resolved_types = program.arena.alloc_array<DslTypeSlot>(limits.node_capacity);
-        program.child_edges = program.arena.alloc_array<NodeId>(limits.edge_capacity);
-        program.strings = program.arena.alloc_array<std::string_view>(limits.string_capacity);
+        program.nodes.resize(limits.node_capacity);
+        program.declared_types.resize(limits.node_capacity);
+        program.resolved_types.resize(limits.node_capacity);
+        program.child_edges.resize(limits.edge_capacity);
+        program.strings.resize(limits.string_capacity);
         pending_children.reserve(limits.node_capacity);
         expr_memo.reserve(limits.node_capacity);
     }
@@ -1119,12 +1119,14 @@ static sj::Arch parse_arch(std::string_view value) {
     throw py::value_error(sj::format("unknown arch %.*s", SV(value)));
 }
 
-static DslTypeMap make_dsl_type_map(sj::MemoryArena &arena, size_t capacity) {
-    return DslTypeMap{arena.alloc_array<DslTypeEntry>(capacity), 0};
+static DslTypeMap make_dsl_type_map(size_t capacity) {
+    DslTypeMap out;
+    out.entries.resize(capacity);
+    return out;
 }
 
-static DslTypeMap parse_buffer_input_type_map(const py::dict &buffers, sj::MemoryArena &arena, size_t extra_capacity) {
-    DslTypeMap out = make_dsl_type_map(arena, py::len(buffers) + extra_capacity);
+static DslTypeMap parse_buffer_input_type_map(const py::dict &buffers, size_t extra_capacity) {
+    DslTypeMap out = make_dsl_type_map(py::len(buffers) + extra_capacity);
     for (auto [k, v] : buffers) {
         std::string_view name = py_string_view(k, "buffer name");
         out.insert_or_assign(name, parse_type(v.attr("ty")));
@@ -1132,9 +1134,8 @@ static DslTypeMap parse_buffer_input_type_map(const py::dict &buffers, sj::Memor
     return out;
 }
 
-static DslTypeMap make_buffer_input_type_map(const NameMap<PyBufferHandle> &buffers, sj::MemoryArena &arena,
-                                             size_t extra_capacity) {
-    DslTypeMap out = make_dsl_type_map(arena, buffers.size() + extra_capacity);
+static DslTypeMap make_buffer_input_type_map(const NameMap<PyBufferHandle> &buffers, size_t extra_capacity) {
+    DslTypeMap out = make_dsl_type_map(buffers.size() + extra_capacity);
     buffers.for_each_entry(
         [&](const NameMapEntry<PyBufferHandle> &entry) { out.insert_or_assign(entry.name, entry.value.ty); });
     return out;
@@ -1147,9 +1148,8 @@ static bool program_has_output_name(const DslProgram &program, std::string_view 
     return false;
 }
 
-static DslTypeMap parse_buffer_output_type_map(const py::dict &buffers, const DslProgram &program,
-                                               sj::MemoryArena &arena) {
-    DslTypeMap out = make_dsl_type_map(arena, program.output_count);
+static DslTypeMap parse_buffer_output_type_map(const py::dict &buffers, const DslProgram &program) {
+    DslTypeMap out = make_dsl_type_map(program.output_count);
     for (auto [k, v] : buffers) {
         std::string_view name = py_string_view(k, "buffer name");
         if (!program_has_output_name(program, name)) { continue; }
@@ -1160,16 +1160,16 @@ static DslTypeMap parse_buffer_output_type_map(const py::dict &buffers, const Ds
 
 static DslProgram import_and_resolve_native_program(py::handle outputs, const py::dict &buffers) {
     DslProgram program = import_dsl_program(outputs);
-    resolve_native_dsl_program(program, parse_buffer_input_type_map(buffers, program.arena, program.nodes.size()),
-                               parse_buffer_output_type_map(buffers, program, program.arena));
+    resolve_native_dsl_program(program, parse_buffer_input_type_map(buffers, program.nodes.size()),
+                               parse_buffer_output_type_map(buffers, program));
     return program;
 }
 
 static DslProgram import_and_resolve_native_runtime_program(py::handle outputs,
                                                             const NameMap<PyBufferHandle> &input_buffers) {
     DslProgram program = import_dsl_program(outputs);
-    resolve_native_dsl_program(program, make_buffer_input_type_map(input_buffers, program.arena, program.nodes.size()),
-                               make_dsl_type_map(program.arena, program.output_count));
+    resolve_native_dsl_program(program, make_buffer_input_type_map(input_buffers, program.nodes.size()),
+                               make_dsl_type_map(program.output_count));
     return program;
 }
 

@@ -1031,7 +1031,7 @@ static CompileState compile_item(std::string_view input, const ParseResult &conf
     state.serialized = std::string(input);
 
     MemoryArena arena{};
-    Context opts{arena, "expr"};
+    CompilationContext opts{arena, "expr"};
     opts.arch = config.meta.target_arch;
     FunctionBuilder builder{opts};
 
@@ -1131,7 +1131,7 @@ int main(int argc, char **argv) {
 
         if (config.subcommand == "canonicalize") {
             MemoryArena arena{};
-            Context opts{arena, "expr"};
+            CompilationContext opts{arena, "expr"};
             FunctionBuilder builder{opts};
             deserialize(input, builder);
             const hir::Function *fn = builder.build();
