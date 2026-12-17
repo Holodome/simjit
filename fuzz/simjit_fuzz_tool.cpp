@@ -405,7 +405,7 @@ static StepUseInfo collect_step_use_info(hl::value step) {
     auto add_acc = [&](hl::value ref) { result.acc_refs.push_back(parse_named_ref(ref, "acc")); };
 #define bind_step(...) hl::require_match(hl::print(step).c_str(), payload, __VA_ARGS__)
 
-    if (kind == "const" || kind == "index") { return result; }
+    if (kind == "const" || kind == "numeral") { return result; }
     if (kind == "load") {
         auto [arg] = bind_step(hl::cap, hl::_);
         add_arg(arg);
@@ -567,7 +567,7 @@ static hl::value rewrite_step(hl::value step, const std::unordered_map<int, int>
         auto [arg] = bind_step(hl::cap);
         return step_form(arg_ref(arg));
     }
-    if (kind_str == "index") { return step_form(); }
+    if (kind_str == "numeral") { return step_form(); }
     if (kind_str == "gather") {
         auto [idx, arg] = bind_step(hl::cap, hl::cap);
         return step_form(step_ref(idx), arg_ref(arg));

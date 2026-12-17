@@ -1495,10 +1495,9 @@ static RunResult run_test(const RegisteredTest &descriptor, const TestRunConfig 
                 codes.push_back(make_code_obj("py", escape_json(descriptor.test->python)));
             }
 
-            result.json =
-                build_test_json(descriptor, fn, hir_str, mir_str, serialized_str, resolution.variant, expected,
-                                pipeline_timing, asmjit_time, llvm_time, config.no_timing, codes, iteration,
-                                config.iterations);
+            result.json = build_test_json(descriptor, fn, hir_str, mir_str, serialized_str, resolution.variant,
+                                          expected, pipeline_timing, asmjit_time, llvm_time, config.no_timing, codes,
+                                          iteration, config.iterations);
         }
     } catch (const SimjitException &e) {
         has_exception = true;

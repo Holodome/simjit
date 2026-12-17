@@ -377,6 +377,10 @@ enum class CmpOp : uint8_t {
     NotEqual,
 };
 
+enum class NumeralKind : uint8_t {
+    Index,
+};
+
 enum class IntCastKind : uint8_t {
     Trunc,
     Sext,
@@ -638,7 +642,8 @@ public:
     //
 
     Value permute(Value a, uint64_t permute_idxs, bool is_bit);
-    Value index(ScalarDataType dtype);
+    Value numeral(NumeralKind kind, ScalarDataType dtype);
+    Value index(ScalarDataType dtype) { return numeral(NumeralKind::Index, dtype); }
 
     //
     // High-level stuff

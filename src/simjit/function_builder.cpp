@@ -711,7 +711,7 @@ struct FunctionBuilderImpl {
         if (Step *result = select_peephole(cond, truthy, falsy)) { return result; }
         return *original;
     }
-    Step *index(ScalarDataType dtype) { return sm.index({}, dtype); }
+    Step *numeral(NumeralKind kind, ScalarDataType dtype) { return sm.numeral({kind}, dtype); }
 
     Step *byte_permute(Step *arg, uint64_t permute) {
         SIMJIT_ASSERT(arg->dtype != I1 && arg->dtype != I128);
@@ -2225,8 +2225,7 @@ void FunctionBuilder::cond_scatter(Value value, Value idx, MaybePredicate cond, 
     }
     if (idx.dtype() == I8 || idx.dtype() == I16) { idx = zext(idx, I32); }
     Step *cond_step = simplify_optional_cond(impl_->ctx, cond.step_);
-    if (cond_step != nullptr && impl_->const_false_cond(cond_step) &&
-        !impl_->subtree_has_safety_checks(value.step_)) {
+    if (cond_step != nullptr && impl_->const_false_cond(cond_step) && !impl_->subtree_has_safety_checks(value.step_)) {
         impl_->drop_root(impl_->scatter(value.step_, idx.step_, cond_step, func_arg),
                          func_arg.dtype == I8 || func_arg.dtype == I16, SpecialOp::CondScatter);
         return;
@@ -2261,8 +2260,7 @@ void FunctionBuilder::cond_store_interleave(Value even, Value odd, MaybePredicat
     }
     if (cond.is_valid() && impl_->const_false_cond(cond.step_) && !impl_->subtree_has_safety_checks(even.step_) &&
         !impl_->subtree_has_safety_checks(odd.step_)) {
-        impl_->drop_root(impl_->store_interleave(even.step_, odd.step_, cond.step_, func_arg, kind),
-                         false,
+        impl_->drop_root(impl_->store_interleave(even.step_, odd.step_, cond.step_, func_arg, kind), false,
                          func_arg.interleaved_half_dtype == I8 ? SpecialOp::SmallDeinterleave : SpecialOp::None);
         return;
     }
@@ -2977,13 +2975,16 @@ Predicate FunctionBuilder::select(Predicate cond, Predicate truthy, Predicate fa
     return Predicate{impl_->remember_expr(hash, result.step_, key)};
 }
 
-Value FunctionBuilder::index(ScalarDataType dtype) {
+Value FunctionBuilder::numeral(NumeralKind kind, ScalarDataType dtype) {
     if (!is_simple_int_dtype(dtype) && !is_float_dtype(dtype)) {
-        invalid_type("Can't have index of %s type", show_scalar_dtype(dtype));
+        invalid_type("Can't have numeral of %s type", show_scalar_dtype(dtype));
     }
-    uint64_t hash = make_hash(StepKind::Index, dtype);
-    if (auto *result = impl_->cse<StepKind::Index>(hash, dtype, [](auto &) { return true; })) { return result; }
-    Step *s = impl_->index(dtype);
+    uint64_t hash = make_hash(StepKind::Numeral, dtype, kind);
+    if (auto *result =
+            impl_->cse<StepKind::Numeral>(hash, dtype, [kind](const NumeralData &x) { return x.kind == kind; })) {
+        return result;
+    }
+    Step *s = impl_->numeral(kind, dtype);
     return impl_->remember_expr(hash, s);
 }
 

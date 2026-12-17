@@ -584,6 +584,16 @@ def test_dsl_index():
     assert_array_equal(result, np.arange(len(result), dtype=np.int32))
 
 
+def test_dsl_numeral():
+    result = np.zeros(32, dtype=np.int32)
+    run_ir(
+        {"result": ir.BufferHandle(ty=ir.I32, buf=result)},
+        {"result": sj.numeral("index", sj.I32)},
+        len(result),
+    )
+    assert_array_equal(result, np.arange(len(result), dtype=np.int32))
+
+
 def test_program_aggregates_and_count():
     value = np.array([1, 2, 3, 4, 5], dtype=np.int64)
     pred = np.array([True, False, True, False, True], dtype=np.bool_)

@@ -1804,7 +1804,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
     (acc 1 i64 (arg 1) (step 5)))
   (steps
     (step 0 const i32 "0x0")
-    (step 1 index i32)
+    (step 1 numeral i32 index)
     (step 2 cmp i1 ge (step 0) (step 1) t)
     (step 3 acc-predicate-bin i1 xor (step 2) (acc 0))
     (step 4 const i1 "0x1")

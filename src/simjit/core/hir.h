@@ -154,7 +154,9 @@ struct SelectData {
     Step *falsy{};
 };
 
-struct IndexData {};
+struct NumeralData {
+    NumeralKind kind = NumeralKind::Index;
+};
 
 struct ScatterData {
     Step *arg{};
@@ -236,7 +238,7 @@ enum class StepKind : uint8_t {
     PredicateNot,
     Select,
     FunnelShift,
-    Index,
+    Numeral,
     Permute,
     Fpclass,
 
@@ -295,7 +297,7 @@ private:
         PredicateBinaryData pb;
         AccArithBinaryData acc_ab;
         AccI128Data acc_i128;
-        IndexData index;
+        NumeralData numeral;
         AccPredicateBinData acc_pb;
         ScatterData scatter;
         PackData pack;
@@ -329,7 +331,7 @@ private:
     X(predicate_not, PredicateNot, arg)                       \
     X(select, Select, select)                                 \
     X(funnel_shift, FunnelShift, funnel)                      \
-    X(index, Index, index)                                    \
+    X(numeral, Numeral, numeral)                              \
     X(scatter, Scatter, scatter)                              \
     X(pack, Pack, pack)                                       \
     X(pack128, Pack128, pack128)                              \
@@ -465,6 +467,7 @@ struct Function {
 SpecialOp supported_vector_special_ops_for_arch(Arch arch) noexcept;
 void analyze_argument_usage(Function *func);
 const char *show_step_kind(StepKind kind) noexcept;
+const char *show_numeral_kind(NumeralKind kind) noexcept;
 std::string show_special_ops(SpecialOp ops);
 
 template <typename Fn> void step_recurse(Step *step, Fn process) {
@@ -473,7 +476,7 @@ template <typename Fn> void step_recurse(Step *step, Fn process) {
     case StepKind::Load:
     case StepKind::LoadDeinterleave:
     case StepKind::LoadSplat:
-    case StepKind::Index:
+    case StepKind::Numeral:
         break;
 
         SIMJIT_MATCH (StepKind::Gather) {

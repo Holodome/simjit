@@ -44,6 +44,7 @@ DEFAULT_TO_LIST(simjit::IntCastKind, simjit::show_int_cast_kind);
 DEFAULT_TO_LIST(simjit::PredicateBinaryOp, simjit::show_predicate_binary_op);
 DEFAULT_TO_LIST(simjit::LoadStoreKind, simjit::show_load_store_kind);
 DEFAULT_TO_LIST(simjit::FunnelShiftKind, simjit::show_funnel_shift_kind);
+DEFAULT_TO_LIST(simjit::NumeralKind, simjit::hir::show_numeral_kind);
 DEFAULT_TO_LIST(simjit::hir::StepKind, simjit::hir::show_step_kind);
 INT_TO_FROM_LIST(size_t);
 
@@ -286,6 +287,14 @@ template <> struct hl::from_list<simjit::FunnelShiftKind> {
     }
 };
 
+template <> struct hl::from_list<simjit::NumeralKind> {
+    simjit::NumeralKind operator()(hl::value x) {
+        std::string_view s = x.as_string_view();
+        if (s == "index") return simjit::NumeralKind::Index;
+        serialization_error("Invalid NumeralKind value %.*s", SV(s));
+    }
+};
+
 template <> struct hl::from_list<simjit::hir::StepKind> {
     simjit::hir::StepKind operator()(hl::value x) {
         std::string_view s = x.as_string_view();
@@ -310,7 +319,7 @@ template <> struct hl::from_list<simjit::hir::StepKind> {
         if (s == "predicate-not") return simjit::hir::StepKind::PredicateNot;
         if (s == "select") return simjit::hir::StepKind::Select;
         if (s == "funnel-shift") return simjit::hir::StepKind::FunnelShift;
-        if (s == "index") return simjit::hir::StepKind::Index;
+        if (s == "numeral") return simjit::hir::StepKind::Numeral;
         if (s == "scatter") return simjit::hir::StepKind::Scatter;
         if (s == "pack") return simjit::hir::StepKind::Pack;
         if (s == "pack128") return simjit::hir::StepKind::Pack128;
@@ -494,7 +503,10 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
                                             : hl::list(serialize_arg_ref(data.idx), data.byte_offset);
             break;
         }
-        SIMJIT_MATCH (StepKind::Index) { break; }
+        SIMJIT_MATCH (StepKind::Numeral) {
+            payload = hl::list(data.kind);
+            break;
+        }
         SIMJIT_MATCH (StepKind::Gather) {
             payload = hl::list(ref(data.idx), serialize_arg_ref(data.data));
             break;
@@ -887,8 +899,9 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
         if (t_predicate && f_predicate) { return builder.select(c, *t_predicate, *f_predicate); }
         serialization_error("Invalid select");
     }
-    case StepKind::Index: {
-        return builder.index(dtype);
+    case StepKind::Numeral: {
+        auto [numeral_kind] = bind_step(hl::cap_as<NumeralKind>);
+        return builder.numeral(numeral_kind, dtype);
     }
     case StepKind::FunnelShift: {
         auto [left, right, amount, shift_kind] = bind_step(hl::cap, hl::cap, hl::cap, hl::cap_as<FunnelShiftKind>);

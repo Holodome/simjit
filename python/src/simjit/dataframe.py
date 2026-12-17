@@ -108,8 +108,14 @@ def gather(idx: ValueLike, name: str, dt: ir.ScalarType | None = None) -> Expr:
     return Expr(ir.GatherExpr(dt=dt, idx=as_expr(idx), name=name))
 
 
-def index(dt: ir.ScalarType | None = None) -> Expr:
+def numeral(kind: str, dt: ir.ScalarType | None = None) -> Expr:
+    if kind != "index":
+        raise ValueError(f"unknown numeral kind: {kind}")
     return Expr(ir.IndexExpr(dt=dt))
+
+
+def index(dt: ir.ScalarType | None = None) -> Expr:
+    return numeral("index", dt)
 
 
 def arith_binary(

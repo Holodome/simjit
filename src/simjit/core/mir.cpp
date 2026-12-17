@@ -2676,7 +2676,7 @@ struct MirConstructState {
         case hir::StepKind::PredicateBinary:
         case hir::StepKind::PredicateNot:
         case hir::StepKind::Select:
-        case hir::StepKind::Index:
+        case hir::StepKind::Numeral:
         case hir::StepKind::Permute:
         case hir::StepKind::Fpclass:
         case hir::StepKind::Load:
@@ -3092,7 +3092,7 @@ struct MirConstructState {
 
                 return sm.gather({data.data, idx}, node->dtype.as_vec());
             }
-            SIMJIT_MATCH (hir::StepKind::Index) {
+            SIMJIT_MATCH (hir::StepKind::Numeral) {
                 VecDataType dtype = node->dtype.as_vec();
                 VecDataType idx_ty = dtype;
                 if (dtype.elem == VecElemType::F32) idx_ty.elem = VecElemType::I32;
@@ -4088,7 +4088,7 @@ struct MirConstructState {
                 return sm.load_splat({addr, data.kind, data.byte_offset}, sdtype);
             }
             SIMJIT_MATCH (hir::StepKind::Gather) return sm.gather({data.data, ref(data.idx)}, sdtype);
-            SIMJIT_MATCH (hir::StepKind::Index) {
+            SIMJIT_MATCH (hir::StepKind::Numeral) {
                 ScalarDataType idx_ty = sdtype;
                 if (sdtype == ScalarDataType::F32) idx_ty = ScalarDataType::I32;
                 if (sdtype == ScalarDataType::F64) idx_ty = ScalarDataType::I64;

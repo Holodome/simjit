@@ -39,15 +39,15 @@ static void require_api_rt_contains(const std::string &text, const char *needle,
 }
 
 static void require_api_rt_identifier(const std::vector<std::string> &identifiers, const char *needle,
-                                         const char *message) {
+                                      const char *message) {
     for (const std::string &identifier : identifiers) {
         if (identifier == needle) { return; }
     }
     throw std::runtime_error(std::string("api rt failed: ") + message);
 }
 
-static void require_api_rt_error_info(const ErrorInfo &info, ErrorModule module, ErrorKind kind,
-                                         ErrorSubKind subkind, const char *message) {
+static void require_api_rt_error_info(const ErrorInfo &info, ErrorModule module, ErrorKind kind, ErrorSubKind subkind,
+                                      const char *message) {
     require_api_rt(info.module == module, message);
     require_api_rt(info.kind == kind, message);
     require_api_rt(info.subkind == subkind, message);
@@ -55,7 +55,7 @@ static void require_api_rt_error_info(const ErrorInfo &info, ErrorModule module,
 
 template <typename Fn>
 static ErrorInfo expect_api_rt_simjit_error(Fn fn, ErrorModule module, ErrorKind kind, ErrorSubKind subkind,
-                                               const char *message) {
+                                            const char *message) {
     try {
         fn();
     } catch (const SimjitException &e) {
@@ -63,8 +63,8 @@ static ErrorInfo expect_api_rt_simjit_error(Fn fn, ErrorModule module, ErrorKind
         require_api_rt_error_info(info, module, kind, subkind, message);
         return info;
     } catch (const std::exception &e) {
-        throw std::runtime_error(std::string("api rt failed: ") + message +
-                                 " (unexpected std::exception: " + e.what() + ")");
+        throw std::runtime_error(std::string("api rt failed: ") + message + " (unexpected std::exception: " + e.what() +
+                                 ")");
     } catch (...) {
         throw std::runtime_error(std::string("api rt failed: ") + message + " (unexpected non-std exception)");
     }
@@ -130,8 +130,7 @@ static bool api_rt_host_supports_vectorization() {
 }
 
 template <typename BuildFn>
-static void require_api_rt_cascade_scalar_special_op(hir::SpecialOp expected, BuildFn build_fn,
-                                                        const char *message) {
+static void require_api_rt_cascade_scalar_special_op(hir::SpecialOp expected, BuildFn build_fn, const char *message) {
     MemoryArena arena{};
     CompilationContext context{arena, "cascade-lake", CodeTransformations::Default, Arch::Amd64_AVX512};
     hir::SpecialOp ice_lake = hir::supported_vector_special_ops_for_arch(Arch::Amd64_AVX512);
@@ -172,9 +171,9 @@ static void api_rt_special_op_capabilities() {
     hir::Function *scalar_fn = scalar_builder.build();
     require_api_rt(scalar_fn->is_scalar_only(), "Cascade small pack forces scalar");
     require_api_rt(bool(scalar_fn->unsupported_vector_special_ops() & SpecialOp::SmallPack),
-                      "Cascade small pack reason");
+                   "Cascade small pack reason");
     require_api_rt_contains(hir::print_function(scalar_fn), "unsupported-vector-special-ops=small-pack",
-                               "Cascade special op HIR report");
+                            "Cascade special op HIR report");
 
     require_api_rt_cascade_scalar_special_op(
         SpecialOp::SmallPopcount, [](FunctionBuilder &b) { b.output_arg(b.popcnt(b.input_arg(I8))); },
@@ -208,8 +207,8 @@ static void api_rt_sum() {
     require_api_rt(outcome->fn != nullptr, "core miss function");
     require_api_rt(outcome->duration_ns > 0, "successful compilation timing");
 
-    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-rt-sum",
-                                                                                    api_rt_build_sum_i32);
+    auto func =
+        vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-rt-sum", api_rt_build_sum_i32);
     (void)func;
 
     auto cached = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-rt-sum");
@@ -234,16 +233,15 @@ static void api_rt_vectorized_function_types() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto typed = vectorized_function<void(size_t, const int32_t *, int32_t *)>(ctx, "api-rt-typed-sum",
-                                                                               api_rt_build_sum_i32);
+    auto typed =
+        vectorized_function<void(size_t, const int32_t *, int32_t *)>(ctx, "api-rt-typed-sum", api_rt_build_sum_i32);
     auto hybrid = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I64>)>(ctx, "api-rt-hybrid-scaled",
                                                                                       api_rt_build_scaled_sum_i64);
     require_api_rt(
         find_vectorized_function<void(size_t, const int32_t *, int32_t *)>(ctx, "api-rt-typed-sum").has_value(),
         "typed cache hit");
-    require_api_rt(
-        !find_vectorized_function<void(size_t, const int32_t *, int32_t *)>(ctx, "api-rt-typed-missing"),
-        "typed cache miss");
+    require_api_rt(!find_vectorized_function<void(size_t, const int32_t *, int32_t *)>(ctx, "api-rt-typed-missing"),
+                   "typed cache miss");
 
     int32_t input[1000];
     for (int32_t i = 0; i < 1000; ++i) {
@@ -258,11 +256,11 @@ static void api_rt_vectorized_function_types() {
     hybrid(1000, input, &scaled);
     require_api_rt(scaled == 499500 * 123, "hybrid scaled result");
 
-    auto wrong_count = try_vectorized_function<void(size_t, const int32_t *)>(ctx, "api-rt-typed-wrong-count",
-                                                                              api_rt_build_sum_i32);
+    auto wrong_count =
+        try_vectorized_function<void(size_t, const int32_t *)>(ctx, "api-rt-typed-wrong-count", api_rt_build_sum_i32);
     require_api_rt(!wrong_count, "typed wrong prototype should fail");
     require_api_rt_error_info(wrong_count.error().info, ErrorModule::JIT, ErrorKind::JitFailure,
-                                 ErrorSubKind::ArgumentMismatch, "typed wrong prototype error info");
+                              ErrorSubKind::ArgumentMismatch, "typed wrong prototype error info");
 
     auto role_mismatch = try_vectorized_function<void(size_t, const int32_t *, OutputScalar<I32>)>(
         ctx, "api-rt-hybrid-role", [](FunctionBuilder &b) {
@@ -272,7 +270,7 @@ static void api_rt_vectorized_function_types() {
         });
     require_api_rt(!role_mismatch, "hybrid pinned role mismatch should fail");
     require_api_rt_error_info(role_mismatch.error().info, ErrorModule::JIT, ErrorKind::JitFailure,
-                                 ErrorSubKind::ArgumentMismatch, "hybrid pinned role error info");
+                              ErrorSubKind::ArgumentMismatch, "hybrid pinned role error info");
 }
 
 static void api_rt_try_compile_and_debug() {
@@ -283,11 +281,11 @@ static void api_rt_try_compile_and_debug() {
     capture.on_error = true;
     capture.stages = DebugStage::HIR;
 
-    auto wrong_arg_count = try_vectorized_function<void(size_t, InputArr<I32>)>(ctx, "api-rt-wrong-count",
-                                                                                api_rt_build_sum_i32, &capture);
+    auto wrong_arg_count =
+        try_vectorized_function<void(size_t, InputArr<I32>)>(ctx, "api-rt-wrong-count", api_rt_build_sum_i32, &capture);
     require_api_rt(!wrong_arg_count, "wrong prototype should fail");
     require_api_rt_error_info(wrong_arg_count.error().info, ErrorModule::JIT, ErrorKind::JitFailure,
-                                 ErrorSubKind::ArgumentMismatch, "wrong prototype error info");
+                              ErrorSubKind::ArgumentMismatch, "wrong prototype error info");
     require_api_rt(!wrong_arg_count.error().snapshot.hir.empty(), "debug HIR should be captured on error");
 }
 
@@ -318,7 +316,7 @@ static void api_rt_try_compile_generic_error() {
 
     require_api_rt(!result, "std::exception should be returned as expected error");
     require_api_rt_error_info(result.error().info, ErrorModule::Generic, ErrorKind::InternalInvariant,
-                                 ErrorSubKind::ExternalFailure, "std::exception error info");
+                              ErrorSubKind::ExternalFailure, "std::exception error info");
     require_api_rt_contains(result.error().info.message, "builder exploded", "std::exception message");
 
     Statistics stats = ctx.statistics();
@@ -333,8 +331,8 @@ static void api_rt_cache_and_casts() {
 
     auto sum_func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-rt-cache-sum",
                                                                                         api_rt_build_sum_i32);
-    auto scaled_func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I64>)>(
-        ctx, "api-rt-cache-scaled", api_rt_build_scaled_sum_i64);
+    auto scaled_func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I64>)>(ctx, "api-rt-cache-scaled",
+                                                                                           api_rt_build_scaled_sum_i64);
 
     int32_t input[1000];
     for (int32_t i = 0; i < 1000; ++i) {
@@ -363,8 +361,7 @@ static void api_rt_cache_error_paths() {
     require_api_rt(ctx.find_cached_function("api-rt-cache-errors") != nullptr, "raw cache hit");
     require_api_rt(ctx.find_cached_function("api-rt-missing") == nullptr, "raw cache miss");
 
-    auto cached =
-        find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-rt-cache-errors");
+    auto cached = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-rt-cache-errors");
     require_api_rt(cached.has_value(), "typed cache hit");
     auto missing = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "api-rt-missing");
     require_api_rt(!missing.has_value(), "typed cache miss");
@@ -375,16 +372,13 @@ static void api_rt_cache_error_paths() {
     require_api_rt_contains(count_mismatch.message, "Argument count mismatch", "count mismatch message");
 
     ErrorInfo role_mismatch = expect_api_rt_simjit_error(
-        [&]() {
-            (void)find_vectorized_function<void(size_t, InputConst<I32>, int32_t *)>(ctx, "api-rt-cache-errors");
-        },
+        [&]() { (void)find_vectorized_function<void(size_t, InputConst<I32>, int32_t *)>(ctx, "api-rt-cache-errors"); },
         ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::ArgumentMismatch, "cached argument role mismatch");
     require_api_rt_contains(role_mismatch.message, "role mismatch", "role mismatch message");
 
     ErrorInfo type_mismatch = expect_api_rt_simjit_error(
         [&]() {
-            (void)find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I64>)>(ctx,
-                                                                                           "api-rt-cache-errors");
+            (void)find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I64>)>(ctx, "api-rt-cache-errors");
         },
         ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::ArgumentMismatch, "cached argument type mismatch");
     require_api_rt_contains(type_mismatch.message, "type mismatch", "type mismatch message");
@@ -423,19 +417,18 @@ static void api_rt_vectorized_policy_error() {
             [&]() { ctx.set_policy(CompilePolicy::Vectorized); }, ErrorModule::JIT, ErrorKind::JitFailure,
             ErrorSubKind::UnsupportedHostFeature, "vectorized policy host capability");
         require_api_rt_contains(info.message, "does not support vectorization", "vectorized policy host message");
-        require_api_rt(ctx.policy() == CompilePolicy::BestEffort,
-                          "rejected vectorized policy leaves policy unchanged");
+        require_api_rt(ctx.policy() == CompilePolicy::BestEffort, "rejected vectorized policy leaves policy unchanged");
         return;
     }
     ctx.set_policy(CompilePolicy::Vectorized);
 
     ErrorInfo info = expect_api_rt_simjit_error(
         [&]() {
-            (void)vectorized_function<void(size_t, InputArr<I32>, OutputArr<I32>)>(
-                ctx, "api-rt-vectorized-scalar-only", [](FunctionBuilder &b) {
-                    b.scalar_only();
-                    b.output_arg(b.input_arg(I32));
-                });
+            (void)vectorized_function<void(size_t, InputArr<I32>, OutputArr<I32>)>(ctx, "api-rt-vectorized-scalar-only",
+                                                                                   [](FunctionBuilder &b) {
+                                                                                       b.scalar_only();
+                                                                                       b.output_arg(b.input_arg(I32));
+                                                                                   });
         },
         ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::UnsupportedFeature, "vectorized scalar-only function");
     require_api_rt_contains(info.message, "only scalar", "vectorized scalar-only message");
@@ -449,8 +442,8 @@ static void api_rt_best_effort_records_vectorization_error() {
     capture.stages = static_cast<DebugStage>(0);
 
     DebugSnapshot snapshot;
-    auto outcome = ctx.compile_function("api-rt-best-effort-vectorization-error", api_rt_build_many_outputs,
-                                        nullptr, &capture, &snapshot);
+    auto outcome = ctx.compile_function("api-rt-best-effort-vectorization-error", api_rt_build_many_outputs, nullptr,
+                                        &capture, &snapshot);
     require_api_rt(outcome.has_value(), "best-effort fallback compile");
     require_api_rt(outcome->fn != nullptr, "best-effort fallback function pointer");
     if (api_rt_host_supports_vectorization()) {
@@ -463,9 +456,8 @@ static void api_rt_best_effort_records_vectorization_error() {
 }
 
 static void api_rt_raw_call_errors() {
-    expect_api_rt_simjit_error([&]() { call_fn_ptr(nullptr, 0, nonstd::span<void *>{nullptr, 0}); },
-                                  ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::LimitExceeded,
-                                  "empty raw call args");
+    expect_api_rt_simjit_error([&]() { call_fn_ptr(nullptr, 0, nonstd::span<void *>{nullptr, 0}); }, ErrorModule::JIT,
+                               ErrorKind::JitFailure, ErrorSubKind::LimitExceeded, "empty raw call args");
 
     std::array<void *, MaxFunctionArgumentCount + 1> too_many_args{};
     expect_api_rt_simjit_error(
@@ -478,8 +470,7 @@ static void api_rt_bug_report() {
     std::string empty_report = empty_ctx.bug_report();
     require_api_rt_contains(empty_report, "policy: best-effort", "empty bug report policy");
     require_api_rt_contains(empty_report, "function_identifiers: <empty>", "empty bug report identifiers");
-    require_api_rt_contains(snapshot_report(DebugSnapshot{}), "=== HIR ===\n<empty>",
-                               "empty snapshot report section");
+    require_api_rt_contains(snapshot_report(DebugSnapshot{}), "=== HIR ===\n<empty>", "empty snapshot report section");
 
     if (api_rt_host_supports_vectorization()) {
         JitContext vectorized_ctx{};
@@ -521,8 +512,7 @@ static void api_rt_bug_report() {
     ScalarDataType types[] = {I32};
     JitArgumentRole roles[] = {JitArgumentRole::InputArray};
     CallerInfo caller{types, roles, 1};
-    auto failed =
-        ctx.compile_function("api-rt-bug-report-failure", api_rt_build_sum_i32, &caller, &error_capture);
+    auto failed = ctx.compile_function("api-rt-bug-report-failure", api_rt_build_sum_i32, &caller, &error_capture);
     require_api_rt(!failed, "bug report failure compile");
     std::string failure_text = failure_report(failed.error());
     require_api_rt_contains(failure_text, "=== error ===", "failure report error section");
@@ -544,7 +534,7 @@ static void api_rt_core_error_parity() {
     auto failed = ctx.compile_function("api-rt-parity", api_rt_build_sum_i32, &caller);
     require_api_rt(!failed, "core flavor error");
     require_api_rt_error_info(failed.error().info, ErrorModule::JIT, ErrorKind::JitFailure,
-                                 ErrorSubKind::ArgumentMismatch, "core flavor error info");
+                              ErrorSubKind::ArgumentMismatch, "core flavor error info");
     require_api_rt(thrown_info.message == failed.error().info.message, "parity error message");
     require_api_rt(failed.error().duration_ns > 0, "failure compilation timing");
     require_api_rt(failed.error().snapshot.hir.empty(), "no capture leaves failure snapshot empty");
@@ -590,8 +580,7 @@ static void api_rt_jit_context_move_constructor() {
     require_api_rt(moved.statistics().function_count == 1, "move ctor moved function count");
     require_api_rt_identifier(moved.function_identifiers(), "api-rt-move-ctor", "move ctor function identifier");
 
-    auto cached =
-        find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(moved, "api-rt-move-ctor");
+    auto cached = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(moved, "api-rt-move-ctor");
     require_api_rt(cached.has_value(), "move ctor typed cache lookup");
 
     int32_t input[4] = {1, 2, 3, 4};
@@ -621,12 +610,12 @@ static void api_rt_jit_context_move_assignment() {
     require_api_rt(old_owner.policy() == CompilePolicy::Scalar, "move assignment policy");
     require_api_rt(old_owner.statistics().function_count == 1, "move assignment moved function count");
     require_api_rt_identifier(old_owner.function_identifiers(), "api-rt-move-assign-new",
-                                 "move assignment new function identifier");
+                              "move assignment new function identifier");
     require_api_rt(old_owner.find_cached_function("api-rt-move-assign-old") == nullptr,
-                      "move assignment old cache replaced");
+                   "move assignment old cache replaced");
 
-    auto cached = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(old_owner,
-                                                                                           "api-rt-move-assign-new");
+    auto cached =
+        find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(old_owner, "api-rt-move-assign-new");
     require_api_rt(cached.has_value(), "move assignment typed cache lookup");
 
     int32_t input[5] = {5, 4, 3, 2, 1};
@@ -636,8 +625,8 @@ static void api_rt_jit_context_move_assignment() {
 
     old_owner = api_rt_move_ref(old_owner);
     require_api_rt(old_owner.statistics().function_count == 1, "self move assignment keeps function count");
-    auto cached_after_self_move = find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(
-        old_owner, "api-rt-move-assign-new");
+    auto cached_after_self_move =
+        find_vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(old_owner, "api-rt-move-assign-new");
     require_api_rt(cached_after_self_move.has_value(), "self move assignment keeps cache entry");
 
     old_owner.clear();
@@ -680,24 +669,22 @@ static void api_rt_transform_and_aggregate() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto func =
-        vectorized_function<void(size_t, InputArr<I32>, OutputArr<I32>, OutputScalar<I64>, OutputScalar<I32>,
-                                 OutputScalar<I32>)>(ctx, "api-rt-transform-aggregate", [](FunctionBuilder &b) {
-            Value x = b.input_arg(I32);
-            Argument transformed_out = b.arg(I32);
-            Argument sum_out = b.arg(I64);
-            Argument min_out = b.arg(I32);
-            Argument max_out = b.arg(I32);
+    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputArr<I32>, OutputScalar<I64>, OutputScalar<I32>,
+                                         OutputScalar<I32>)>(ctx, "api-rt-transform-aggregate", [](FunctionBuilder &b) {
+        Value x = b.input_arg(I32);
+        Argument transformed_out = b.arg(I32);
+        Argument sum_out = b.arg(I64);
+        Argument min_out = b.arg(I32);
+        Argument max_out = b.arg(I32);
 
-            Predicate cond = b.cmp_gt(x, b.i32(100));
-            Value transformed =
-                b.select(cond, b.add(b.mul(x, b.i32(3)), b.i32(10)), b.sub(b.mul(x, b.i32(2)), b.i32(5)));
+        Predicate cond = b.cmp_gt(x, b.i32(100));
+        Value transformed = b.select(cond, b.add(b.mul(x, b.i32(3)), b.i32(10)), b.sub(b.mul(x, b.i32(2)), b.i32(5)));
 
-            b.store(transformed, transformed_out);
-            b.sum_if(b.sext(transformed, I64), b.cmp_gt(transformed, b.i32(50)), sum_out);
-            b.min_agg(transformed, min_out);
-            b.max_agg_if(transformed, b.cmp_lt(transformed, b.i32(200)), max_out);
-        });
+        b.store(transformed, transformed_out);
+        b.sum_if(b.sext(transformed, I64), b.cmp_gt(transformed, b.i32(50)), sum_out);
+        b.min_agg(transformed, min_out);
+        b.max_agg_if(transformed, b.cmp_lt(transformed, b.i32(200)), max_out);
+    });
 
     constexpr int N = 1000;
     int32_t input[N];
@@ -748,8 +735,8 @@ static void api_rt_load_deinterleave() {
         builder.store(second.odd, builder.arg(I32));
         hir::Function *fn = builder.build();
         require_api_rt(fn->args[src.idx_].dtype == I64 && fn->args[src.idx_].interleaved &&
-                              fn->args[src.idx_].interleaved_half_dtype == I32,
-                          "deinterleave carrier declaration");
+                           fn->args[src.idx_].interleaved_half_dtype == I32,
+                       "deinterleave carrier declaration");
         size_t lane_count = 0;
         std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
         for (hir::Step *root : fn->step_roots) {
@@ -793,7 +780,7 @@ static void api_rt_load_deinterleave() {
         require_api_rt(bool(fn->special_ops & SpecialOp::SmallDeinterleave), "i8 deinterleave op recorded");
         require_api_rt(fn->is_scalar_only(), "i8 deinterleave stages to scalar without VBMI");
         require_api_rt(bool(fn->unsupported_vector_special_ops() & SpecialOp::SmallDeinterleave),
-                          "i8 deinterleave unsupported without VBMI");
+                       "i8 deinterleave unsupported without VBMI");
     }
 
     // A gather fed by a deinterleave lane marks the interleaved input as a bounded index source.
@@ -806,7 +793,7 @@ static void api_rt_load_deinterleave() {
         builder.store(builder.gather(lanes.even, builder.arg(I32)), builder.arg(I32));
         hir::Function *fn = builder.build();
         require_api_rt(bool(fn->argument_usage[pairs.idx_] & hir::ArgumentUsage::BoundedIndex),
-                          "deinterleaved gather index marks input bounded");
+                       "deinterleaved gather index marks input bounded");
         require_api_rt(fn->args[pairs.idx_].interleaved, "deinterleaved gather input stays marked");
     }
 
@@ -880,7 +867,7 @@ static void api_rt_load_deinterleave() {
         builder.store_interleave(dst, pair.even, pair.odd);
         hir::Function *fn = builder.build();
         require_api_rt(bool(fn->argument_usage[dst.idx_] & hir::ArgumentUsage::SequentialWrite),
-                          "store interleave marks dst sequential write");
+                       "store interleave marks dst sequential write");
         require_api_rt(fn->args[dst.idx_].interleaved, "store interleave destination is marked");
     }
     {
@@ -895,9 +882,9 @@ static void api_rt_load_deinterleave() {
         hir::Step *root = fn->step_roots[0];
         require_api_rt(root->is(hir::StepKind::StoreInterleave), "conditional interleave store root kind");
         require_api_rt(root->step_data<hir::StepKind::StoreInterleave>().cond == cond.step_,
-                          "conditional interleave store keeps predicate");
+                       "conditional interleave store keeps predicate");
         require_api_rt(root->step_data<hir::StepKind::StoreInterleave>().kind == LoadStoreKind::Aligned,
-                          "conditional interleave store keeps store kind");
+                       "conditional interleave store keeps store kind");
     }
     {
         MemoryArena arena{};
@@ -908,7 +895,7 @@ static void api_rt_load_deinterleave() {
         builder.cond_store_interleave(pair.even, pair.odd, builder.true_(), dst);
         hir::Function *fn = builder.build();
         require_api_rt(fn->step_roots[0]->step_data<hir::StepKind::StoreInterleave>().cond == nullptr,
-                          "true conditional interleave store simplifies to unconditional");
+                       "true conditional interleave store simplifies to unconditional");
     }
     expect_api_rt_simjit_error(
         [&] {
@@ -942,7 +929,7 @@ static void api_rt_load_deinterleave() {
         require_api_rt(fn->step_roots.size() == 2, "mixed carrier and pair accesses both remain roots");
         require_api_rt(fn->step_roots[0]->is(hir::StepKind::Store), "mixed carrier access keeps ordinary store");
         require_api_rt(fn->step_roots[1]->is(hir::StepKind::StoreInterleave),
-                          "mixed pair access keeps interleaved store");
+                       "mixed pair access keeps interleaved store");
     }
     {
         MemoryArena arena{};
@@ -955,12 +942,12 @@ static void api_rt_load_deinterleave() {
         builder.cond_store(builder.add(builder.load(left), builder.load(right)), cond, dst, LoadStoreKind::Aligned);
         hir::Function *fn = builder.build();
         require_api_rt(fn->args[left.idx_].interleaved && fn->args[left.idx_].interleaved_half_dtype == I64,
-                          "ordinary i128 input becomes i64 interleaved carrier");
+                       "ordinary i128 input becomes i64 interleaved carrier");
         hir::Step *root = fn->step_roots[0];
         require_api_rt(root->is(hir::StepKind::StoreInterleave), "ordinary i128 store rewrites to pair store");
         const auto &store = root->step_data<hir::StepKind::StoreInterleave>();
         require_api_rt(store.cond == cond.step_ && store.kind == LoadStoreKind::Aligned,
-                          "i128 store preserves predicate and kind");
+                       "i128 store preserves predicate and kind");
         size_t pair_loads = 0;
         size_t i64_adds = 0;
         std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
@@ -992,12 +979,12 @@ static void api_rt_load_deinterleave() {
             ++i128_div_words;
             require_api_rt(step->dtype == I64, "i128 division result words are i64");
             require_api_rt(step->step_data<hir::StepKind::I128Div>().op == ArithBinaryOp::UMod,
-                              "i128 division preserves its operation");
+                           "i128 division preserves its operation");
             if (first_word == nullptr) {
                 first_word = step;
             } else {
                 require_api_rt(step->step_data<hir::StepKind::I128Div>().partner == first_word,
-                                  "i128 division words are mutual partners");
+                               "i128 division words are mutual partners");
             }
         });
         require_api_rt(i128_div_words == 2, "i128 division has two result words");
@@ -1018,7 +1005,7 @@ static void api_rt_load_deinterleave() {
         FunctionBuilder builder{context};
         builder.store(builder.udiv(builder.input_arg(I128), builder.con(7, I128)), builder.arg(I128));
         require_api_rt(builder.build()->is_scalar_only(),
-                          "constant i128 division bypasses the const-division vector peephole");
+                       "constant i128 division bypasses the const-division vector peephole");
     }
     {
         MemoryArena arena{};
@@ -1027,8 +1014,8 @@ static void api_rt_load_deinterleave() {
         FunctionBuilder builder{context};
         builder.store(builder.div(builder.input_arg(I128), builder.input_arg(I128)), builder.arg(I128));
         expect_api_rt_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
-                                      ErrorSubKind::UnsupportedFeature,
-                                      "build rejects unlowered i128 division when rewrite is disabled");
+                                   ErrorSubKind::UnsupportedFeature,
+                                   "build rejects unlowered i128 division when rewrite is disabled");
     }
     {
         MemoryArena arena{};
@@ -1045,7 +1032,7 @@ static void api_rt_load_deinterleave() {
             require_api_rt(root->is(hir::StepKind::AccI128), "i128 aggregate has dedicated HIR root");
             const auto &agg = root->step_data<hir::StepKind::AccI128>();
             require_api_rt(agg.low->dtype == I64 && agg.high->dtype == I64,
-                              "i128 aggregate consumes rewritten i64 pair");
+                           "i128 aggregate consumes rewritten i64 pair");
         }
         const auto &conditional = fn->step_roots[1]->step_data<hir::StepKind::AccI128>();
         require_api_rt(conditional.cond == cond.step_, "i128 aggregate preserves its predicate");
@@ -1053,7 +1040,7 @@ static void api_rt_load_deinterleave() {
         for (hir::Step *root : fn->step_roots) {
             hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
                 require_api_rt(step->is(hir::StepKind::AccI128) || step->dtype != I128,
-                                  "i128 aggregate leaves no ordinary i128 step reachable");
+                               "i128 aggregate leaves no ordinary i128 step reachable");
             });
         }
     }
@@ -1064,8 +1051,8 @@ static void api_rt_load_deinterleave() {
         FunctionBuilder builder{context};
         builder.min_agg(builder.input_arg(I128), builder.arg(I128));
         expect_api_rt_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
-                                      ErrorSubKind::UnsupportedFeature,
-                                      "build rejects an unlowered i128 aggregate when rewrite is disabled");
+                                   ErrorSubKind::UnsupportedFeature,
+                                   "build rejects an unlowered i128 aggregate when rewrite is disabled");
     }
     {
         MemoryArena arena{};
@@ -1082,15 +1069,14 @@ static void api_rt_load_deinterleave() {
         for (size_t i = 0; i < 3; ++i) {
             const auto &sum = fn->step_roots[i]->step_data<hir::StepKind::AccArithBinary>();
             require_api_rt(sum.arg->is(hir::StepKind::IntCast) &&
-                                  sum.arg->step_data<hir::StepKind::IntCast>().kind == IntCastKind::Sext,
-                              "automatic widening sum uses an ordinary sign extension");
+                               sum.arg->step_data<hir::StepKind::IntCast>().kind == IntCastKind::Sext,
+                           "automatic widening sum uses an ordinary sign extension");
         }
         const auto &i128_sum = fn->step_roots[3]->step_data<hir::StepKind::AccI128>();
         require_api_rt(i128_sum.low == i64.step_, "automatic i128 sum widening preserves the low i64 word");
         require_api_rt(i128_sum.high->is(hir::StepKind::ArithBinary) &&
-                              i128_sum.high->step_data<hir::StepKind::ArithBinary>().op ==
-                                  ArithBinaryOp::ShiftRightArith,
-                          "automatic i128 sum widening sign-extends the high i64 word");
+                           i128_sum.high->step_data<hir::StepKind::ArithBinary>().op == ArithBinaryOp::ShiftRightArith,
+                       "automatic i128 sum widening sign-extends the high i64 word");
     }
     {
         MemoryArena arena{};
@@ -1098,8 +1084,8 @@ static void api_rt_load_deinterleave() {
                                    Arch::Arm64_NEON};
         FunctionBuilder builder{context};
         expect_api_rt_simjit_error([&] { builder.sum(builder.input_arg(I32), builder.arg(I64)); }, ErrorModule::HIR,
-                                      ErrorKind::Unsupported, ErrorSubKind::UnsupportedFeature,
-                                      "integer sum widening can be disabled");
+                                   ErrorKind::Unsupported, ErrorSubKind::UnsupportedFeature,
+                                   "integer sum widening can be disabled");
     }
     {
         MemoryArena arena{};
@@ -1108,7 +1094,7 @@ static void api_rt_load_deinterleave() {
         FunctionBuilder builder{context};
         builder.sum(builder.sext(builder.input_arg(I32), I64), builder.arg(I64));
         require_api_rt(builder.build()->step_roots[0]->is(hir::StepKind::AccArithBinary),
-                          "explicit sum sign extension works without SumAutoSext");
+                       "explicit sum sign extension works without SumAutoSext");
     }
     {
         MemoryArena arena{};
@@ -1182,7 +1168,7 @@ static void api_rt_load_deinterleave() {
                 if (!step->is(hir::StepKind::FloatCast)) { return; }
                 const auto &cast = step->step_data<hir::StepKind::FloatCast>();
                 require_api_rt(cast.arg->dtype == I64 && step->dtype == F64,
-                                  "i128 to float rewrite uses ordinary i64 casts");
+                               "i128 to float rewrite uses ordinary i64 casts");
                 ++casts;
             });
         }
@@ -1195,8 +1181,7 @@ static void api_rt_load_deinterleave() {
         Argument src = builder.arg(F32);
         builder.store(builder.float_cast(builder.load(src), I128), builder.arg(I128));
         hir::Function *fn = builder.build();
-        require_api_rt(fn->step_roots[0]->is(hir::StepKind::StoreInterleave),
-                          "float to i128 rewrites to pair store");
+        require_api_rt(fn->step_roots[0]->is(hir::StepKind::StoreInterleave), "float to i128 rewrites to pair store");
         size_t casts = 0;
         std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
         for (hir::Step *root : fn->step_roots) {
@@ -1205,10 +1190,10 @@ static void api_rt_load_deinterleave() {
                 if (!step->is(hir::StepKind::FloatCast)) { return; }
                 const auto &cast = step->step_data<hir::StepKind::FloatCast>();
                 require_api_rt((cast.arg->dtype == F32 && step->dtype == F64) ||
-                                      (cast.arg->dtype == F64 && step->dtype == F32) ||
-                                      (cast.arg->dtype == F64 && step->dtype == I64) ||
-                                      (cast.arg->dtype == I64 && step->dtype == F64),
-                                  "float to i128 rewrite follows regular cast decomposition");
+                                   (cast.arg->dtype == F64 && step->dtype == F32) ||
+                                   (cast.arg->dtype == F64 && step->dtype == I64) ||
+                                   (cast.arg->dtype == I64 && step->dtype == F64),
+                               "float to i128 rewrite follows regular cast decomposition");
                 ++casts;
             });
         }
@@ -1222,8 +1207,8 @@ static void api_rt_load_deinterleave() {
         Argument src = builder.arg(I128);
         builder.store(builder.float_cast(builder.load(src), F64), builder.arg(F64));
         expect_api_rt_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
-                                      ErrorSubKind::UnsupportedFeature,
-                                      "build rejects unlowered i128 float cast when rewrite is disabled");
+                                   ErrorSubKind::UnsupportedFeature,
+                                   "build rejects unlowered i128 float cast when rewrite is disabled");
     }
 }
 
@@ -1265,7 +1250,7 @@ static void api_rt_funnel_shift() {
         hir::Function *fn = builder.build();
         require_api_rt(fn->is_scalar_only(), "funnel shift stages to scalar without VBMI2");
         require_api_rt(bool(fn->unsupported_vector_special_ops() & SpecialOp::FunnelShift),
-                          "funnel shift unsupported without VBMI2");
+                       "funnel shift unsupported without VBMI2");
     }
 
     expect_api_rt_simjit_error(
@@ -1290,7 +1275,7 @@ static void api_rt_arena_context() {
     static int context_token = 0;
     MemoryArena arena{&context_token};
     require_api_rt(MemoryArena::context_of(arena.create<int>(42)) == &context_token,
-                      "arena stores context in first block");
+                   "arena stores context in first block");
 
     auto first_block = arena.alloc_array<uint64_t>(2042);
     auto second_block = arena.alloc_array<uint64_t>(64);
@@ -1309,9 +1294,9 @@ static void api_rt_arena_context() {
     auto restamped_second = restamped.alloc_array<uint64_t>(64);
     restamped.set_context(&context_token);
     require_api_rt(MemoryArena::context_of(restamped_second.data()) == &context_token,
-                      "set_context re-stamps existing blocks");
+                   "set_context re-stamps existing blocks");
     require_api_rt(MemoryArena::context_of(restamped.alloc_array<uint64_t>(8).data()) == &context_token,
-                      "set_context applies to future blocks");
+                   "set_context applies to future blocks");
 }
 
 static void api_rt_builder_context() {
@@ -1338,8 +1323,7 @@ static void api_rt_builder_context() {
         FunctionBuilder scoped{context};
         require_api_rt(MemoryArena::context_of(fn->step_roots[0]) == &scoped, "fresh builder re-stamps arena");
     }
-    require_api_rt(MemoryArena::context_of(fn->step_roots[0]) == nullptr,
-                      "builder destruction clears arena context");
+    require_api_rt(MemoryArena::context_of(fn->step_roots[0]) == nullptr, "builder destruction clears arena context");
 }
 
 static void api_rt_operator_overloads() {
@@ -1381,11 +1365,11 @@ static void api_rt_operator_overloads() {
         FunctionBuilder error_builder{error_context};
         Value ei = error_builder.input_arg(I32);
         expect_api_rt_simjit_error([&] { error_builder.store(ei + 2.0, error_builder.arg(I32)); }, ErrorModule::HIR,
-                                      ErrorKind::InvalidInput, ErrorSubKind::TypeError,
-                                      "float constant on integer operand");
+                                   ErrorKind::InvalidInput, ErrorSubKind::TypeError,
+                                   "float constant on integer operand");
         expect_api_rt_simjit_error([&] { error_builder.store(ei + 10000000000LL, error_builder.arg(I32)); },
-                                      ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError,
-                                      "out-of-range constant on integer operand");
+                                   ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError,
+                                   "out-of-range constant on integer operand");
     }
 
     FunctionBuilder moved{std::move(builder)};
@@ -1417,8 +1401,7 @@ static void api_rt_strict_empty() {
         b.cond_store(b.add(x, x), b.false_(), dst1);
         b.store(x, dst2);
         hir::Function *fn = b.build();
-        require_api_rt(fn->step_roots.size() == 1,
-                          "constant false condition store drops regardless of creation order");
+        require_api_rt(fn->step_roots.size() == 1, "constant false condition store drops regardless of creation order");
     }
     {
         MemoryArena arena{};
@@ -1443,9 +1426,9 @@ static void api_rt_strict_empty() {
         Value x = b.input_arg(I32);
         b.cond_store(b.add(x, x), b.false_(), dst1);
         b.cond_store(x, b.false_(), dst2);
-        ErrorInfo info = expect_api_rt_simjit_error([&] { (void)b.build(); }, ErrorModule::HIR,
-                                                       ErrorKind::InvalidInput, ErrorSubKind::EmptyFunction,
-                                                       "strict_empty must reject functions emptied by optimization");
+        ErrorInfo info = expect_api_rt_simjit_error([&] { (void)b.build(); }, ErrorModule::HIR, ErrorKind::InvalidInput,
+                                                    ErrorSubKind::EmptyFunction,
+                                                    "strict_empty must reject functions emptied by optimization");
         require_api_rt_contains(info.message, "constant condition", "strict_empty message");
     }
     {

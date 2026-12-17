@@ -1452,7 +1452,7 @@ struct AlgebraicVectorizer {
         case StepKind::Store: node->dtype = node->children[0]->dtype; break;
         case StepKind::StoreInterleave: node->dtype = node->children[0]->dtype; break;
         case StepKind::Select: node->dtype = node->children[1]->dtype; break;
-        case StepKind::Index:
+        case StepKind::Numeral:
         case StepKind::Const:
         case StepKind::ArithBinary:
         case StepKind::I128Div:

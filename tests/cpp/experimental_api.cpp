@@ -17,10 +17,10 @@
 using namespace std::literals::string_view_literals;
 using simjit::FunctionBuilder;
 using simjit::jit::JitContext;
-using simjit::types::I32;
-using simjit::types::I64;
 using simjit::tsjit::SimjitFunction;
 using simjit::tsjit::TsjitContext;
+using simjit::types::I32;
+using simjit::types::I64;
 
 static void require_experimental(bool condition, const char *message) {
     if (!condition) { throw std::runtime_error(std::string("experimental api test failed: ") + message); }
@@ -42,15 +42,15 @@ template <typename T> constexpr std::string_view experimental_type_name() {
 static TsjitContext exp_tsjit_context{TsjitContext::DeferredInit{}};
 
 template <typename Kernel> class ExpTsjitKernel : simjit::tsjit::SimjitFunctionBase {
-    explicit ExpTsjitKernel(TsjitContext &ctx) noexcept : simjit::tsjit::SimjitFunctionBase{ctx, name, &Kernel::build} {}
+    explicit ExpTsjitKernel(TsjitContext &ctx) noexcept
+        : simjit::tsjit::SimjitFunctionBase{ctx, name, &Kernel::build} {}
     friend Kernel;
     template <typename K> friend class ExpKernel;
 
 public:
     static constexpr std::string_view name = experimental_type_name<Kernel>();
 
-    template <typename... A>
-    void operator()(size_t n, A... args) {
+    template <typename... A> void operator()(size_t n, A... args) {
         this->template invoke<typename Kernel::Sig>(n, args...);
     }
 };
@@ -226,8 +226,8 @@ static void experimental_option_5b(JitContext &) {
 int main() {
     exp_tsjit_context.init();
     JitContext ctx;
-    void (*sections[])(JitContext &) = {experimental_option_1, experimental_option_2, experimental_option_3,
-                                        experimental_option_4, experimental_option_4b, experimental_option_5,
+    void (*sections[])(JitContext &) = {experimental_option_1,  experimental_option_2,  experimental_option_3,
+                                        experimental_option_4,  experimental_option_4b, experimental_option_5,
                                         experimental_option_5b, experimental_option_6};
     constexpr size_t kSectionCount = sizeof(sections) / sizeof(sections[0]);
     size_t failures = 0;

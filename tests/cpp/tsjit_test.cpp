@@ -97,9 +97,8 @@ struct TsjitMacroSumKernel {
         Value src = b.input_arg(I32);
         b.sum(src, b.arg(I32));
     }
-    static inline tsjit::SimjitFunction<void(size_t, const int32_t *, int32_t *)> fn{tsjit::context(),
-                                                                                     "tsjit-macro-sum",
-                                                                                     &TsjitMacroSumKernel::build};
+    static inline tsjit::SimjitFunction<void(size_t, const int32_t *, int32_t *)> fn{
+        tsjit::context(), "tsjit-macro-sum", &TsjitMacroSumKernel::build};
 };
 
 static void tsjit_macro_static_object() {

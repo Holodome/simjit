@@ -12,6 +12,13 @@
 namespace simjit {
 namespace hir {
 
+const char *show_numeral_kind(NumeralKind kind) noexcept {
+    switch (kind) {
+    case NumeralKind::Index: return "index";
+    }
+    SIMJIT_UNREACHABLE();
+}
+
 const char *show_step_kind(StepKind kind) noexcept {
     switch (kind) {
     case StepKind::LoadSplat: return "load-splat";
@@ -33,7 +40,7 @@ const char *show_step_kind(StepKind kind) noexcept {
     case StepKind::PredicateNot: return "predicate-not";
     case StepKind::Select: return "select";
     case StepKind::FunnelShift: return "funnel-shift";
-    case StepKind::Index: return "index";
+    case StepKind::Numeral: return "numeral";
     case StepKind::Scatter: return "scatter";
     case StepKind::Pack: return "pack";
     case StepKind::Pack128: return "pack128";
@@ -272,7 +279,7 @@ static void show_step(const Step *step, nonstd::span<uint32_t const> show_cache,
     wr_("%s dtype=%s ", show_step_kind(step->kind), show_scalar_dtype(step->dtype));
 
     switch (step->kind) {
-        SIMJIT_MATCH (StepKind::Index) return;
+        SIMJIT_MATCH (StepKind::Numeral) return;
         SIMJIT_MATCH (StepKind::Const) wr("value=%s", show_const_data(data, step->dtype).c_str());
         SIMJIT_MATCH2 (StepKind::Load, StepKind::LoadSplat)
             wr("arg=@%zu kind=%s", data.idx, show_load_store_kind(data.kind));
