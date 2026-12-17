@@ -320,6 +320,7 @@ const char *show_error_subkind(ErrorSubKind subkind) noexcept {
     case ErrorSubKind::RootWidthsMismatch: return "RootWidthsMismatch";
     case ErrorSubKind::MaskDTypeTooWide: return "MaskDTypeTooWide";
     case ErrorSubKind::WidthMismatch: return "WidthMismatch";
+    case ErrorSubKind::EmptyFunction: return "EmptyFunction";
     }
     SIMJIT_UNREACHABLE();
 }

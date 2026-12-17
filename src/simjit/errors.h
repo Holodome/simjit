@@ -76,6 +76,7 @@ enum class ErrorSubKind : uint8_t {
     RootWidthsMismatch,                    // vector roots have incompatible widths
     MaskDTypeTooWide,                      // mask dtype exceeds target range
     WidthMismatch,                         // vector item width mismatch
+    EmptyFunction,                         // optimization removed every root of the function
 };
 
 struct ErrorInfo {

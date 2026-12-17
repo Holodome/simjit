@@ -1275,6 +1275,7 @@ static std::string build_test_json(const RegisteredTest &descriptor, const hir::
     obj += std::format("\"mir\": \"{}\"", escape_json(mir_str));
     obj += ",";
     obj += std::format("\"serialized\": \"{}\"", escape_json(serialized_str));
+    obj += ",";
     obj += std::format("\"hir_time\": {}", no_timing ? 0.0 : pipeline_timing.hir_us);
     obj += ",";
     obj += std::format("\"vectorizer_time\": {}", no_timing ? 0.0 : pipeline_timing.vectorizer_us);

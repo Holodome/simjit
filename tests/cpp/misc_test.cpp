@@ -133,6 +133,67 @@ static void add_grouped_table_alias_tests(std::vector<Test> &tests) {
     });
 }
 
+static void add_constant_false_condition_store_tests(std::vector<Test> &tests) {
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument src = b.arg(I32);
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.load(src);
+        b.store(x, dst1);
+        b.cond_store(b.add(x, x), b.false_(), dst2);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument src = b.arg(I32);
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.load(src);
+        b.cond_store(b.add(x, x), b.false_(), dst2);
+        b.store(x, dst1);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument src = b.arg(I32);
+        Argument dst = b.arg(I32);
+        b.cond_store(b.load(src), b.false_(), dst);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.input_arg(I32);
+        b.cond_store(b.add(x, x), b.false_(), dst1);
+        b.cond_store(x, b.false_(), dst2);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument src = b.arg(I32);
+        Argument dst = b.arg(I32);
+        b.cond_store(b.load(src), b.true_(), dst);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.arg_safety_check();
+        Argument src = b.arg(I32);
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.load(src);
+        b.store(x, dst1);
+        b.cond_store(b.add_checked(x, b.i32(1)), b.false_(), dst2);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value idx = b.input_arg(I32);
+        Value x = b.input_arg(I32);
+        b.store(x, dst1);
+        b.cond_scatter(x, idx, b.false_(), dst2);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg_interleaved(I32);
+        Value even = b.input_arg(I32);
+        Value odd = b.input_arg(I32);
+        b.store(even, dst1);
+        b.cond_store_interleave(even, odd, b.false_(), dst2, LoadStoreKind::Unaligned);
+    });
+}
+
 static std::vector<Test> make_misc_tests() {
     std::vector<Test> tests;
     add_binary_identity_peephole_runtime_tests(tests);
@@ -141,6 +202,7 @@ static std::vector<Test> make_misc_tests() {
     add_memory_offset_falsification_tests(tests);
     add_cross_expression_alias_tests(tests);
     add_grouped_table_alias_tests(tests);
+    add_constant_false_condition_store_tests(tests);
     return tests;
 }
 

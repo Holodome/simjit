@@ -1394,10 +1394,80 @@ static void api_smoke_operator_overloads() {
     require_api_smoke(MemoryArena::context_of(doubled.step_) == &moved, "operator lookup works after builder move");
 }
 
+static void api_smoke_strict_empty() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.input_arg(I32);
+        b.cond_store(b.add(x, x), b.false_(), dst1);
+        b.cond_store(x, b.false_(), dst2);
+        hir::Function *fn = b.build();
+        require_api_smoke(fn->step_roots.size() == 1, "all-dropped function keeps exactly one root by default");
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.input_arg(I32);
+        b.cond_store(b.add(x, x), b.false_(), dst1);
+        b.store(x, dst2);
+        hir::Function *fn = b.build();
+        require_api_smoke(fn->step_roots.size() == 1,
+                          "constant false condition store drops regardless of creation order");
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        (void)b.arg_safety_check();
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.input_arg(I32);
+        b.store(x, dst1);
+        b.cond_store(b.add_checked(x, b.i32(1)), b.false_(), dst2);
+        hir::Function *fn = b.build();
+        require_api_smoke(fn->step_roots.size() == 2, "checked values are not dropped");
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        ctx.strict_empty = true;
+        FunctionBuilder b{ctx};
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.input_arg(I32);
+        b.cond_store(b.add(x, x), b.false_(), dst1);
+        b.cond_store(x, b.false_(), dst2);
+        ErrorInfo info = expect_api_smoke_simjit_error([&] { (void)b.build(); }, ErrorModule::HIR,
+                                                       ErrorKind::InvalidInput, ErrorSubKind::EmptyFunction,
+                                                       "strict_empty must reject functions emptied by optimization");
+        require_api_smoke_contains(info.message, "constant condition", "strict_empty message");
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        ctx.strict_empty = true;
+        FunctionBuilder b{ctx};
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.input_arg(I32);
+        b.store(x, dst1);
+        b.cond_store(b.add(x, x), b.false_(), dst2);
+        hir::Function *fn = b.build();
+        require_api_smoke(fn->step_roots.size() == 1, "strict_empty keeps dropping when a real root remains");
+    }
+}
+
 static void run_public_api_smoke_tests() {
 #if SIMJIT_ASMJIT_BACKEND
     api_smoke_arena_context();
     api_smoke_builder_context();
+    api_smoke_strict_empty();
     api_smoke_operator_overloads();
     api_smoke_sum();
     api_smoke_vectorized_function_types();

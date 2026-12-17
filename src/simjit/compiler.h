@@ -72,6 +72,10 @@ struct CompilationContext {
     // JIT contexts set this from CPUID. By default unrestricted.
     hir::SpecialOp host_supported_vector_special_ops = static_cast<hir::SpecialOp>(UINT16_MAX);
 
+    // Throw when constant condition optimization removes every root, producing empty function.
+    // This is valid, but callers might want to know about it.
+    bool strict_empty = false;
+
     BuildLimits build_limits{};
 };
 
