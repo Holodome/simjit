@@ -30,7 +30,7 @@
 
 // unity build because reasons
 #include "agg_test.cpp"
-#include "api_smoke_test.cpp"
+#include "api_rt.cpp"
 #include "float_test.cpp"
 #include "general_test.cpp"
 #include "int_test.cpp"
