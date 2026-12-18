@@ -113,8 +113,30 @@ static const DslModule &get_dsl() {
 
 #define SV(x) static_cast<int>((x).size()), ((x).data() == nullptr ? "" : (x).data())
 
+static std::string describe_py_value(const py::handle &value) {
+    std::string type = "<unknown>";
+    try {
+        type = py::str(py::type::of(value).attr("__name__"));
+    } catch (const py::error_already_set &) { PyErr_Clear(); }
+    std::string text;
+    try {
+        text = py::repr(value);
+    } catch (const py::error_already_set &) {
+        PyErr_Clear();
+        return type + "(<unrepresentable>)";
+    }
+    constexpr size_t kMaxValueLength = 64;
+    if (text.size() > kMaxValueLength) {
+        text.resize(kMaxValueLength);
+        text += "...";
+    }
+    return type + "(" + text + ")";
+}
+
 static std::string_view py_string_view(py::handle value, std::string_view field_name) {
-    if (!PyUnicode_Check(value.ptr())) { throw py::type_error(sj::format("%.*s must be str", SV(field_name))); }
+    if (!PyUnicode_Check(value.ptr())) {
+        throw py::type_error(sj::format("%.*s must be str, got %s", SV(field_name), describe_py_value(value).c_str()));
+    }
     Py_ssize_t size = 0;
     const char *data = PyUnicode_AsUTF8AndSize(value.ptr(), &size);
     if (data == nullptr) { throw py::error_already_set(); }
@@ -126,7 +148,8 @@ template <typename Enum> static Enum py_enum_value(py::handle value, std::string
     try {
         return value.cast<Enum>();
     } catch (const py::cast_error &) {
-        throw py::type_error(sj::format("%.*s must be a native enum value", SV(field_name)));
+        throw py::type_error(
+            sj::format("%.*s must be a native enum value, got %s", SV(field_name), describe_py_value(value).c_str()));
     }
 }
 
@@ -175,7 +198,9 @@ static LogicalType parse_type(const py::handle &ty) {
 static py::str py_string_from_view(std::string_view value);
 
 static std::string_view borrow_string_view(py::handle value, std::string_view field_name) {
-    if (!PyUnicode_Check(value.ptr())) { throw py::type_error(sj::format("%.*s must be str", SV(field_name))); }
+    if (!PyUnicode_Check(value.ptr())) {
+        throw py::type_error(sj::format("%.*s must be str, got %s", SV(field_name), describe_py_value(value).c_str()));
+    }
     Py_ssize_t size = 0;
     const char *data = PyUnicode_AsUTF8AndSize(value.ptr(), &size);
     if (data == nullptr) { throw py::error_already_set(); }
@@ -233,7 +258,7 @@ static bool parse_optional_dsl_type(const py::handle &ty, LogicalType *out) {
 static DslNodeKind dsl_node_kind(const py::handle &expr) {
     const auto &dsl = get_dsl();
     if (!py::isinstance(expr, dsl.Expr)) {
-        throw py::type_error(sj::format("expected simjit.ir.Expr, got %s", py::str(expr).cast<std::string>().c_str()));
+        throw py::type_error(sj::format("expected simjit.ir.Expr, got %s", describe_py_value(expr).c_str()));
     }
     if (py::isinstance(expr, dsl.ConstExpr)) { return DslNodeKind::Const; }
     if (py::isinstance(expr, dsl.LoadExpr)) { return DslNodeKind::Load; }
@@ -298,7 +323,8 @@ static ConstPayload parse_const_payload(const py::handle &expr, bool has_declare
         payload.signed_int = signed_value;
         return payload;
     }
-    throw py::type_error("ConstExpr.value must be bool, int, or float");
+    throw py::type_error(
+        sj::format("ConstExpr.value must be bool, int, or float, got %s", describe_py_value(value).c_str()));
 }
 
 struct DslImportState {

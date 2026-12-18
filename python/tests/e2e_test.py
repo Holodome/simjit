@@ -584,6 +584,19 @@ def test_dsl_index():
     assert_array_equal(result, np.arange(len(result), dtype=np.int32))
 
 
+def test_error_messages_carry_argument_info():
+    buffers = {"r": ir.BufferHandle(ty=ir.I32, buf=np.zeros(4, dtype=np.int32))}
+
+    with pytest.raises(TypeError, match=r"ConstExpr\.value must be bool, int, or float, got str\('abc'\)"):
+        run_ir(buffers, {"r": ir.ConstExpr(dt=ir.I32, value="abc")}, 4)
+
+    with pytest.raises(TypeError, match="expected simjit.ir.Expr, got str\('not an expr'\)"):
+        simjit_ext.run_native({"r": buffers["r"]}, [("r", "not an expr")], 4)
+
+    with pytest.raises(ValueError, match="integer constant does not fit signed target: 18446744073709551615"):
+        run_ir(buffers, {"r": ir.ConstExpr(dt=ir.I32, value=2**64 - 1)}, 4)
+
+
 def test_dsl_row_count():
     result = np.zeros(8, dtype=np.int64)
     run_ir(
