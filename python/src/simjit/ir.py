@@ -103,6 +103,11 @@ class IndexExpr(Expr):
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True, slots=True)
+class RowCountExpr(Expr):
+    pass
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True, slots=True)
 class ArithBinaryExpr(Expr):
     op: ArithBinaryOp
     lhs: Expr

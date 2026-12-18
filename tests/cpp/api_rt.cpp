@@ -1446,11 +1446,56 @@ static void api_rt_strict_empty() {
     }
 }
 
+static void api_rt_row_count() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I64);
+        b.store(b.sub(b.row_count(I64), b.index(I64)), dst);
+        hir::Function *hir = b.build();
+        mir::Function *mir = lower_vectorized(hir);
+        bool in_prologue = false;
+        for (const mir::Step *step : mir->prologue_roots) {
+            if (step->is(mir::StepKind::RowCount)) { in_prologue = step->dtype.is_vec(); }
+        }
+        require_api_rt(in_prologue, "vector row count is hoisted to the prologue");
+        for (const mir::Step *step : mir->main_loop_roots) {
+            require_api_rt(!step->is(mir::StepKind::RowCount), "row count does not run inside the main loop");
+        }
+        bool scalar_row_count_in_remainder = false;
+        traverse_steps_postorder_unique(
+            mir->step_id_count, nonstd::span<mir::Step *const>{mir->remainder_roots}, [&](mir::Step *step) {
+                if (step->is(mir::StepKind::RowCount)) {
+                    scalar_row_count_in_remainder = step->dtype.is_scalar() && step->dtype.as_scalar() == I64;
+                }
+            });
+        require_api_rt(scalar_row_count_in_remainder, "scalar remainder lowers row count to a scalar step");
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I64);
+        b.store(b.row_count(I64), dst);
+        hir::Function *hir = b.build();
+        mir::Function *mir = mir::hir_to_mir(hir);
+        require_api_rt(mir->prologue_roots.empty(), "scalar mode never hoists row count");
+        bool in_remainder = false;
+        traverse_steps_postorder_unique(mir->step_id_count, nonstd::span<mir::Step *const>{mir->remainder_roots},
+                                        [&](mir::Step *step) {
+                                            if (step->is(mir::StepKind::RowCount)) { in_remainder = true; }
+                                        });
+        require_api_rt(in_remainder, "scalar row count lowers to a remainder step");
+    }
+}
+
 static void run_public_api_rt_tests() {
 #if SIMJIT_ASMJIT_BACKEND
     api_rt_arena_context();
     api_rt_builder_context();
     api_rt_strict_empty();
+    api_rt_row_count();
     api_rt_operator_overloads();
     api_rt_sum();
     api_rt_vectorized_function_types();

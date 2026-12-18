@@ -52,6 +52,7 @@ using namespace pybind11::literals;
     X(LoadSplatExpr)       \
     X(GatherExpr)          \
     X(IndexExpr)           \
+    X(RowCountExpr)        \
     X(ArithBinaryExpr)     \
     X(PredicateBinaryExpr) \
     X(ArithUnaryExpr)      \
@@ -239,6 +240,7 @@ static DslNodeKind dsl_node_kind(const py::handle &expr) {
     if (py::isinstance(expr, dsl.LoadSplatExpr)) { return DslNodeKind::LoadSplat; }
     if (py::isinstance(expr, dsl.GatherExpr)) { return DslNodeKind::Gather; }
     if (py::isinstance(expr, dsl.IndexExpr)) { return DslNodeKind::Index; }
+    if (py::isinstance(expr, dsl.RowCountExpr)) { return DslNodeKind::RowCount; }
     if (py::isinstance(expr, dsl.ArithBinaryExpr)) { return DslNodeKind::ArithBinary; }
     if (py::isinstance(expr, dsl.PredicateBinaryExpr)) { return DslNodeKind::PredicateBinary; }
     if (py::isinstance(expr, dsl.ArithUnaryExpr)) { return DslNodeKind::ArithUnary; }
@@ -407,6 +409,7 @@ struct DslImportState {
                 return node_id;
             }
         case DslNodeKind::Index:
+        case DslNodeKind::RowCount:
             reserve_children(node, 0);
             return node_id;
             SIMJIT_MATCH (DslNodeKind::ArithBinary) {
@@ -1349,6 +1352,7 @@ static void append_signature_node_payload(std::string &out, const DslProgram &pr
             return;
         }
     case DslNodeKind::Index:
+    case DslNodeKind::RowCount:
     case DslNodeKind::PredicateNot:
     case DslNodeKind::BitCast:
     case DslNodeKind::Select:

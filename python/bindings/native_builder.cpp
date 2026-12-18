@@ -520,7 +520,9 @@ struct NativeBuilderImpl {
                 return static_cast<int64_t>(payload.unsigned_int);
             case ConstPayloadKind::Bool:
             case ConstPayloadKind::Float:
-            case ConstPayloadKind::None: throw_native_type_error("integer constant expected");
+            case ConstPayloadKind::None:
+                throw_native_type_error(
+                    simjit::format("integer constant expected, got %s", show_const_payload_kind(payload.kind)));
             }
             SIMJIT_UNREACHABLE();
         };
@@ -675,6 +677,9 @@ struct NativeBuilderImpl {
     }
 
     sj::Value index_expr(NodeId, const LogicalType &ty) { return builder.index(ty.dtype); }
+    sj::Value row_count_expr(NodeId, const LogicalType &ty) {
+        return builder.numeral(sj::NumeralKind::RowCount, ty.dtype);
+    }
 
     LoweredValue arith_binary_expr(NodeId id) {
         const DslNode &node = native_node(id);
@@ -1263,6 +1268,7 @@ struct NativeBuilderImpl {
         case DslNodeKind::LoadSplat: return load_splat_expr(id);
         case DslNodeKind::Gather: return gather_expr(id, ty);
         case DslNodeKind::Index: return index_expr(id, ty);
+        case DslNodeKind::RowCount: return row_count_expr(id, ty);
         case DslNodeKind::ArithBinary: return arith_binary_expr(id);
         case DslNodeKind::PredicateBinary: return predicate_binary_expr(id);
         case DslNodeKind::ArithUnary: return arith_unary_expr(id);

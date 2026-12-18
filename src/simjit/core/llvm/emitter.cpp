@@ -122,6 +122,7 @@ struct LLVMBuilder {
     llvm::Function *function;
 
     llvm::Value *counter_ptr;
+    llvm::Value *rows_count_arg = nullptr;
     llvm::BasicBlock *function_block;
 
     ArenaArray<V *> value_map{};
@@ -814,6 +815,13 @@ struct LLVMBuilder {
                 }
                 return v;
             }
+            SIMJIT_MATCH (StepKind::RowCount) {
+                V *v = rows_count_arg;
+                if (step->dtype != ScalarDataType::I64) {
+                    return b->CreateTrunc(v, scalar_type_to_llvm(step->dtype.as_scalar()));
+                }
+                return v;
+            }
             SIMJIT_MATCH (StepKind::ScalarArithBinaryOverflow) {
                 int intrin = 0;
                 switch (data.op) {
@@ -970,6 +978,14 @@ struct LLVMBuilder {
                 V *updated = b->CreateNUWAdd(cur, inc);
                 store_acc(data.acc, updated);
                 return cur;
+            }
+            SIMJIT_MATCH (StepKind::RowCount) {
+                llvm::VectorType *llvm_type = vec_type_to_llvm(step->dtype.as_vec());
+                V *scalar = rows_count_arg;
+                if (step->dtype != ScalarDataType::I64) {
+                    scalar = b->CreateTrunc(scalar, scalar_type_to_llvm(step->dtype.as_vec().to_scalar()));
+                }
+                return b->CreateVectorSplat(llvm_type->getElementCount(), scalar);
             }
             SIMJIT_MATCH (StepKind::Load) {
                 ArgInfo &info = func_args[data.addr.arg];
@@ -1508,7 +1524,7 @@ static void compile_function(LLVMBuilder &builder, const Function *func) {
     builder.b->SetInsertPoint(entry);
 
     llvm::Argument *args_it = builder.function->arg_begin();
-    V *rows_count_arg = args_it++;
+    builder.rows_count_arg = args_it++;
     builder.func_args = func->ctx->arena->alloc_array<ArgInfo>(func->args.size());
     for (const ArgumentDecl &arg : func->args) {
         ArgInfo info{};
@@ -1558,13 +1574,13 @@ static void compile_function(LLVMBuilder &builder, const Function *func) {
     llvm::BasicBlock *remainder_entry =
         !func->remainder_roots.empty() ? llvm::BasicBlock::Create(*builder.context, "remainder_loop", builder.function)
                                        : end;
-    builder.counter_ptr = builder.b->CreateAlloca(rows_count_arg->getType());
+    builder.counter_ptr = builder.b->CreateAlloca(builder.rows_count_arg->getType());
     builder.b->CreateStore(builder.b->getInt64(0), builder.counter_ptr);
     if (!func->main_loop_roots.empty()) {
         llvm::BasicBlock *loop = llvm::BasicBlock::Create(*builder.context, "loop", builder.function);
         llvm::Value *last_simd_idx =
-            builder.b->CreateAnd(rows_count_arg, builder.b->getInt64(-(int64_t)func->loop_width));
-        builder.b->CreateCondBr(builder.b->CreateICmpULT(rows_count_arg, builder.b->getInt64(func->loop_width)),
+            builder.b->CreateAnd(builder.rows_count_arg, builder.b->getInt64(-(int64_t)func->loop_width));
+        builder.b->CreateCondBr(builder.b->CreateICmpULT(builder.rows_count_arg, builder.b->getInt64(func->loop_width)),
                                 remainder_entry, loop);
 
         builder.b->SetInsertPoint(loop);
@@ -1581,7 +1597,7 @@ static void compile_function(LLVMBuilder &builder, const Function *func) {
         V *old_counter = builder.b->CreateLoad(builder.b->getInt64Ty(), builder.counter_ptr);
         llvm::BasicBlock *remainder_block =
             llvm::BasicBlock::Create(*builder.context, "remainder_body", builder.function);
-        builder.b->CreateCondBr(builder.b->CreateICmpEQ(old_counter, rows_count_arg), end, remainder_block);
+        builder.b->CreateCondBr(builder.b->CreateICmpEQ(old_counter, builder.rows_count_arg), end, remainder_block);
         builder.b->SetInsertPoint(remainder_block);
         builder.steps_to_llvm(func->remainder_roots);
         V *incremeted_counter = builder.b->CreateNUWAdd(old_counter, builder.b->getInt64(1));

@@ -319,6 +319,7 @@ const char *show_step_kind(StepKind kind) noexcept {
     case StepKind::Select: return "select";
     case StepKind::VecIndex: return "vec-index";
     case StepKind::ScalarIndex: return "scalar-index";
+    case StepKind::RowCount: return "row-count";
     case StepKind::Scatter: return "scatter";
     case StepKind::Pack: return "pack";
     case StepKind::Pack128: return "pack128";
@@ -483,6 +484,7 @@ struct ExprShowState {
                 wr("cond=%%%u truthy=%%%u falsy=%%%u", ref(data.cond), ref(data.truthy), ref(data.falsy));
             SIMJIT_MATCH (StepKind::VecIndex) wr("inc=%%%u", ref(data.inc));
             SIMJIT_MATCH (StepKind::ScalarIndex) return;
+            SIMJIT_MATCH (StepKind::RowCount) return;
             SIMJIT_MATCH (StepKind::Scatter) wr("idx=%%%u arg=%%%u", ref(data.idx), ref(data.arg));
             SIMJIT_MATCH (StepKind::CondScatter)
                 wr("idx=%%%u arg=%%%u cond=%%%u", ref(data.idx), ref(data.arg), ref(data.cond));
@@ -1245,7 +1247,7 @@ struct MirConstructState {
     void loop_invariant_code_motion() {
         auto move_const = [&](Step *x) {
             if ((x->is(StepKind::Const) && !x->dtype.is_scalar()) || x->is(StepKind::LoadSplat) ||
-                x->is(StepKind::VecConst)) {
+                x->is(StepKind::VecConst) || (x->is(StepKind::RowCount) && !x->dtype.is_scalar())) {
                 prologue_roots.push_back(x);
             }
         };
@@ -3093,6 +3095,7 @@ struct MirConstructState {
                 return sm.gather({data.data, idx}, node->dtype.as_vec());
             }
             SIMJIT_MATCH (hir::StepKind::Numeral) {
+                if (data.kind == NumeralKind::RowCount) { return sm.row_count({}, node->dtype); }
                 VecDataType dtype = node->dtype.as_vec();
                 VecDataType idx_ty = dtype;
                 if (dtype.elem == VecElemType::F32) idx_ty.elem = VecElemType::I32;
@@ -4089,6 +4092,7 @@ struct MirConstructState {
             }
             SIMJIT_MATCH (hir::StepKind::Gather) return sm.gather({data.data, ref(data.idx)}, sdtype);
             SIMJIT_MATCH (hir::StepKind::Numeral) {
+                if (data.kind == NumeralKind::RowCount) { return sm.row_count({}, sdtype); }
                 ScalarDataType idx_ty = sdtype;
                 if (sdtype == ScalarDataType::F32) idx_ty = ScalarDataType::I32;
                 if (sdtype == ScalarDataType::F64) idx_ty = ScalarDataType::I64;
@@ -4346,7 +4350,8 @@ struct MirConstructState {
             // We allow consts to appear in prologue through LICM
             case StepKind::Const:
             case StepKind::LoadSplat:
-            case StepKind::VecConst: continue;
+            case StepKind::VecConst:
+            case StepKind::RowCount: continue;
             default: break;
             }
             SIMJIT_ASSERT(is_root_step(node->kind));

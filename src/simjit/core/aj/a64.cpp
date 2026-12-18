@@ -2142,6 +2142,12 @@ struct CompileState {
         return counter;
     }
 
+    AnyR scalar_row_count(const Step *step, SuggestedReg *) {
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        if (sdtype == ScalarDataType::I32) { return row_count.r32(); }
+        return row_count;
+    }
+
     AnyR scalar_permute(const Step *step, SuggestedReg *) {
         auto &data = step->step_data<StepKind::ScalarPermute>();
         ScalarDataType sdtype = step->dtype.as_scalar();
@@ -2396,6 +2402,7 @@ struct CompileState {
         case StepKind::ScalarArithBinaryOverflow:
             SIMJIT_MUSTTAIL return scalar_arith_binary_overflow(step, suggested_dst);
         case StepKind::ScalarIndex: SIMJIT_MUSTTAIL return scalar_index(step, suggested_dst);
+        case StepKind::RowCount: SIMJIT_MUSTTAIL return scalar_row_count(step, suggested_dst);
         case StepKind::ScalarPermute: SIMJIT_MUSTTAIL return scalar_permute(step, suggested_dst);
         case StepKind::Scatter: SIMJIT_MUSTTAIL return scalar_scatter(step, suggested_dst);
         case StepKind::CondScatter: SIMJIT_MUSTTAIL return scalar_cond_scatter(step, suggested_dst);
@@ -2643,6 +2650,31 @@ struct CompileState {
             init_f64_const(reg, data.as_f64(), true);
             break;
         }
+        }
+        return reg;
+    }
+
+    AnyR vec_row_count(const Step *step, SuggestedReg *) {
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR reg = cc.new_vec128();
+        switch (vdtype.elem) {
+        case VecElemType::I64:
+            reg = reg.d2();
+            cc.dup(reg, row_count);
+            break;
+        case VecElemType::I32:
+            reg = reg.s4();
+            cc.dup(reg, row_count.r32());
+            break;
+        case VecElemType::I16:
+            reg = reg.h8();
+            cc.dup(reg, row_count.r32());
+            break;
+        case VecElemType::I8:
+            reg = reg.b16();
+            cc.dup(reg, row_count.r32());
+            break;
+        default: messed_up("Invalid row count element type %s", show_vec_elem_type(vdtype.elem));
         }
         return reg;
     }
@@ -4040,6 +4072,7 @@ struct CompileState {
         case StepKind::Pack128: SIMJIT_MUSTTAIL return vec_pack128(step, suggested_dst);
         case StepKind::Const: SIMJIT_MUSTTAIL return vec_const(step, suggested_dst);
         case StepKind::VecConst: SIMJIT_MUSTTAIL return vec_vec_const(step, suggested_dst);
+        case StepKind::RowCount: SIMJIT_MUSTTAIL return vec_row_count(step, suggested_dst);
         case StepKind::LoadDeinterleave: SIMJIT_MUSTTAIL return vec_load_deinterleave(step, suggested_dst);
         case StepKind::Load: SIMJIT_MUSTTAIL return vec_load(step, suggested_dst);
         case StepKind::LoadSplat: SIMJIT_MUSTTAIL return vec_load_splat(step, suggested_dst);

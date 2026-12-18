@@ -2719,6 +2719,12 @@ struct CompileState {
         return counter;
     }
 
+    AnyR scalar_row_count(const Step *step) {
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        if (sdtype == ScalarDataType::I32) { return row_count.r32(); }
+        return row_count;
+    }
+
     AnyR scalar_permute(const Step *step) {
         auto &data = step->step_data<StepKind::ScalarPermute>();
         ScalarDataType sdtype = step->dtype.as_scalar();
@@ -2894,6 +2900,7 @@ struct CompileState {
         case StepKind::Select: SIMJIT_MUSTTAIL return scalar_select(step);
         case StepKind::ScalarArithBinaryOverflow: SIMJIT_MUSTTAIL return scalar_arith_binary_overflow(step);
         case StepKind::ScalarIndex: SIMJIT_MUSTTAIL return scalar_index(step);
+        case StepKind::RowCount: SIMJIT_MUSTTAIL return scalar_row_count(step);
         case StepKind::ScalarPermute: SIMJIT_MUSTTAIL return scalar_permute(step);
         case StepKind::Scatter: SIMJIT_MUSTTAIL return scalar_scatter(step);
         case StepKind::CondScatter: SIMJIT_MUSTTAIL return scalar_cond_scatter(step);
@@ -3022,6 +3029,28 @@ struct CompileState {
         VecDataType vdtype = step->dtype.as_vec();
         VecR reg = create_vec_reg(vdtype);
         init_vec_const(reg, vdtype, data);
+        return reg;
+    }
+
+    AnyR vec_row_count(const Step *step, const MaskPushdownInfo *) {
+        VecDataType vdtype = step->dtype.as_vec();
+        VecR reg = create_vec_reg(vdtype);
+        switch (vdtype.elem) {
+            INVALID_FLOAT_CASES;
+        case VecElemType::I64: cc.vpbroadcastq(reg, row_count); break;
+        case VecElemType::I32: cc.vpbroadcastd(reg, row_count.r32()); break;
+        case VecElemType::I16:
+        case VecElemType::I8: {
+            VecR tmp = cc.new_vec128();
+            cc.vmovd(tmp, row_count.r32());
+            if (vdtype.elem == VecElemType::I16) {
+                cc.vpbroadcastw(reg, tmp);
+            } else {
+                cc.vpbroadcastb(reg, tmp);
+            }
+            break;
+        }
+        }
         return reg;
     }
 
@@ -4514,6 +4543,7 @@ struct CompileState {
         case StepKind::I128Div: messed_up("this is scalar instruction");
         case StepKind::Const: SIMJIT_MUSTTAIL return vec_const(step, mask_pushdown);
         case StepKind::VecConst: SIMJIT_MUSTTAIL return vec_vec_const(step, mask_pushdown);
+        case StepKind::RowCount: SIMJIT_MUSTTAIL return vec_row_count(step, mask_pushdown);
         case StepKind::Load: SIMJIT_MUSTTAIL return vec_load(step, mask_pushdown);
         case StepKind::LoadSplat: SIMJIT_MUSTTAIL return vec_load_splat(step, mask_pushdown);
         case StepKind::Gather: SIMJIT_MUSTTAIL return vec_gather(step, mask_pushdown);

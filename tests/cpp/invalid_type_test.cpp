@@ -406,6 +406,9 @@ static void add_misc_tests(std::vector<Test> &tests) {
             add_invalid(tests, [dtype](FunctionBuilder &b) { b.output_arg(b.index(dtype)); });
         }
         if (!is_simple_int_dtype(dtype)) {
+            add_invalid(tests, [dtype](FunctionBuilder &b) { b.output_arg(b.row_count(dtype)); });
+        }
+        if (!is_simple_int_dtype(dtype)) {
             add_invalid(tests, [dtype](FunctionBuilder &b) { b.output_arg(b.permute(b.input_arg(dtype), 0, false)); });
             add_invalid(tests, [dtype](FunctionBuilder &b) { b.output_arg(b.permute(b.input_arg(dtype), 0, true)); });
             add_invalid(tests, [dtype](FunctionBuilder &b) {

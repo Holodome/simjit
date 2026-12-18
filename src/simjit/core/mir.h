@@ -121,6 +121,8 @@ struct IndexData {
     Step *inc;
 };
 
+struct RowCountData {};
+
 struct StoreInterleaveData {
     Step *even{};
     Step *odd{};
@@ -309,6 +311,7 @@ enum class StepKind : uint8_t {
     Ternarylogic,
     CondStore,
     ScalarIndex,
+    RowCount,
     ScalarArithBinaryOverflow,
     VecConst,
     VecPermute,
@@ -361,6 +364,7 @@ private:
         CombineMaskData combine_mask;
         VecConstData vec_const;
         IndexData index;
+        RowCountData row_count;
         ScatterData scatter;
         PackData pack;
         Pack128Data pack128;
@@ -426,6 +430,7 @@ enum class AllowedDataTypes : uint8_t {
     X(ternarylogic, Ternarylogic, ternarylogic, Vec)                              \
     X(cond_store, CondStore, cond_store, ScalarOrVec)                             \
     X(scalar_index, ScalarIndex, index, Scalar)                                   \
+    X(row_count, RowCount, row_count, Any)                                        \
     X(ab_overflow, ScalarArithBinaryOverflow, ab_overflow, Scalar)                \
     X(vec_const, VecConst, vec_const, Vec)                                        \
     X(vec_permute, VecPermute, vec_permute, Vec)                                  \
@@ -488,6 +493,7 @@ template <typename Fn> void step_recurse(Step *step, Fn process) {
     case StepKind::AccLoad:
     case StepKind::LoadSplat:
     case StepKind::ScalarIndex:
+    case StepKind::RowCount:
         break;
 
         SIMJIT_MATCH (StepKind::VecIndex) {
@@ -814,6 +820,7 @@ constexpr bool is_scalar_step(StepKind kind) noexcept {
     case StepKind::AccLoad:
     case StepKind::AccStore:
     case StepKind::ScalarIndex:
+    case StepKind::RowCount:
     case StepKind::Scatter:
     case StepKind::Pack:
     case StepKind::Pack128:

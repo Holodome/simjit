@@ -194,6 +194,17 @@ static void add_constant_false_condition_store_tests(std::vector<Test> &tests) {
     });
 }
 
+static void add_row_count_tests(std::vector<Test> &tests) {
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I64);
+        b.store(b.row_count(I64), dst);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I32);
+        b.store(b.sub(b.row_count(I32), b.index(I32)), dst);
+    });
+}
+
 static std::vector<Test> make_misc_tests() {
     std::vector<Test> tests;
     add_binary_identity_peephole_runtime_tests(tests);
@@ -203,6 +214,7 @@ static std::vector<Test> make_misc_tests() {
     add_cross_expression_alias_tests(tests);
     add_grouped_table_alias_tests(tests);
     add_constant_false_condition_store_tests(tests);
+    add_row_count_tests(tests);
     return tests;
 }
 

@@ -2113,6 +2113,11 @@ return vreinterpretq_s64_s32(vbslq_s32(high_zero, vaddq_s32(high32, clz32), high
                                                const_data_to_cpp(data, dtype.to_scalar()).c_str());
         }
         case StepKind::VecConst: return vec_const_to_cpp(step, step->step_data<StepKind::VecConst>());
+        case StepKind::RowCount: {
+            if (!step->dtype.is_vec()) { return unexpected_step_dtype(step, "vector"); }
+            VecDataType dtype = step->dtype.as_vec();
+            return cpp_var_decl(step) + format("%s(nelems)", arm_dup_intrin_name(dtype).c_str());
+        }
         case StepKind::VecIndex: {
             const auto &data = step->step_data<StepKind::VecIndex>();
             VecDataType dtype = step->dtype.as_vec();

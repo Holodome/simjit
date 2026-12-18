@@ -584,6 +584,16 @@ def test_dsl_index():
     assert_array_equal(result, np.arange(len(result), dtype=np.int32))
 
 
+def test_dsl_row_count():
+    result = np.zeros(8, dtype=np.int64)
+    run_ir(
+        {"result": ir.BufferHandle(ty=ir.I64, buf=result)},
+        {"result": ir.RowCountExpr(dt=ir.I64)},
+        8,
+    )
+    assert_array_equal(result, np.full(8, 8, dtype=np.int64))
+
+
 def test_dsl_numeral():
     result = np.zeros(32, dtype=np.int32)
     run_ir(

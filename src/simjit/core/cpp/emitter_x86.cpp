@@ -1081,6 +1081,11 @@ struct X86CppEmitter : CppEmitterBase {
                 auto caller = typecheck_intrin_call(intrin, step, vec_dtype.to_scalar());
                 return call_intrin_var(caller, step, const_data_to_cpp(data, vec_dtype.to_scalar()));
             }
+            SIMJIT_MATCH (StepKind::RowCount) {
+                VecDataType vec_dtype = step->dtype.as_vec();
+                const auto &intrin = x86::set1_map.lookup(vec_dtype);
+                return cpp_var_decl(step) + unsafe_intrin_call(intrin, "nelems");
+            }
             SIMJIT_MATCH (StepKind::VecIndex) {
                 VecDataType vdtype = step->dtype.as_vec();
                 const auto &add_intrin = x86::add_map.lookup(vdtype);

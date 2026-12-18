@@ -120,6 +120,17 @@ enum class ConstPayloadKind : uint8_t {
     Float,
 };
 
+constexpr const char *show_const_payload_kind(ConstPayloadKind kind) {
+    switch (kind) {
+    case ConstPayloadKind::None: return "none";
+    case ConstPayloadKind::Bool: return "bool";
+    case ConstPayloadKind::SignedInt: return "sint";
+    case ConstPayloadKind::UnsignedInt: return "uint";
+    case ConstPayloadKind::Float: return "float";
+    }
+    SIMJIT_UNREACHABLE();
+}
+
 struct ConstPayload {
     ConstPayloadKind kind = ConstPayloadKind::None;
     union {
@@ -270,6 +281,7 @@ enum class DslNodeKind : uint8_t {
     PredicateAgg,
     CountIf,
     GroupedArithAgg,
+    RowCount,
 };
 
 struct DslNode {

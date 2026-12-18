@@ -109,13 +109,19 @@ def gather(idx: ValueLike, name: str, dt: ir.ScalarType | None = None) -> Expr:
 
 
 def numeral(kind: str, dt: ir.ScalarType | None = None) -> Expr:
-    if kind != "index":
-        raise ValueError(f"unknown numeral kind: {kind}")
-    return Expr(ir.IndexExpr(dt=dt))
+    if kind == "index":
+        return Expr(ir.IndexExpr(dt=dt))
+    if kind == "row_count":
+        return Expr(ir.RowCountExpr(dt=dt))
+    raise ValueError(f"unknown numeral kind: {kind}")
 
 
 def index(dt: ir.ScalarType | None = None) -> Expr:
     return numeral("index", dt)
+
+
+def row_count(dt: ir.ScalarType | None = None) -> Expr:
+    return numeral("row_count", dt)
 
 
 def arith_binary(

@@ -379,6 +379,7 @@ enum class CmpOp : uint8_t {
 
 enum class NumeralKind : uint8_t {
     Index,
+    RowCount,
 };
 
 enum class IntCastKind : uint8_t {
@@ -644,6 +645,7 @@ public:
     Value permute(Value a, uint64_t permute_idxs, bool is_bit);
     Value numeral(NumeralKind kind, ScalarDataType dtype);
     Value index(ScalarDataType dtype) { return numeral(NumeralKind::Index, dtype); }
+    Value row_count(ScalarDataType dtype) { return numeral(NumeralKind::RowCount, dtype); }
 
     //
     // High-level stuff

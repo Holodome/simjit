@@ -291,6 +291,7 @@ template <> struct hl::from_list<simjit::NumeralKind> {
     simjit::NumeralKind operator()(hl::value x) {
         std::string_view s = x.as_string_view();
         if (s == "index") return simjit::NumeralKind::Index;
+        if (s == "row-count") return simjit::NumeralKind::RowCount;
         serialization_error("Invalid NumeralKind value %.*s", SV(s));
     }
 };

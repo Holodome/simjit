@@ -784,6 +784,7 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
     ScalarDataType sdtype = step->dtype.as_scalar();
     switch (step->kind) {
         SIMJIT_MATCH (StepKind::ScalarIndex) { return cpp_var_decl(step) + "i"; }
+        SIMJIT_MATCH (StepKind::RowCount) { return cpp_var_decl(step) + "nelems"; }
         SIMJIT_MATCH (StepKind::Const) { return cpp_var_decl(step) + const_data_to_cpp(data, step->dtype.as_scalar()); }
         SIMJIT_MATCH (StepKind::Load) {
             const ArgumentDecl &arg = func->args[data.addr.arg];
