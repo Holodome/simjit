@@ -11,6 +11,10 @@
 #include "simjit/core/llvm/emitter.h"
 #include "simjit/jit.h"
 #endif
+#if SIMJIT_ASMJIT_BACKEND
+#include "simjit/asmjit.h"
+#include "simjit/jit.h"
+#endif
 #include "simjit/simjit.h"
 
 #include <algorithm>
@@ -35,6 +39,20 @@ static hir::Step *single_stored_step(hir::Function *fn) {
     hir::Step *root = fn->step_roots[0];
     SIMJIT_ASSERT(root->is(hir::StepKind::Store));
     return root->step_data<hir::StepKind::Store>().what;
+}
+
+template <typename Fn>
+static void expect_simjit_error(Fn fn, ErrorModule module, ErrorKind kind, ErrorSubKind subkind) {
+    try {
+        fn();
+    } catch (const SimjitException &e) {
+        ErrorInfo info = e.info();
+        SIMJIT_ASSERT(info.module == module);
+        SIMJIT_ASSERT(info.kind == kind);
+        SIMJIT_ASSERT(info.subkind == subkind);
+        return;
+    }
+    SIMJIT_ASSERT(!"expected SimjitException");
 }
 
 static void add_argument_usage_tests(std::vector<IntegrationTest> &tests) {
@@ -3023,6 +3041,674 @@ static void add_asmjit_a64_interleave_tests(std::vector<IntegrationTest> &tests)
 #endif
 }
 
+static void interleave_and_i128_shapes() {
+    using hir::SpecialOp;
+
+    // Repeated calls share lane steps (CSE), and the carrier keeps its explicit
+    // interleaved-half declaration.
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg_interleaved(I32);
+        DeinterleavedPair first = builder.load2(src);
+        DeinterleavedPair second = builder.load2(src);
+        SIMJIT_ASSERT(first.even.step_ == second.even.step_);
+        SIMJIT_ASSERT(first.odd.step_ == second.odd.step_);
+        SIMJIT_ASSERT(first.even.step_ != first.odd.step_);
+        builder.store(builder.add(first.even, builder.i32(1)), builder.arg(I32));
+        builder.store(second.odd, builder.arg(I32));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->args[src.idx_].dtype == I64 && fn->args[src.idx_].interleaved &&
+                      fn->args[src.idx_].interleaved_half_dtype == I32);
+        size_t lane_count = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                if (!step->is(hir::StepKind::LoadDeinterleave)) { return; }
+                auto &data = step->step_data<hir::StepKind::LoadDeinterleave>();
+                SIMJIT_ASSERT(data.lane_count == 2);
+                SIMJIT_ASSERT(data.lane < data.lane_count);
+                ++lane_count;
+            });
+        }
+        SIMJIT_ASSERT(lane_count == 2);
+    }
+
+    // x86 vectorizes deinterleave through vpermi2var.
+    {
+        SpecialOp x86_ops = hir::supported_vector_special_ops_for_arch(Arch::Amd64_AVX512);
+        SIMJIT_ASSERT(bool(x86_ops & SpecialOp::SmallDeinterleave));
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+        FunctionBuilder builder{context};
+        DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
+        builder.store(pair.even, builder.arg(I32));
+        builder.store(pair.odd, builder.arg(I32));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(!fn->is_scalar_only());
+    }
+
+    // i8 lanes require VBMI; hosts without it stage them to scalar while wider lanes stay vectorized.
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+        context.host_supported_vector_special_ops =
+            hir::supported_vector_special_ops_for_arch(Arch::Amd64_AVX512) & ~SpecialOp::SmallDeinterleave;
+        FunctionBuilder builder{context};
+        DeinterleavedPair i8_pair = builder.load2(builder.arg_interleaved(I8));
+        builder.store(i8_pair.even, builder.arg(I8));
+        builder.store(i8_pair.odd, builder.arg(I8));
+        builder.store(builder.load2(builder.arg_interleaved(I32)).even, builder.arg(I32));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(bool(fn->special_ops & SpecialOp::SmallDeinterleave));
+        SIMJIT_ASSERT(fn->is_scalar_only());
+        SIMJIT_ASSERT(bool(fn->unsupported_vector_special_ops() & SpecialOp::SmallDeinterleave));
+    }
+
+    // A gather fed by a deinterleave lane marks the interleaved input as a bounded index source.
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument pairs = builder.arg_interleaved(I32);
+        DeinterleavedPair lanes = builder.load2(pairs);
+        builder.store(builder.gather(lanes.even, builder.arg(I32)), builder.arg(I32));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(bool(fn->argument_usage[pairs.idx_] & hir::ArgumentUsage::BoundedIndex));
+        SIMJIT_ASSERT(fn->args[pairs.idx_].interleaved);
+    }
+
+    // The single-lane API produces the same leaves as the pair API (cross-API CSE).
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg_interleaved(I32);
+        Value single = builder.load2_1(src);
+        DeinterleavedPair pair = builder.load2(src);
+        SIMJIT_ASSERT(single.step_ == pair.odd.step_);
+        SIMJIT_ASSERT(pair.even.step_ != nullptr);
+        builder.store(single, builder.arg(I32));
+        hir::Function *fn = builder.build();
+        size_t lane_count = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                if (step->is(hir::StepKind::LoadDeinterleave)) { ++lane_count; }
+            });
+        }
+        SIMJIT_ASSERT(lane_count == 1);
+    }
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            builder.load_deinterleave(builder.arg_interleaved(I32), 2, 2);
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::InvalidConfiguration);
+    // N-way interleaving is not implemented yet: the general API is restricted to pairs.
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            builder.load_deinterleave(builder.arg_interleaved(I32), 3, 0);
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::InvalidConfiguration);
+
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            builder.load2(builder.arg(I32));
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError);
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument arg = builder.arg(I128);
+        builder.mark_arg_interleave(arg, I64);
+        DeinterleavedPair pair = builder.load2(arg);
+        SIMJIT_ASSERT(pair.even.dtype() == I64 && pair.odd.dtype() == I64);
+    }
+
+    // store_interleave: pair operations use explicit declarations, while ordinary
+    // carrier accesses remain legal on the same argument.
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument dst = builder.arg_interleaved(I32);
+        DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
+        builder.store_interleave(dst, pair.even, pair.odd);
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(bool(fn->argument_usage[dst.idx_] & hir::ArgumentUsage::SequentialWrite));
+        SIMJIT_ASSERT(fn->args[dst.idx_].interleaved);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument dst = builder.arg_interleaved(I32);
+        DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
+        Predicate cond = builder.input_predicate_arg();
+        builder.cond_store_interleave(pair.even, pair.odd, cond, dst, LoadStoreKind::Aligned);
+        hir::Function *fn = builder.build();
+        hir::Step *root = fn->step_roots[0];
+        SIMJIT_ASSERT(root->is(hir::StepKind::StoreInterleave));
+        SIMJIT_ASSERT(root->step_data<hir::StepKind::StoreInterleave>().cond == cond.step_);
+        SIMJIT_ASSERT(root->step_data<hir::StepKind::StoreInterleave>().kind == LoadStoreKind::Aligned);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument dst = builder.arg_interleaved(I32);
+        DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
+        builder.cond_store_interleave(pair.even, pair.odd, builder.true_(), dst);
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots[0]->step_data<hir::StepKind::StoreInterleave>().cond == nullptr);
+    }
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            builder.store_interleave(builder.arg(I32), builder.i32(0), builder.i32(1));
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError);
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            Argument dst = builder.arg_interleaved(I64);
+            builder.store_interleave(dst, builder.i32(0), builder.i32(1));
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError);
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument mixed_src = builder.arg_interleaved(I32);
+        Argument raw_dst = builder.arg(I64);
+        Argument pair_dst = builder.arg_interleaved(I32);
+        Value raw = builder.load(mixed_src);
+        DeinterleavedPair pair = builder.load2(mixed_src);
+        builder.store(raw, raw_dst);
+        builder.store_interleave(pair_dst, pair.even, pair.odd);
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots.size() == 2);
+        SIMJIT_ASSERT(fn->step_roots[0]->is(hir::StepKind::Store));
+        SIMJIT_ASSERT(fn->step_roots[1]->is(hir::StepKind::StoreInterleave));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument left = builder.arg(I128);
+        Argument right = builder.arg(I128);
+        Argument dst = builder.arg(I128);
+        Predicate cond = builder.input_predicate_arg();
+        builder.cond_store(builder.add(builder.load(left), builder.load(right)), cond, dst, LoadStoreKind::Aligned);
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->args[left.idx_].interleaved && fn->args[left.idx_].interleaved_half_dtype == I64);
+        hir::Step *root = fn->step_roots[0];
+        SIMJIT_ASSERT(root->is(hir::StepKind::StoreInterleave));
+        const auto &store = root->step_data<hir::StepKind::StoreInterleave>();
+        SIMJIT_ASSERT(store.cond == cond.step_ && store.kind == LoadStoreKind::Aligned);
+        size_t pair_loads = 0;
+        size_t i64_adds = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *step_root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(step_root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (step->is(hir::StepKind::LoadDeinterleave)) { ++pair_loads; }
+                if (step->is(hir::StepKind::ArithBinary) && step->dtype == I64) { ++i64_adds; }
+            });
+        }
+        SIMJIT_ASSERT(pair_loads == 4);
+        SIMJIT_ASSERT(i64_adds == 3);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument left = builder.arg(I128);
+        Argument right = builder.arg(I128);
+        builder.store(builder.umod(builder.load(left), builder.load(right)), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->is_scalar_only());
+        size_t i128_div_words = 0;
+        hir::Step *first_word = nullptr;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        hir::traverse_steps_postorder_unique(fn->step_roots[0], traversal_state, [&](hir::Step *step) {
+            SIMJIT_ASSERT(step->dtype != I128);
+            if (!step->is(hir::StepKind::I128Div)) { return; }
+            ++i128_div_words;
+            SIMJIT_ASSERT(step->dtype == I64);
+            SIMJIT_ASSERT(step->step_data<hir::StepKind::I128Div>().op == ArithBinaryOp::UMod);
+            if (first_word == nullptr) {
+                first_word = step;
+            } else {
+                SIMJIT_ASSERT(step->step_data<hir::StepKind::I128Div>().partner == first_word);
+            }
+        });
+        SIMJIT_ASSERT(i128_div_words == 2);
+        mir::Function *mir_fn = lower_scalar(fn);
+        size_t mir_i128_div_words = 0;
+        std::vector<uint8_t> mir_traversal_state(mir_fn->step_id_count, 0);
+        for (mir::Step *root : mir_fn->remainder_roots) {
+            mir::traverse_steps_postorder_unique(root, mir_traversal_state, [&](mir::Step *step) {
+                if (step->is(mir::StepKind::I128Div)) { ++mir_i128_div_words; }
+            });
+        }
+        SIMJIT_ASSERT(mir_i128_div_words == 2);
+#if SIMJIT_LLVM_BACKEND
+        SIMJIT_ASSERT(emit_llvm_ir(mir_fn).find("urem i128") != std::string::npos);
+#endif
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.store(builder.udiv(builder.input_arg(I128), builder.con(7, I128)), builder.arg(I128));
+        SIMJIT_ASSERT(builder.build()->is_scalar_only());
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::I128Rewrite,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.store(builder.div(builder.input_arg(I128), builder.input_arg(I128)), builder.arg(I128));
+        expect_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
+                            ErrorSubKind::UnsupportedFeature);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Value value = builder.input_arg(I128);
+        Predicate cond = builder.input_predicate_arg();
+        builder.min_agg(value, builder.arg(I128));
+        builder.umax_agg_if(value, cond, builder.arg(I128));
+        builder.andnot_agg(value, builder.arg(I128));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots.size() == 3);
+        for (hir::Step *root : fn->step_roots) {
+            SIMJIT_ASSERT(root->is(hir::StepKind::AccI128));
+            const auto &agg = root->step_data<hir::StepKind::AccI128>();
+            SIMJIT_ASSERT(agg.low->dtype == I64 && agg.high->dtype == I64);
+        }
+        const auto &conditional = fn->step_roots[1]->step_data<hir::StepKind::AccI128>();
+        SIMJIT_ASSERT(conditional.cond == cond.step_);
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->is(hir::StepKind::AccI128) || step->dtype != I128);
+            });
+        }
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::I128Rewrite,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.min_agg(builder.input_arg(I128), builder.arg(I128));
+        expect_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
+                            ErrorSubKind::UnsupportedFeature);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.sum(builder.input_arg(I8), builder.arg(I16));
+        builder.sum(builder.input_arg(I16), builder.arg(I32));
+        builder.sum(builder.input_arg(I32), builder.arg(I64));
+        Value i64 = builder.input_arg(I64);
+        builder.sum(i64, builder.arg(I128));
+
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots.size() == 4);
+        for (size_t i = 0; i < 3; ++i) {
+            const auto &sum = fn->step_roots[i]->step_data<hir::StepKind::AccArithBinary>();
+            SIMJIT_ASSERT(sum.arg->is(hir::StepKind::IntCast) &&
+                          sum.arg->step_data<hir::StepKind::IntCast>().kind == IntCastKind::Sext);
+        }
+        const auto &i128_sum = fn->step_roots[3]->step_data<hir::StepKind::AccI128>();
+        SIMJIT_ASSERT(i128_sum.low == i64.step_);
+        SIMJIT_ASSERT(i128_sum.high->is(hir::StepKind::ArithBinary) &&
+                      i128_sum.high->step_data<hir::StepKind::ArithBinary>().op == ArithBinaryOp::ShiftRightArith);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::SumAutoSext,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        expect_simjit_error([&] { builder.sum(builder.input_arg(I32), builder.arg(I64)); }, ErrorModule::HIR,
+                            ErrorKind::Unsupported, ErrorSubKind::UnsupportedFeature);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::SumAutoSext,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.sum(builder.sext(builder.input_arg(I32), I64), builder.arg(I64));
+        SIMJIT_ASSERT(builder.build()->step_roots[0]->is(hir::StepKind::AccArithBinary));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(I128);
+        builder.store(builder.rotl(builder.load(src), builder.con(64, I128)), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        size_t arith_count = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (step->is(hir::StepKind::ArithBinary)) { ++arith_count; }
+            });
+        }
+        SIMJIT_ASSERT(arith_count == 0);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(I128);
+        Argument count = builder.arg(I128);
+        builder.store(builder.sll(builder.load(src), builder.load(count)), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        size_t i64_funnels = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (step->is(hir::StepKind::FunnelShift)) { ++i64_funnels; }
+            });
+        }
+        SIMJIT_ASSERT(i64_funnels == 1);
+        SIMJIT_ASSERT(bool(fn->special_ops & SpecialOp::FunnelShift));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument left = builder.arg(I128);
+        Argument right = builder.arg(I128);
+        builder.store(builder.mul(builder.load(left), builder.load(right)), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        size_t mul32_count = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (step->is(hir::StepKind::ArithBinary) &&
+                    step->step_data<hir::StepKind::ArithBinary>().op == ArithBinaryOp::Mul64ZE) {
+                    ++mul32_count;
+                }
+            });
+        }
+        SIMJIT_ASSERT(mul32_count == 10);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(I128);
+        builder.store(builder.float_cast(builder.load(src), F64, true), builder.arg(F64));
+        hir::Function *fn = builder.build();
+        size_t casts = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (!step->is(hir::StepKind::FloatCast)) { return; }
+                const auto &cast = step->step_data<hir::StepKind::FloatCast>();
+                SIMJIT_ASSERT(cast.arg->dtype == I64 && step->dtype == F64);
+                ++casts;
+            });
+        }
+        SIMJIT_ASSERT(casts == 2);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(F32);
+        builder.store(builder.float_cast(builder.load(src), I128), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots[0]->is(hir::StepKind::StoreInterleave));
+        size_t casts = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (!step->is(hir::StepKind::FloatCast)) { return; }
+                const auto &cast = step->step_data<hir::StepKind::FloatCast>();
+                SIMJIT_ASSERT(
+                    (cast.arg->dtype == F32 && step->dtype == F64) || (cast.arg->dtype == F64 && step->dtype == F32) ||
+                    (cast.arg->dtype == F64 && step->dtype == I64) || (cast.arg->dtype == I64 && step->dtype == F64));
+                ++casts;
+            });
+        }
+        SIMJIT_ASSERT(casts == 6);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::I128Rewrite,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(I128);
+        builder.store(builder.float_cast(builder.load(src), F64), builder.arg(F64));
+        expect_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
+                            ErrorSubKind::UnsupportedFeature);
+    }
+}
+
+static void row_count_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I64);
+        b.store(b.sub(b.row_count(I64), b.index(I64)), dst);
+        hir::Function *hir = b.build();
+        mir::Function *mir = lower_vectorized(hir);
+        bool in_prologue = false;
+        for (const mir::Step *step : mir->prologue_roots) {
+            if (step->is(mir::StepKind::RowCount)) { in_prologue = step->dtype.is_vec(); }
+        }
+        SIMJIT_ASSERT(in_prologue);
+        for (const mir::Step *step : mir->main_loop_roots) {
+            SIMJIT_ASSERT(!step->is(mir::StepKind::RowCount));
+        }
+        bool scalar_row_count_in_remainder = false;
+        traverse_steps_postorder_unique(
+            mir->step_id_count, nonstd::span<mir::Step *const>{mir->remainder_roots}, [&](mir::Step *step) {
+                if (step->is(mir::StepKind::RowCount)) {
+                    scalar_row_count_in_remainder = step->dtype.is_scalar() && step->dtype.as_scalar() == I64;
+                }
+            });
+        SIMJIT_ASSERT(scalar_row_count_in_remainder);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I64);
+        b.store(b.row_count(I64), dst);
+        hir::Function *hir = b.build();
+        mir::Function *mir = mir::hir_to_mir(hir);
+        SIMJIT_ASSERT(mir->prologue_roots.empty());
+        bool in_remainder = false;
+        traverse_steps_postorder_unique(mir->step_id_count, nonstd::span<mir::Step *const>{mir->remainder_roots},
+                                        [&](mir::Step *step) {
+                                            if (step->is(mir::StepKind::RowCount)) { in_remainder = true; }
+                                        });
+        SIMJIT_ASSERT(in_remainder);
+    }
+}
+
+static void store_li_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.con(42, I32), b.arg(I32));
+        b.store(b.input_arg(I32), b.arg(I32));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        SIMJIT_ASSERT(fn->step_roots.size() == 1);
+        SIMJIT_ASSERT(fn->li_roots[0]->is(hir::StepKind::StoreLI));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::AggResult));
+        const auto &result = mir->epilogue_roots[0]->step_data<mir::StepKind::AggResult>();
+        SIMJIT_ASSERT(result.dst == 0);
+        SIMJIT_ASSERT(result.arg->is(mir::StepKind::Const));
+        SIMJIT_ASSERT(!mir->main_loop_roots.empty());
+        for (const mir::Step *step : mir->main_loop_roots) {
+            SIMJIT_ASSERT(!step->is(mir::StepKind::AggResult));
+        }
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1);
+        SIMJIT_ASSERT(scalar->epilogue_roots[0]->step_data<mir::StepKind::AggResult>().arg->is(mir::StepKind::Const));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.load_splat(b.arg(I64)), b.arg(I64));
+        hir::Function *fn = b.build();
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::AggResult>().arg->is(mir::StepKind::LoadSplat));
+    }
+}
+
+static void countif_rewrite_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.countif(b.false_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &zero = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(zero.what->is(hir::StepKind::Const) && zero.what->step_data<hir::StepKind::Const>().is_zero());
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::AggResult));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.countif(b.true_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::AggResult));
+    }
+}
+
+#if SIMJIT_ASMJIT_BACKEND
+static void bitmask_roundtrip() {
+    using namespace simjit::jit;
+    JitContext ctx{};
+    ctx.set_policy(CompilePolicy::Scalar);
+
+    auto isnan_func =
+        vectorized_function<void(size_t, InputArr<F32>, OutputArr<I1>)>(ctx, "api-rt-isnan", [](FunctionBuilder &b) {
+            Value x = b.input_arg(F32);
+            Argument dst = b.arg(I1);
+            b.store(b.isnan(x), dst);
+        });
+
+    auto count_func = vectorized_function<void(size_t, InputArr<I1>, OutputScalar<I64>)>(
+        ctx, "api-rt-count-bits", [](FunctionBuilder &b) {
+            Predicate x = b.input_predicate_arg();
+            Argument dst = b.arg(I64);
+            b.countif(x, dst);
+        });
+
+    float input[1000];
+    for (int i = 0; i < 1000; ++i) {
+        input[i] = (i % 2 == 0) ? static_cast<float>(i) : std::numeric_limits<float>::quiet_NaN();
+    }
+
+    uint8_t bits[(1000 + 7) / 8] = {};
+    isnan_func(1000, input, reinterpret_cast<Bitmask *>(bits));
+
+    int64_t count = 0;
+    count_func(1000, reinterpret_cast<Bitmask *>(bits), &count);
+    SIMJIT_ASSERT(count == 500);
+}
+
+static void transform_and_aggregate() {
+    using namespace simjit::jit;
+    JitContext ctx{};
+    ctx.set_policy(CompilePolicy::Scalar);
+
+    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputArr<I32>, OutputScalar<I64>, OutputScalar<I32>,
+                                         OutputScalar<I32>)>(ctx, "api-rt-transform-aggregate", [](FunctionBuilder &b) {
+        Value x = b.input_arg(I32);
+        Argument transformed_out = b.arg(I32);
+        Argument sum_out = b.arg(I64);
+        Argument min_out = b.arg(I32);
+        Argument max_out = b.arg(I32);
+
+        Predicate cond = b.cmp_gt(x, b.i32(100));
+        Value transformed = b.select(cond, b.add(b.mul(x, b.i32(3)), b.i32(10)), b.sub(b.mul(x, b.i32(2)), b.i32(5)));
+
+        b.store(transformed, transformed_out);
+        b.sum_if(b.sext(transformed, I64), b.cmp_gt(transformed, b.i32(50)), sum_out);
+        b.min_agg(transformed, min_out);
+        b.max_agg_if(transformed, b.cmp_lt(transformed, b.i32(200)), max_out);
+    });
+
+    constexpr int N = 1000;
+    int32_t input[N];
+    int32_t transformed[N] = {};
+    int64_t sum = 0;
+    int32_t min_value = 0;
+    int32_t max_value = 0;
+
+    for (int i = 0; i < N; ++i) {
+        input[i] = i;
+    }
+
+    func(N, input, transformed, &sum, &min_value, &max_value);
+
+    int64_t expected_sum = 0;
+    int32_t expected_min = std::numeric_limits<int32_t>::max();
+    int32_t expected_max = std::numeric_limits<int32_t>::min();
+    for (int i = 0; i < N; ++i) {
+        int32_t expected = input[i] > 100 ? input[i] * 3 + 10 : input[i] * 2 - 5;
+        SIMJIT_ASSERT(transformed[i] == expected);
+        if (expected > 50) { expected_sum += expected; }
+        if (expected < expected_min) { expected_min = expected; }
+        if (expected < 200 && expected > expected_max) { expected_max = expected; }
+    }
+
+    SIMJIT_ASSERT(sum == expected_sum);
+    SIMJIT_ASSERT(min_value == expected_min);
+    SIMJIT_ASSERT(max_value == expected_max);
+}
+#endif
+
 static std::vector<IntegrationTest> make_integration_tests() {
     std::vector<IntegrationTest> tests;
     add_argument_usage_tests(tests);
@@ -3045,6 +3731,14 @@ static std::vector<IntegrationTest> make_integration_tests() {
     add_cpp_emitter_format_tests(tests);
     add_asmjit_x86_peephole_tests(tests);
     add_asmjit_a64_interleave_tests(tests);
+    tests.emplace_back(interleave_and_i128_shapes);
+    tests.emplace_back(row_count_shapes);
+    tests.emplace_back(store_li_shapes);
+    tests.emplace_back(countif_rewrite_shapes);
+#if SIMJIT_ASMJIT_BACKEND
+    tests.emplace_back(bitmask_roundtrip);
+    tests.emplace_back(transform_and_aggregate);
+#endif
     return tests;
 }
 
