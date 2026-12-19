@@ -380,6 +380,9 @@ enum class CmpOp : uint8_t {
 enum class NumeralKind : uint8_t {
     Index,
     RowCount,
+    IterationWidth,
+    ElemCount,
+    BitCount,
 };
 
 enum class IntCastKind : uint8_t {
@@ -646,6 +649,9 @@ public:
     Value numeral(NumeralKind kind, ScalarDataType dtype);
     Value index(ScalarDataType dtype) { return numeral(NumeralKind::Index, dtype); }
     Value row_count(ScalarDataType dtype) { return numeral(NumeralKind::RowCount, dtype); }
+    Value iteration_width(ScalarDataType dtype) { return numeral(NumeralKind::IterationWidth, dtype); }
+    Value elem_count(ScalarDataType dtype) { return numeral(NumeralKind::ElemCount, dtype); }
+    Value bit_count(ScalarDataType dtype) { return numeral(NumeralKind::BitCount, dtype); }
 
     //
     // High-level stuff

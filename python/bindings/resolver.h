@@ -261,7 +261,7 @@ enum class DslNodeKind : uint8_t {
     Load,
     LoadSplat,
     Gather,
-    Index,
+    Numeral,
     ArithBinary,
     PredicateBinary,
     ArithUnary,
@@ -281,7 +281,6 @@ enum class DslNodeKind : uint8_t {
     PredicateAgg,
     CountIf,
     GroupedArithAgg,
-    RowCount,
 };
 
 struct DslNode {
@@ -346,6 +345,9 @@ struct DslNode {
         DslStringRef table{};
         bool has_cond = false;
     };
+    struct NumeralData {
+        sj::NumeralKind kind = sj::NumeralKind::Index;
+    };
     template <DslNodeKind Kind> struct Data;
     template <DslNodeKind Kind> const typename Data<Kind>::T &step_data() const noexcept;
     template <DslNodeKind Kind> typename Data<Kind>::T &step_data() noexcept;
@@ -374,6 +376,7 @@ private:
         ArithAggData arith_agg;
         PredicateAggData predicate_agg;
         GroupedArithAggData grouped_arith_agg;
+        NumeralData numeral;
     };
 
 public:
@@ -382,6 +385,7 @@ public:
 
 #define DSL_STEP_DATA_LIST(X)            \
     X(Const, constant)                   \
+    X(Numeral, numeral)                  \
     X(Load, load)                        \
     X(LoadSplat, named)                  \
     X(Gather, named)                     \
@@ -429,6 +433,10 @@ DSL_STEP_DATA_LIST(STEP_DATA)
 struct DslTypeSlot {
     LogicalType type{};
     bool has = false;
+};
+
+struct NumeralData {
+    sj::NumeralKind kind = sj::NumeralKind::Index;
 };
 
 struct DslOutput {

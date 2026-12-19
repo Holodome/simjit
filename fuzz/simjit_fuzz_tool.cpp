@@ -567,7 +567,10 @@ static hl::value rewrite_step(hl::value step, const std::unordered_map<int, int>
         auto [arg] = bind_step(hl::cap);
         return step_form(arg_ref(arg));
     }
-    if (kind_str == "numeral") { return step_form(); }
+    if (kind_str == "numeral") {
+        auto [numeral_kind] = bind_step(hl::cap);
+        return step_form(numeral_kind);
+    }
     if (kind_str == "gather") {
         auto [idx, arg] = bind_step(hl::cap, hl::cap);
         return step_form(step_ref(idx), arg_ref(arg));

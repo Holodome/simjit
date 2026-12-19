@@ -51,8 +51,7 @@ using namespace pybind11::literals;
     X(LoadExpr)            \
     X(LoadSplatExpr)       \
     X(GatherExpr)          \
-    X(IndexExpr)           \
-    X(RowCountExpr)        \
+    X(NumeralExpr)         \
     X(ArithBinaryExpr)     \
     X(PredicateBinaryExpr) \
     X(ArithUnaryExpr)      \
@@ -264,8 +263,7 @@ static DslNodeKind dsl_node_kind(const py::handle &expr) {
     if (py::isinstance(expr, dsl.LoadExpr)) { return DslNodeKind::Load; }
     if (py::isinstance(expr, dsl.LoadSplatExpr)) { return DslNodeKind::LoadSplat; }
     if (py::isinstance(expr, dsl.GatherExpr)) { return DslNodeKind::Gather; }
-    if (py::isinstance(expr, dsl.IndexExpr)) { return DslNodeKind::Index; }
-    if (py::isinstance(expr, dsl.RowCountExpr)) { return DslNodeKind::RowCount; }
+    if (py::isinstance(expr, dsl.NumeralExpr)) { return DslNodeKind::Numeral; }
     if (py::isinstance(expr, dsl.ArithBinaryExpr)) { return DslNodeKind::ArithBinary; }
     if (py::isinstance(expr, dsl.PredicateBinaryExpr)) { return DslNodeKind::PredicateBinary; }
     if (py::isinstance(expr, dsl.ArithUnaryExpr)) { return DslNodeKind::ArithUnary; }
@@ -325,6 +323,16 @@ static ConstPayload parse_const_payload(const py::handle &expr, bool has_declare
     }
     throw py::type_error(
         sj::format("ConstExpr.value must be bool, int, or float, got %s", describe_py_value(value).c_str()));
+}
+
+static sj::NumeralKind parse_numeral_kind(std::string_view kind) {
+    if (kind == "index") { return sj::NumeralKind::Index; }
+    if (kind == "row_count") { return sj::NumeralKind::RowCount; }
+    if (kind == "iteration_width") { return sj::NumeralKind::IterationWidth; }
+    if (kind == "elem_count") { return sj::NumeralKind::ElemCount; }
+    if (kind == "bit_count") { return sj::NumeralKind::BitCount; }
+    throw py::value_error(sj::format("unknown numeral kind %.*s", static_cast<int>(kind.size()),
+                                     kind.data() == nullptr ? "" : kind.data()));
 }
 
 struct DslImportState {
@@ -434,10 +442,11 @@ struct DslImportState {
                 push_child(node_id, 0, expr.attr("idx"));
                 return node_id;
             }
-        case DslNodeKind::Index:
-        case DslNodeKind::RowCount:
+        SIMJIT_MATCH (DslNodeKind::Numeral) {
             reserve_children(node, 0);
+            data.kind = parse_numeral_kind(py_string_view(expr.attr("kind"), "NumeralExpr.kind"));
             return node_id;
+        }
             SIMJIT_MATCH (DslNodeKind::ArithBinary) {
                 reserve_children(node, 2);
                 data.op = py_enum_value<sj::ArithBinaryOp>(expr.attr("op"), "ArithBinaryExpr.op");
@@ -1377,8 +1386,10 @@ static void append_signature_node_payload(std::string &out, const DslProgram &pr
                           positions.output(program.string(data.table)));
             return;
         }
-    case DslNodeKind::Index:
-    case DslNodeKind::RowCount:
+    SIMJIT_MATCH (DslNodeKind::Numeral) {
+        sj::format_to(out, "N%d;", static_cast<int>(data.kind));
+        return;
+    }
     case DslNodeKind::PredicateNot:
     case DslNodeKind::BitCast:
     case DslNodeKind::Select:

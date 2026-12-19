@@ -16,6 +16,9 @@ const char *show_numeral_kind(NumeralKind kind) noexcept {
     switch (kind) {
     case NumeralKind::Index: return "index";
     case NumeralKind::RowCount: return "row-count";
+    case NumeralKind::IterationWidth: return "iteration-width";
+    case NumeralKind::ElemCount: return "elem-count";
+    case NumeralKind::BitCount: return "bit-count";
     }
     SIMJIT_UNREACHABLE();
 }

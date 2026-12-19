@@ -108,12 +108,13 @@ def gather(idx: ValueLike, name: str, dt: ir.ScalarType | None = None) -> Expr:
     return Expr(ir.GatherExpr(dt=dt, idx=as_expr(idx), name=name))
 
 
+NUMERAL_KINDS = ("index", "row_count", "iteration_width", "elem_count", "bit_count")
+
+
 def numeral(kind: str, dt: ir.ScalarType | None = None) -> Expr:
-    if kind == "index":
-        return Expr(ir.IndexExpr(dt=dt))
-    if kind == "row_count":
-        return Expr(ir.RowCountExpr(dt=dt))
-    raise ValueError(f"unknown numeral kind: {kind}")
+    if kind not in NUMERAL_KINDS:
+        raise ValueError(f"unknown numeral kind: {kind}")
+    return Expr(ir.NumeralExpr(kind=kind, dt=dt))
 
 
 def index(dt: ir.ScalarType | None = None) -> Expr:
@@ -122,6 +123,18 @@ def index(dt: ir.ScalarType | None = None) -> Expr:
 
 def row_count(dt: ir.ScalarType | None = None) -> Expr:
     return numeral("row_count", dt)
+
+
+def iteration_width(dt: ir.ScalarType | None = None) -> Expr:
+    return numeral("iteration_width", dt)
+
+
+def elem_count(dt: ir.ScalarType | None = None) -> Expr:
+    return numeral("elem_count", dt)
+
+
+def bit_count(dt: ir.ScalarType | None = None) -> Expr:
+    return numeral("bit_count", dt)
 
 
 def arith_binary(

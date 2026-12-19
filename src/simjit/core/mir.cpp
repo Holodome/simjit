@@ -3116,6 +3116,16 @@ struct MirConstructState {
                     }
                     }
                 }
+                case NumeralKind::IterationWidth: return make_const(loop_width, dtype);
+                case NumeralKind::ElemCount: return make_const(dtype.nelems(), dtype);
+                case NumeralKind::BitCount:
+                    if (!dtype.is_float()) { return make_const(dtype.nelems() * dtype.element_size_bits(), dtype); }
+                    {
+                        VecDataType count_ty = dtype;
+                        count_ty.elem = dtype.elem == VecElemType::F32 ? VecElemType::I32 : VecElemType::I64;
+                        return sm.float_cast(
+                            {make_const(dtype.nelems() * dtype.element_size_bits(), count_ty), true}, dtype);
+                    }
                 case NumeralKind::Index: {
                     switch (dtype.elem) {
                     case VecElemType::I8:
@@ -4133,6 +4143,15 @@ struct MirConstructState {
                         return sm.float_cast({sm.row_count({}, ScalarDataType::I64), true}, sdtype);
                     case ScalarDataType::I1:
                     case ScalarDataType::I128: messed_up("Invalid row count dtype %s", show_scalar_dtype(sdtype));
+                    }
+                case NumeralKind::IterationWidth: return make_const(1, sdtype);
+                case NumeralKind::ElemCount: return make_const(1, sdtype);
+                case NumeralKind::BitCount:
+                    if (!is_float_dtype(sdtype)) { return make_const(scalar_dtype_bits(sdtype), sdtype); }
+                    {
+                        ScalarDataType count_ty =
+                            sdtype == ScalarDataType::F32 ? ScalarDataType::I32 : ScalarDataType::I64;
+                        return sm.float_cast({make_const(scalar_dtype_bits(sdtype), count_ty), true}, sdtype);
                     }
                 case NumeralKind::Index: break;
                 }

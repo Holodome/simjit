@@ -694,9 +694,8 @@ struct NativeBuilderImpl {
         SIMJIT_UNREACHABLE();
     }
 
-    sj::Value index_expr(NodeId, const LogicalType &ty) { return builder.index(ty.dtype); }
-    sj::Value row_count_expr(NodeId, const LogicalType &ty) {
-        return builder.numeral(sj::NumeralKind::RowCount, ty.dtype);
+    sj::Value numeral_expr(NodeId id, const LogicalType &ty) {
+        return builder.numeral(native_node(id).step_data<DslNodeKind::Numeral>().kind, ty.dtype);
     }
 
     LoweredValue arith_binary_expr(NodeId id) {
@@ -1285,8 +1284,7 @@ struct NativeBuilderImpl {
         case DslNodeKind::Load: return load_expr(id, ty);
         case DslNodeKind::LoadSplat: return load_splat_expr(id);
         case DslNodeKind::Gather: return gather_expr(id, ty);
-        case DslNodeKind::Index: return index_expr(id, ty);
-        case DslNodeKind::RowCount: return row_count_expr(id, ty);
+        case DslNodeKind::Numeral: return numeral_expr(id, ty);
         case DslNodeKind::ArithBinary: return arith_binary_expr(id);
         case DslNodeKind::PredicateBinary: return predicate_binary_expr(id);
         case DslNodeKind::ArithUnary: return arith_unary_expr(id);

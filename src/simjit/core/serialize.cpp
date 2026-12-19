@@ -292,6 +292,9 @@ template <> struct hl::from_list<simjit::NumeralKind> {
         std::string_view s = x.as_string_view();
         if (s == "index") return simjit::NumeralKind::Index;
         if (s == "row-count") return simjit::NumeralKind::RowCount;
+        if (s == "iteration-width") return simjit::NumeralKind::IterationWidth;
+        if (s == "elem-count") return simjit::NumeralKind::ElemCount;
+        if (s == "bit-count") return simjit::NumeralKind::BitCount;
         serialization_error("Invalid NumeralKind value %.*s", SV(s));
     }
 };

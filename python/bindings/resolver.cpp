@@ -68,8 +68,7 @@ static const char *dsl_node_kind_name(DslNodeKind kind) {
     case DslNodeKind::Load: return "LoadExpr";
     case DslNodeKind::LoadSplat: return "LoadSplatExpr";
     case DslNodeKind::Gather: return "GatherExpr";
-    case DslNodeKind::Index: return "IndexExpr";
-    case DslNodeKind::RowCount: return "RowCountExpr";
+    case DslNodeKind::Numeral: return "NumeralExpr";
     case DslNodeKind::ArithBinary: return "ArithBinaryExpr";
     case DslNodeKind::PredicateBinary: return "PredicateBinaryExpr";
     case DslNodeKind::ArithUnary: return "ArithUnaryExpr";
@@ -587,8 +586,7 @@ private:
         case DslNodeKind::Const:
         case DslNodeKind::Load:
         case DslNodeKind::LoadSplat:
-        case DslNodeKind::Index:
-        case DslNodeKind::RowCount:
+        case DslNodeKind::Numeral:
         case DslNodeKind::Gather:
         case DslNodeKind::ArithBinary:
         case DslNodeKind::PredicateBinary:
@@ -694,14 +692,8 @@ private:
         }
     }
 
-    void assign_index(NodeId id) {
-        TypeSlot dt = constrain_declared_type(id, expected_type(id), "index");
-        if (!dt.has) { dt = TypeSlot::i64(); }
-        set_resolved_type(id, dt);
-    }
-
-    void assign_row_count(NodeId id) {
-        TypeSlot dt = constrain_declared_type(id, expected_type(id), "row_count");
+    void assign_numeral(NodeId id) {
+        TypeSlot dt = constrain_declared_type(id, expected_type(id), "numeral");
         if (!dt.has) { dt = TypeSlot::i64(); }
         set_resolved_type(id, dt);
     }
@@ -1101,8 +1093,7 @@ private:
         case DslNodeKind::Const: assign_const(id, final); return;
         case DslNodeKind::Load:
         case DslNodeKind::LoadSplat: assign_load(id, final); return;
-        case DslNodeKind::Index: assign_index(id); return;
-        case DslNodeKind::RowCount: assign_row_count(id); return;
+        case DslNodeKind::Numeral: assign_numeral(id); return;
         case DslNodeKind::Gather: assign_gather(id, final); return;
         case DslNodeKind::ArithBinary: assign_arith_binary(id, final, record_edges); return;
         case DslNodeKind::PredicateBinary:
@@ -1280,8 +1271,7 @@ static bool native_expr_may_be_nullable(const DslProgram &program, NodeId id, co
         SIMJIT_MATCH (DslNodeKind::Load) { return buffer_is_nullable(inputs, program.string(data.name)); }
         SIMJIT_MATCH (DslNodeKind::LoadSplat) { return buffer_is_nullable(inputs, program.string(data.name)); }
     case DslNodeKind::Const:
-    case DslNodeKind::Index:
-    case DslNodeKind::RowCount:
+    case DslNodeKind::Numeral:
     case DslNodeKind::ArithAgg:
     case DslNodeKind::PredicateAgg:
     case DslNodeKind::CountIf:
