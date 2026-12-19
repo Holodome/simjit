@@ -405,7 +405,7 @@ static void add_misc_tests(std::vector<Test> &tests) {
         if (!is_simple_int_dtype(dtype) && !is_float_dtype(dtype)) {
             add_invalid(tests, [dtype](FunctionBuilder &b) { b.output_arg(b.index(dtype)); });
         }
-        if (!is_simple_int_dtype(dtype)) {
+        if (!is_simple_int_dtype(dtype) && !is_float_dtype(dtype)) {
             add_invalid(tests, [dtype](FunctionBuilder &b) { b.output_arg(b.row_count(dtype)); });
         }
         if (!is_simple_int_dtype(dtype)) {

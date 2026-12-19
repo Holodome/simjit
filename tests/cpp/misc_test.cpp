@@ -203,6 +203,10 @@ static void add_row_count_tests(std::vector<Test> &tests) {
         Argument dst = b.arg(I32);
         b.store(b.sub(b.row_count(I32), b.index(I32)), dst);
     });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(F32);
+        b.store(b.row_count(F32), dst);
+    });
 }
 
 static std::vector<Test> make_misc_tests() {

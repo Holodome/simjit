@@ -3095,20 +3095,48 @@ struct MirConstructState {
                 return sm.gather({data.data, idx}, node->dtype.as_vec());
             }
             SIMJIT_MATCH (hir::StepKind::Numeral) {
-                if (data.kind == NumeralKind::RowCount) { return sm.row_count({}, node->dtype); }
                 VecDataType dtype = node->dtype.as_vec();
                 VecDataType idx_ty = dtype;
-                if (dtype.elem == VecElemType::F32) idx_ty.elem = VecElemType::I32;
-                if (dtype.elem == VecElemType::F64) idx_ty.elem = VecElemType::I64;
-                AccId idx_acc = add_new_special_acc(nullptr, AccKind::IndexInc, idx_ty);
-                Step *inc = make_const(loop_width, idx_ty);
-                Step *index = sm.vec_index({idx_acc, inc}, idx_ty);
-                size_t row_offset = ctx.rows.row_offset();
-                if (row_offset != 0) {
-                    index = sm.arith_bin({index, make_const(row_offset, idx_ty), ArithBinaryOp::Add}, idx_ty);
+                switch (data.kind) {
+                case NumeralKind::RowCount: {
+                    switch (dtype.elem) {
+                    case VecElemType::I8:
+                    case VecElemType::I16:
+                    case VecElemType::I32:
+                    case VecElemType::I64: return sm.row_count({}, dtype);
+                    case VecElemType::F32: {
+                        VecDataType count_ty = dtype;
+                        count_ty.elem = VecElemType::I32;
+                        return sm.float_cast({sm.row_count({}, count_ty), true}, dtype);
+                    }
+                    case VecElemType::F64: {
+                        VecDataType count_ty = dtype;
+                        count_ty.elem = VecElemType::I64;
+                        return sm.float_cast({sm.row_count({}, count_ty), true}, dtype);
+                    }
+                    }
                 }
-                if (dtype.is_float()) { return sm.float_cast({index, true}, dtype); }
-                return index;
+                case NumeralKind::Index: {
+                    switch (dtype.elem) {
+                    case VecElemType::I8:
+                    case VecElemType::I16:
+                    case VecElemType::I32:
+                    case VecElemType::I64: break;
+                    case VecElemType::F32: idx_ty.elem = VecElemType::I32; break;
+                    case VecElemType::F64: idx_ty.elem = VecElemType::I64; break;
+                    }
+                    AccId idx_acc = add_new_special_acc(nullptr, AccKind::IndexInc, idx_ty);
+                    Step *inc = make_const(loop_width, idx_ty);
+                    Step *index = sm.vec_index({idx_acc, inc}, idx_ty);
+                    size_t row_offset = ctx.rows.row_offset();
+                    if (row_offset != 0) {
+                        index = sm.arith_bin({index, make_const(row_offset, idx_ty), ArithBinaryOp::Add}, idx_ty);
+                    }
+                    if (dtype.is_float()) { return sm.float_cast({index, true}, dtype); }
+                    return index;
+                }
+                }
+                SIMJIT_UNREACHABLE();
             }
             SIMJIT_MATCH (hir::StepKind::Permute) {
                 VecDataType vdtype = node->dtype.as_vec();
@@ -4092,10 +4120,33 @@ struct MirConstructState {
             }
             SIMJIT_MATCH (hir::StepKind::Gather) return sm.gather({data.data, ref(data.idx)}, sdtype);
             SIMJIT_MATCH (hir::StepKind::Numeral) {
-                if (data.kind == NumeralKind::RowCount) { return sm.row_count({}, sdtype); }
+                switch (data.kind) {
+                case NumeralKind::RowCount:
+                    switch (sdtype) {
+                    case ScalarDataType::I8:
+                    case ScalarDataType::I16:
+                    case ScalarDataType::I32:
+                    case ScalarDataType::I64: return sm.row_count({}, sdtype);
+                    case ScalarDataType::F32:
+                        return sm.float_cast({sm.row_count({}, ScalarDataType::I32), true}, sdtype);
+                    case ScalarDataType::F64:
+                        return sm.float_cast({sm.row_count({}, ScalarDataType::I64), true}, sdtype);
+                    case ScalarDataType::I1:
+                    case ScalarDataType::I128: messed_up("Invalid row count dtype %s", show_scalar_dtype(sdtype));
+                    }
+                case NumeralKind::Index: break;
+                }
                 ScalarDataType idx_ty = sdtype;
-                if (sdtype == ScalarDataType::F32) idx_ty = ScalarDataType::I32;
-                if (sdtype == ScalarDataType::F64) idx_ty = ScalarDataType::I64;
+                switch (sdtype) {
+                case ScalarDataType::I8:
+                case ScalarDataType::I16:
+                case ScalarDataType::I32:
+                case ScalarDataType::I64: break;
+                case ScalarDataType::F32: idx_ty = ScalarDataType::I32; break;
+                case ScalarDataType::F64: idx_ty = ScalarDataType::I64; break;
+                case ScalarDataType::I1:
+                case ScalarDataType::I128: messed_up("Invalid index dtype %s", show_scalar_dtype(sdtype));
+                }
                 Step *index = sm.scalar_index({}, idx_ty);
                 if (is_float_dtype(sdtype)) { return sm.float_cast({index, true}, sdtype); }
                 return index;

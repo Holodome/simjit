@@ -2720,9 +2720,13 @@ struct CompileState {
     }
 
     AnyR scalar_row_count(const Step *step) {
-        ScalarDataType sdtype = step->dtype.as_scalar();
-        if (sdtype == ScalarDataType::I32) { return row_count.r32(); }
-        return row_count;
+        switch (step->dtype.as_scalar()) {
+        case ScalarDataType::I8: return row_count.r8();
+        case ScalarDataType::I16: return row_count.r16();
+        case ScalarDataType::I32: return row_count.r32();
+        case ScalarDataType::I64: return row_count.r64();
+        default: messed_up("Unexpected row count dtype");
+        }
     }
 
     AnyR scalar_permute(const Step *step) {

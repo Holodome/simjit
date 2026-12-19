@@ -407,12 +407,25 @@ int run(int argc, char **argv) {
     std::vector<CompileRef> llvm_refs;
     std::vector<CompileRef> llvm_o3_refs;
     std::vector<CompileRef> asmjit_refs;
+    bool foreign_warning_printed = false;
     for (const auto &item : selected) {
         if (item->structured_error) {
             item->result.complete = true;
             continue;
         }
         if (!host_variant(item->variant)) {
+            if (!foreign_warning_printed) {
+                foreign_warning_printed = true;
+#if defined(__x86_64__) || defined(_M_X64)
+                std::string_view host_arch = "x86";
+#else
+                std::string_view host_arch = "arm";
+#endif
+                std::string_view foreign_arch(item->variant.data(), item->variant.find('-'));
+                llvm::errs() << std::format(
+                    "stop tying to execute foreign <{0}> on <{1}> host! that won't work\n", foreign_arch,
+                    host_arch);
+            }
             item->result =
                 CaseResult{.complete = true,
                            .failed = true,

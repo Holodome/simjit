@@ -2976,9 +2976,8 @@ Predicate FunctionBuilder::select(Predicate cond, Predicate truthy, Predicate fa
 }
 
 Value FunctionBuilder::numeral(NumeralKind kind, ScalarDataType dtype) {
-    if (kind == NumeralKind::RowCount) {
-        if (!is_simple_int_dtype(dtype)) { invalid_type("Can't have row count of %s type", show_scalar_dtype(dtype)); }
-    } else if (!is_simple_int_dtype(dtype) && !is_float_dtype(dtype)) {
+    (void)kind;
+    if (!is_simple_int_dtype(dtype) && !is_float_dtype(dtype)) {
         invalid_type("Can't have numeral of %s type", show_scalar_dtype(dtype));
     }
     uint64_t hash = make_hash(StepKind::Numeral, dtype, kind);
