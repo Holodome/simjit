@@ -303,17 +303,6 @@ struct FunctionBuilderImpl {
     std::vector<Accumulator> accs{};
     std::vector<Step *> step_roots{};
     std::vector<Step *> li_roots{};
-    struct DroppedRoot {
-        Step *step = nullptr;
-        bool scalar_only_mark = false;
-        SpecialOp special_ops = SpecialOp::None;
-    };
-    // Optimizations that remove roots register them here; build() restores one unless strict_empty.
-    std::vector<DroppedRoot> dropped_roots{};
-
-    void drop_root(Step *root, bool scalar_only_mark = false, SpecialOp special_op = SpecialOp::None) {
-        dropped_roots.push_back({root, scalar_only_mark, special_op});
-    }
     struct RememberedExpr {
         Step *key;
         Step *result;
@@ -2171,7 +2160,6 @@ void FunctionBuilder::cond_store(Value value, MaybePredicate cond, Argument dst,
     check_store_dst(func_arg, value.step_, StepKind::Store);
 
     if (cond.is_valid() && impl_->const_false_cond(cond.step_) && !impl_->subtree_has_safety_checks(value.step_)) {
-        impl_->drop_root(impl_->store(value.step_, cond.step_, func_arg, kind));
         return;
     }
 
@@ -2189,7 +2177,6 @@ void FunctionBuilder::cond_store(Predicate value, MaybePredicate cond, Argument 
         Predicate old = load_predicate(dst);
         Predicate selected = select(cond.value(), value, old);
         if (selected.step_ == old.step_ && impl_->const_false_cond(cond.step_)) {
-            impl_->drop_root(impl_->store(old.step_, nullptr, func_arg, LoadStoreKind::Unaligned));
             return;
         }
         value = selected;
@@ -2252,8 +2239,6 @@ void FunctionBuilder::cond_scatter(Value value, Value idx, MaybePredicate cond, 
     if (idx.dtype() == I8 || idx.dtype() == I16) { idx = zext(idx, I32); }
     Step *cond_step = simplify_optional_cond(impl_->ctx, cond.step_);
     if (cond_step != nullptr && impl_->const_false_cond(cond_step) && !impl_->subtree_has_safety_checks(value.step_)) {
-        impl_->drop_root(impl_->scatter(value.step_, idx.step_, cond_step, func_arg),
-                         func_arg.dtype == I8 || func_arg.dtype == I16, SpecialOp::CondScatter);
         return;
     }
     if (func_arg.dtype == I8 || func_arg.dtype == I16) {
@@ -2286,8 +2271,6 @@ void FunctionBuilder::cond_store_interleave(Value even, Value odd, MaybePredicat
     }
     if (cond.is_valid() && impl_->const_false_cond(cond.step_) && !impl_->subtree_has_safety_checks(even.step_) &&
         !impl_->subtree_has_safety_checks(odd.step_)) {
-        impl_->drop_root(impl_->store_interleave(even.step_, odd.step_, cond.step_, func_arg, kind), false,
-                         func_arg.interleaved_half_dtype == I8 ? SpecialOp::SmallDeinterleave : SpecialOp::None);
         return;
     }
     if (func_arg.interleaved_half_dtype == I8) { impl_->special_ops |= SpecialOp::SmallDeinterleave; }
@@ -3145,19 +3128,9 @@ Value FunctionBuilder::permute_i8_bits(Value value, uint8_t a1, uint8_t a2, uint
 Function *FunctionBuilder::build() {
     MemoryArena *arena = impl_->ctx->arena;
 
-    if (impl_->step_roots.empty() && impl_->li_roots.empty() && !impl_->dropped_roots.empty()) {
-        if (impl_->ctx->strict_empty) {
-            simjit_exception(ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::EmptyFunction,
-                             "Function has no expressions after constant condition optimization");
-        }
-        // Keeping one dropped store: a function must keep at least one root.
-        const FunctionBuilderImpl::DroppedRoot &dropped = impl_->dropped_roots.front();
-        if (dropped.scalar_only_mark) { scalar_only(); }
-        if (dropped.special_ops != SpecialOp::None) { impl_->special_ops |= dropped.special_ops; }
-        impl_->step_roots.push_back(dropped.step);
-    }
-    if (impl_->step_roots.empty() && impl_->li_roots.empty()) {
-        invalid_input("Malformed function with no expressions");
+    if (impl_->step_roots.empty() && impl_->li_roots.empty() && impl_->ctx->strict_empty) {
+        simjit_exception(ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::EmptyFunction,
+                         "Function has no expressions");
     }
     check_hir_root_limit(impl_);
     (void)check_hir_complexity(impl_);

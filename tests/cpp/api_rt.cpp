@@ -1389,7 +1389,11 @@ static void api_rt_strict_empty() {
         b.cond_store(b.add(x, x), b.false_(), dst1);
         b.cond_store(x, b.false_(), dst2);
         hir::Function *fn = b.build();
-        require_api_rt(fn->step_roots.size() == 1, "all-dropped function keeps exactly one root by default");
+        require_api_rt(fn->step_roots.empty() && fn->li_roots.empty(),
+                       "all-dropped function builds empty by default");
+        mir::Function *mir = lower_vectorized(fn);
+        require_api_rt(mir->main_loop_roots.empty() && mir->remainder_roots.empty() && mir->epilogue_roots.empty(),
+                       "empty function lowers to no loop or epilogue roots");
     }
     {
         MemoryArena arena{};
@@ -1429,7 +1433,16 @@ static void api_rt_strict_empty() {
         ErrorInfo info = expect_api_rt_simjit_error([&] { (void)b.build(); }, ErrorModule::HIR, ErrorKind::InvalidInput,
                                                     ErrorSubKind::EmptyFunction,
                                                     "strict_empty must reject functions emptied by optimization");
-        require_api_rt_contains(info.message, "constant condition", "strict_empty message");
+        require_api_rt_contains(info.message, "no expressions", "strict_empty message");
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        ctx.strict_empty = true;
+        FunctionBuilder b{ctx};
+        (void)b.arg(I32);
+        expect_api_rt_simjit_error([&] { (void)b.build(); }, ErrorModule::HIR, ErrorKind::InvalidInput,
+                                   ErrorSubKind::EmptyFunction, "strict_empty rejects functions built empty");
     }
     {
         MemoryArena arena{};

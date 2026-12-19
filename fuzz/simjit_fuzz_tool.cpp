@@ -673,7 +673,7 @@ static std::string minimize_item(std::string_view input, const ParseResult &conf
     hl::value li_roots = hl::assoc_ref("li-roots", body);
     bool has_scalar_only = !!hl::assoc("scalar-only", body);
 
-    if (!args || !steps || !roots) {
+    if (!hl::assoc("args", body) || !hl::assoc("steps", body) || !hl::assoc("roots", body)) {
         throw std::runtime_error("serialized function must contain args, steps, and roots sections");
     }
 

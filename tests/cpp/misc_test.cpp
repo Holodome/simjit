@@ -246,6 +246,14 @@ static void add_store_li_tests(std::vector<Test> &tests) {
     });
 }
 
+static void add_empty_function_tests(std::vector<Test> &tests) {
+    add_valid(tests, [](FunctionBuilder &b) { (void)b.arg(I32); });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Value x = b.input_arg(I32);
+        (void)x;
+    });
+}
+
 static std::vector<Test> make_misc_tests() {
     std::vector<Test> tests;
     add_binary_identity_peephole_runtime_tests(tests);
@@ -257,6 +265,7 @@ static std::vector<Test> make_misc_tests() {
     add_constant_false_condition_store_tests(tests);
     add_row_count_tests(tests);
     add_store_li_tests(tests);
+    add_empty_function_tests(tests);
     return tests;
 }
 
