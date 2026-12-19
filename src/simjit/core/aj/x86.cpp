@@ -4236,8 +4236,12 @@ struct CompileState {
 
         GpR popcnt_gp = mdtype == MaskDataType::M64 ? cc.new_gp64() : cc.new_gp32();
         mask_to_gp(cc, mdtype, popcnt_gp, cond);
-        cc.popcnt(popcnt_gp, popcnt_gp); // result is sign-extended to 64 if 32
-        cc.add(acc, popcnt_gp.r64());
+        cc.popcnt(popcnt_gp, popcnt_gp); // result is zero-extended to 64 if 32
+        if (acc.size() == 8) {
+            cc.add(acc, popcnt_gp.r64());
+        } else {
+            cc.add(acc, popcnt_gp.r32());
+        }
         return {};
     }
 
@@ -4292,11 +4296,15 @@ struct CompileState {
         cc.k(high_mask).vpcompressq(packed_high, packed_high);
 
         GpR addr = cc.new_gp64();
-        cc.lea(addr, ax86::ptr(acc, acc, 0));
+        cc.lea(addr, ax86::ptr(acc.r64(), acc.r64(), 0));
         cc.lea(addr, ax86::ptr(info.gp, addr, 3));
         cc.vmovdqu64(ax86::ptr(addr), packed_low);
         cc.vmovdqu64(ax86::ptr(addr, low_bits.r64(), 3), packed_high);
-        cc.add(acc, high_bits.r64());
+        if (acc.size() == 8) {
+            cc.add(acc, high_bits.r64());
+        } else {
+            cc.add(acc, high_bits.r32());
+        }
         return {};
     }
 

@@ -3712,7 +3712,7 @@ static void const_arith_rewrite_shapes() {
         b.sum_if(b.i32(1), b.cmp_gt(x, b.i32(0)), b.arg(I32));
         hir::Function *fn = b.build();
         SIMJIT_ASSERT(fn->accs.size() == 1);
-        SIMJIT_ASSERT(fn->step_roots.size() == 1 && fn->step_roots[0]->is(hir::StepKind::AccArithBinary));
+        SIMJIT_ASSERT(fn->step_roots.size() == 1 && fn->step_roots[0]->is(hir::StepKind::Countif));
     }
 }
 

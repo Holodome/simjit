@@ -403,7 +403,7 @@ struct FunctionBuilderImpl {
     Step *pack(Step *arg, Step *cond, const ArgumentDecl &dst, const Accumulator &dst_size_acc) {
         ScalarDataType dtype = arg->dtype;
         SIMJIT_ASSERT(dst.dtype == dtype);
-        SIMJIT_ASSERT(dst_size_acc.dtype == I64);
+        SIMJIT_ASSERT(dst_size_acc.dtype == I64 || dst_size_acc.dtype == I32);
         return sm.pack({arg, cond, dst.idx, dst_size_acc.idx}, dtype);
     }
     Step *store(Step *arg, Step *cond, const ArgumentDecl &dst, LoadStoreKind kind) {
@@ -2227,23 +2227,23 @@ void FunctionBuilder::pack(Value value, Predicate cond, Argument dst, Argument d
     check_store_dst(func_arg, value.step_, StepKind::Pack);
 
     const ArgumentDecl &size_arg = impl_->get_arg(dst_size.idx_);
-    if (size_arg.dtype != I64) { invalid_type("Pack result size must be i64"); }
+    if (size_arg.dtype != I64 && size_arg.dtype != I32) { invalid_type("Pack result size must be i64 or i32"); }
 
     if (bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole)) {
         ConstClass value_class = classify_const(cond.step_);
         if (value_class == ConstClass::BoolFalse && !impl_->subtree_has_safety_checks(value.step_)) {
-            store_li(con(0, I64), dst_size);
+            store_li(con(0, size_arg.dtype), dst_size);
             return;
         }
         if (value_class == ConstClass::BoolTrue) {
             store(value, dst);
-            store_li(row_count(I64), dst_size);
+            store_li(row_count(size_arg.dtype), dst_size);
             return;
         }
     }
 
     if (value.dtype() == I8 || value.dtype() == I16) { impl_->special_ops |= SpecialOp::SmallPack; }
-    impl_->accs.push_back(Accumulator{I64, AccIdx{impl_->accs.size()}, dst_size.idx_, nullptr});
+    impl_->accs.push_back(Accumulator{size_arg.dtype, AccIdx{impl_->accs.size()}, dst_size.idx_, nullptr});
     Accumulator &acc = impl_->accs.back();
     auto *step = impl_->pack(value.step_, cond.step_, func_arg, acc);
     acc.agg_expr = step;
@@ -2382,7 +2382,7 @@ void FunctionBuilder::cond_arith_agg(Value value, MaybePredicate cond, ArithBina
             store_li(row_count(dtype), dst);
             return;
         }
-        if (dtype == I64) {
+        if (dtype == I64 || dtype == I32) {
             countif(Predicate{cond.step_}, dst);
             return;
         }
@@ -2850,16 +2850,18 @@ void FunctionBuilder::countif(Predicate value, Argument dst) {
 
     ArgumentDecl &dst_info = impl_->get_arg(dst.idx_);
     ScalarDataType dtype = dst_info.dtype;
-    if (dtype != I64) { invalid_type("Only support calculating 64-bit countif, got %s", show_scalar_dtype(dtype)); }
+    if (dtype != I64 && dtype != I32) {
+        invalid_type("Only support calculating 64-bit or 32-bit countif, got %s", show_scalar_dtype(dtype));
+    }
 
     if (bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole)) {
         ConstClass value_class = classify_const(value.step_);
         if (value_class == ConstClass::BoolFalse) {
-            store_li(con(0, I64), dst);
+            store_li(con(0, dtype), dst);
             return;
         }
         if (value_class == ConstClass::BoolTrue) {
-            store_li(row_count(I64), dst);
+            store_li(row_count(dtype), dst);
             return;
         }
     }

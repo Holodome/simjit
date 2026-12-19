@@ -1430,7 +1430,7 @@ struct LLVMBuilder {
                 b->CreateMaskedCompressStore(arg, off, {}, cond);
                 V *mask_int = b->CreateBitCast(cond, b->getIntNTy(mask_dtype_bits(mdtype)));
                 V *count = b->CreateIntrinsic(mask_int->getType(), llvm::Intrinsic::ctpop, {mask_int});
-                if (mdtype != MaskDataType::M64) { count = b->CreateZExt(count, b->getInt64Ty()); }
+                if (count->getType() != acc_value->getType()) { count = b->CreateZExtOrTrunc(count, acc_value->getType()); }
                 acc_value = b->CreateNUWAdd(acc_value, count);
                 store_acc(data.acc, acc_value);
                 return nullptr;

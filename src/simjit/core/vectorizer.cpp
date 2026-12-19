@@ -1480,8 +1480,8 @@ struct AlgebraicVectorizer {
         }
         case StepKind::Countif: {
             auto data = step->step_data<StepKind::Countif>();
-            node->dtype = ScalarDataType::I64;
-            acc_dtypes[data.acc] = ScalarDataType::I64;
+            node->dtype = step->dtype;
+            acc_dtypes[data.acc] = step->dtype;
             break;
         }
         case StepKind::AccArithBinary: {

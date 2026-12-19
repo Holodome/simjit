@@ -381,7 +381,7 @@ struct CompileState {
         cc.cnt(tmp.b8(), tmp.b8());
         cc.addv(tmp.b(), tmp.b8());
         cc.umov(value.w(), tmp.b(0));
-        cc.add(acc, acc, value);
+        cc.add(acc.x(), acc.x(), value.x());
     }
 
     bool const_is_folded_root(const Step *step) const noexcept {
@@ -2503,7 +2503,7 @@ struct CompileState {
             VecR idx = cc.new_vec128();
             cc.ldr(idx.q(), aja64::ptr(gp_special_const(SpecialConstant::I8_PackIndices), tmpGp.w(), aja64::uxtw(4)));
             cc.tbl(idx.b16(), arg.b16(), idx.b16());
-            cc.add(addr, base, acc);
+            cc.add(addr, base, acc.x());
             cc.str(idx.d(), aja64::ptr(addr));
             add_u8_popcount_to_acc(acc, tmpGp);
 
@@ -2513,7 +2513,7 @@ struct CompileState {
             VecR high_arg = cc.new_vec128();
             cc.ext(high_arg.b16(), arg.b16(), arg.b16(), 8);
             cc.tbl(idx.b16(), high_arg.b16(), idx.b16());
-            cc.add(addr, base, acc);
+            cc.add(addr, base, acc.x());
             cc.str(idx.d(), aja64::ptr(addr));
             add_u8_popcount_to_acc(acc, tmpGp);
             return {};
@@ -2527,7 +2527,7 @@ struct CompileState {
             VecR idx = cc.new_vec128();
             cc.ldr(idx.q(), aja64::ptr(gp_special_const(SpecialConstant::I16_PackIndices), tmpGp.w(), aja64::uxtw(4)));
             cc.tbl(idx.b16(), arg.b16(), idx.b16());
-            cc.add(addr, base, acc, aja64::lsl(1));
+            cc.add(addr, base, acc.x(), aja64::lsl(1));
             cc.str(idx.q(), aja64::ptr(addr));
             add_u8_popcount_to_acc(acc, tmpGp);
             return {};
@@ -2543,7 +2543,7 @@ struct CompileState {
             vdtype.elem == VecElemType::I64 ? SpecialConstant::I64_PackIndices : SpecialConstant::I32_PackIndices;
         cc.ldr(idx.q(), aja64::ptr(gp_special_const(pack_idx), tmpGp.w(), aja64::uxtw(4)));
         cc.tbl(idx.b16(), arg.b16(), idx.b16());
-        cc.add(addr, base, acc, aja64::lsl(vdtype.elem == VecElemType::I64 ? 3 : 2));
+        cc.add(addr, base, acc.x(), aja64::lsl(vdtype.elem == VecElemType::I64 ? 3 : 2));
         cc.str(idx.q(), aja64::ptr(addr));
         if (vdtype.elem == VecElemType::I64) {
             // 2 bit integer. It is trivial to count manually
@@ -2559,7 +2559,7 @@ struct CompileState {
             cc.sub(tmpGp.w(), addr.w(), addr.w(), aja64::lsr(1));
             cc.add(tmpGp.w(), tmpGp.w(), x);
         }
-        cc.add(acc, acc, tmpGp);
+        cc.add(acc.x(), acc.x(), tmpGp.x());
         return {};
     }
 
@@ -2580,7 +2580,7 @@ struct CompileState {
             aj::Label skip_label = cc.new_anonymous_label("skip");
             cc.umov(active, cond.d(lane));
             cc.cbz(active, skip_label);
-            cc.add(addr, base, acc, aja64::lsl(4));
+            cc.add(addr, base, acc.x(), aja64::lsl(4));
             cc.st1(low.d(lane), aja64::ptr(addr));
             cc.add(addr, addr, 8);
             cc.st1(high.d(lane), aja64::ptr(addr));

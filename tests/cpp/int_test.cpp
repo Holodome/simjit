@@ -4732,6 +4732,33 @@ def func(n, x, y, z):
          },
          PASS_ALL},
     Test{[](FunctionBuilder &b) {
+             Argument x = b.arg(I32);
+             Value y = b.input_arg(I32);
+             Value z = b.input_arg(I32);
+             Predicate tmp = b.cmp_gt(y, z);
+             b.countif(tmp, x);
+         },
+         PASS_ALL,
+         R"FOO(
+def func(n, x, y, z):
+    s = 0
+    for i in range(n):
+        s += y[i] > z[i]
+    x[0] = s
+        )FOO"},
+    Test{[](FunctionBuilder &b) { b.countif(b.true_(), b.arg(I32)); },
+         PASS_ALL,
+         R"FOO(
+def func(n, x):
+    x[0] = n
+        )FOO"},
+    Test{[](FunctionBuilder &b) { b.countif(b.false_(), b.arg(I32)); },
+         PASS_ALL,
+         R"FOO(
+def func(n, x):
+    x[0] = 0
+        )FOO"},
+    Test{[](FunctionBuilder &b) {
              Argument dst = b.arg(I32);
              Value chosen = b.input_arg(I32);
              Value dead_input = b.input_arg(I32);
@@ -5327,13 +5354,54 @@ def func(n, x, y, dst, dsts):
          },
          PASS_ALL,
          R"FOO(
-def func(n, x, y, dst, dsts): 
+def func(n, x, y, dst, dsts):
     c = 0
     for i in range(n):
-        if y[i] >= 0: 
+        if y[i] >= 0:
             dst[c] = x[i]
             c += 1
     dsts[0] = c
+        )FOO"},
+    Test{[](FunctionBuilder &b) {
+             Value x = b.input_arg(I8);
+             Value y = b.input_arg(I8);
+             Argument dst = b.arg(I8);
+             Argument dst_size = b.arg(I32);
+             b.pack(x, b.cmp_ge(y, b.i8(0)), dst, dst_size);
+         },
+         PASS_ALL,
+         R"FOO(
+def func(n, x, y, dst, dsts):
+    c = 0
+    for i in range(n):
+        if y[i] >= 0:
+            dst[c] = x[i]
+            c += 1
+    dsts[0] = c
+        )FOO"},
+    Test{[](FunctionBuilder &b) {
+             Value x = b.input_arg(I8);
+             Argument dst = b.arg(I8);
+             Argument dst_size = b.arg(I32);
+             b.pack(x, b.true_(), dst, dst_size);
+         },
+         PASS_ALL,
+         R"FOO(
+def func(n, x, dst, dsts):
+    for i in range(n):
+        dst[i] = x[i]
+    dsts[0] = n
+        )FOO"},
+    Test{[](FunctionBuilder &b) {
+             Value x = b.input_arg(I8);
+             Argument dst = b.arg(I8);
+             Argument dst_size = b.arg(I32);
+             b.pack(x, b.false_(), dst, dst_size);
+         },
+         PASS_ALL,
+         R"FOO(
+def func(n, x, dst, dsts):
+    dsts[0] = 0
         )FOO"},
     // add safety check
     Test{[](FunctionBuilder &b) {

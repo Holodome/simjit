@@ -1055,8 +1055,8 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
     }
     case StepKind::Countif: {
         auto [arg, acc] = bind_step(hl::cap, hl::cap);
-        if (dtype != ScalarDataType::I64) {
-            serialization_error("Invalid countif dtype %s, expected i64", show_scalar_dtype(dtype));
+        if (dtype != ScalarDataType::I64 && dtype != ScalarDataType::I32) {
+            serialization_error("Invalid countif dtype %s, expected i64 or i32", show_scalar_dtype(dtype));
         }
         builder.countif(ref_predicate(arg), acc_arg_map.at(parse_acc_ref(acc)));
         return {};

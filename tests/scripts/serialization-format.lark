@@ -74,7 +74,7 @@ float_cast_step: "(" "step" step_id "float-cast" scalar_dtype step_ref true_lite
 bitcast_step: "(" "step" step_id "bitcast" scalar_dtype step_ref ")"
 
 predicate_binary_step: "(" "step" step_id "predicate-binary" scalar_dtype predicate_binary_op step_ref step_ref ")"
-countif_step: "(" "step" step_id "countif" "i64" step_ref acc_ref ")"
+countif_step: "(" "step" step_id "countif" ("i64" | "i32") step_ref acc_ref ")"
 predicate_not_step: "(" "step" step_id "predicate-not" scalar_dtype step_ref ")"
 select_step: "(" "step" step_id "select" scalar_dtype step_ref step_ref step_ref ")"
 funnel_shift_step: "(" "step" step_id "funnel-shift" scalar_dtype step_ref step_ref step_ref funnel_shift_kind ")"

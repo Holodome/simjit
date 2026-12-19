@@ -1511,8 +1511,9 @@ struct MirConstructState {
                 collapse_predicate_accs(group, op, *maybe_arith_op);
             } else if (agg_expr->is(hir::StepKind::Pack) || agg_expr->is(hir::StepKind::Pack128)) {
                 SIMJIT_ASSERT(group.main_count() == 0);
-                Step *acc = sm.acc_load(group.remainder(), ScalarDataType::I64);
-                epilogue_roots.push_back(sm.store1({acc, group.dst_arg}, ScalarDataType::I64));
+                ScalarDataType dtype = hir->args[group.dst_arg].dtype;
+                Step *acc = sm.acc_load(group.remainder(), dtype);
+                epilogue_roots.push_back(sm.store1({acc, group.dst_arg}, dtype));
             } else {
                 SIMJIT_ASSERT(0);
             }

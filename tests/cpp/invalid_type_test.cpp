@@ -198,7 +198,7 @@ static void add_pack_tests(std::vector<Test> &tests) {
             });
         }
         for (ScalarDataType size_dtype : kAllDtypes) {
-            if (size_dtype == I64) { continue; }
+            if (size_dtype == I64 || size_dtype == I32) { continue; }
             add_invalid(tests, [arg_dtype, size_dtype](FunctionBuilder &b) {
                 b.pack(b.input_arg(arg_dtype), b.input_predicate_arg(), b.arg(arg_dtype), b.arg(size_dtype));
             });
@@ -264,7 +264,7 @@ static void add_aggregate_tests(std::vector<Test> &tests) {
     add_invalid(tests, [dst_dtype](FunctionBuilder &b) { b.OP(b.input_predicate_arg(), b.arg(dst_dtype)); });
         SIMJIT_PREDICATE_AGG_OPS(SIMJIT_ADD_INVALID_PREDICATE_AGG_TEST)
 #undef SIMJIT_ADD_INVALID_PREDICATE_AGG_TEST
-        if (dst_dtype != I64 && dst_dtype != I128) {
+        if (dst_dtype != I64 && dst_dtype != I32 && dst_dtype != I128) {
             add_invalid(tests,
                         [dst_dtype](FunctionBuilder &b) { b.countif(b.input_predicate_arg(), b.arg(dst_dtype)); });
         }
