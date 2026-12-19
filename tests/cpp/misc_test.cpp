@@ -275,6 +275,27 @@ static void add_countif_constant_condition_tests(std::vector<Test> &tests) {
     });
 }
 
+static void add_constant_one_sum_tests(std::vector<Test> &tests) {
+    add_valid(tests, [](FunctionBuilder &b) {
+        Value x = b.input_arg(I64);
+        b.sum_if(b.i64(1), b.cmp_gt(x, b.i64(0)), b.arg(I64));
+        b.store(x, b.arg(I64));
+    });
+    add_valid(tests, [](FunctionBuilder &b) { b.sum(b.i64(1), b.arg(I64)); });
+    add_valid(tests, [](FunctionBuilder &b) { b.sum(b.i32(1), b.arg(I64)); });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Value x = b.input_arg(I32);
+        b.sum_if(b.i32(1), b.cmp_gt(x, b.i32(0)), b.arg(I32));
+        b.store(x, b.arg(I32));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Value x = b.input_arg(I16);
+        b.sum_if(b.i16(1), b.cmp_gt(x, b.i16(0)), b.arg(I16));
+        b.store(x, b.arg(I16));
+    });
+    add_valid(tests, [](FunctionBuilder &b) { b.sum(b.f32(1.0f), b.arg(F32)); });
+}
+
 static std::vector<Test> make_misc_tests() {
     std::vector<Test> tests;
     add_binary_identity_peephole_runtime_tests(tests);
@@ -288,6 +309,7 @@ static std::vector<Test> make_misc_tests() {
     add_store_li_tests(tests);
     add_empty_function_tests(tests);
     add_countif_constant_condition_tests(tests);
+    add_constant_one_sum_tests(tests);
     return tests;
 }
 

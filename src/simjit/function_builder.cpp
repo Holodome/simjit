@@ -879,6 +879,12 @@ struct FunctionBuilderImpl {
     }
 
     Step *int_cast_peephole(const Step *arg, ScalarDataType dtype, IntCastKind kind) {
+        if (arg->is(StepKind::Const) && arg->dtype != ScalarDataType::I128 && dtype != ScalarDataType::I128) {
+            uint64_t bits = kind == IntCastKind::Sext
+                                ? (uint64_t)arg->step_data<StepKind::Const>().as_signed()
+                                : arg->step_data<StepKind::Const>().as_unsigned();
+            return con(ConstData::u64(bits).retag(dtype), dtype);
+        }
         if (!arg->is(StepKind::IntCast)) { return nullptr; }
         const auto &inner = arg->step_data<StepKind::IntCast>();
 
@@ -2308,6 +2314,26 @@ void FunctionBuilder::arith_agg(Value value, ArithBinaryOp op, Argument dst) {
     cond_arith_agg(value, {}, op, dst);
 }
 
+static ConstData aggregate_identity(ArithBinaryOp op, ScalarDataType dt) {
+    switch (op) {
+    case ArithBinaryOp::UMax:
+    case ArithBinaryOp::Xor:
+    case ArithBinaryOp::Or:
+    case ArithBinaryOp::Add: return ConstData::i64(0).retag(dt);
+    case ArithBinaryOp::Mul:
+        if (dt == ScalarDataType::F32) return ConstData::f32(1.0f);
+        if (dt == ScalarDataType::F64) return ConstData::f64(1.0);
+        return ConstData::i64(0).retag(dt);
+    case ArithBinaryOp::AndNot:
+    case ArithBinaryOp::UMin:
+    case ArithBinaryOp::And: return ConstData::u64(scalar_dtype_umax(dt)).retag(dt);
+    case ArithBinaryOp::Min: return scalar_dtype_max(dt);
+    case ArithBinaryOp::Max: return scalar_dtype_min(dt);
+    default: break;
+    }
+    SIMJIT_UNREACHABLE();
+}
+
 void FunctionBuilder::cond_arith_agg(Value value, MaybePredicate cond, ArithBinaryOp op, Argument dst) {
     check_value(value);
     check_arith_agg_op(op);
@@ -2339,6 +2365,27 @@ void FunctionBuilder::cond_arith_agg(Value value, MaybePredicate cond, ArithBina
 
     if (op == ArithBinaryOp::Mul) {
         if (value.dtype() == I64) { impl_->special_ops |= SpecialOp::I64Mul; }
+    }
+
+    if (cond.is_valid() && bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole) &&
+        classify_const(cond.step_) == ConstClass::BoolFalse) {
+        store_li(con_internal(aggregate_identity(op, dtype), dtype), dst);
+        return;
+    }
+
+    if (op == ArithBinaryOp::Add && (is_simple_int_dtype(dtype) || is_float_dtype(dtype)) &&
+        bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole) &&
+        value.step_->is(StepKind::Const) && value.step_->dtype == dtype &&
+        classify_const(value.step_) == ConstClass::One) {
+        ConstClass cond_class = cond.is_valid() ? classify_const(cond.step_) : ConstClass::BoolTrue;
+        if (cond_class == ConstClass::BoolTrue) {
+            store_li(row_count(dtype), dst);
+            return;
+        }
+        if (dtype == I64) {
+            countif(Predicate{cond.step_}, dst);
+            return;
+        }
     }
 
     impl_->accs.push_back(Accumulator{dtype, AccIdx{impl_->accs.size()}, dst.idx_, nullptr});

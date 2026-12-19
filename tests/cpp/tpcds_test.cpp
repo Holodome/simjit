@@ -208,8 +208,7 @@ std::vector<Test> tpcds_tests{
          b.sum_if(b.i64(1), b.and_(b.cmp_gt(d, b.i32(60)), b.cmp_le(d, b.i32(90))), b.arg(I64));
          b.sum_if(b.i64(1), b.and_(b.cmp_gt(d, b.i32(90)), b.cmp_le(d, b.i32(120))), b.arg(I64));
          b.sum_if(b.i64(1), b.cmp_gt(d, b.i32(120)), b.arg(I64));
-     },
-     coefficient_range_limit(TestVariant::ArmVector)},
+    }},
     {[](FunctionBuilder &b) {
          Value ws_ship_date_sk = b.input_arg(I32);
          Value ws_sold_date_sk = b.input_arg(I32);

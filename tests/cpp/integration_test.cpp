@@ -3641,6 +3641,126 @@ static void const_bool_rewrite_shapes() {
     }
 }
 
+static void const_arith_rewrite_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum_if(b.i64(1), b.false_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &zero = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(zero.what->is(hir::StepKind::Const) && zero.what->step_data<hir::StepKind::Const>().is_zero());
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum(b.i64(1), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum(b.i32(1), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum_if(b.i64(1), b.true_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Value x = b.input_arg(I64);
+        b.sum_if(b.i64(1), b.cmp_gt(x, b.i64(0)), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.size() == 1);
+        SIMJIT_ASSERT(fn->step_roots.size() == 1 && fn->step_roots[0]->is(hir::StepKind::Countif));
+        SIMJIT_ASSERT(fn->step_roots[0]->step_data<hir::StepKind::Countif>().arg->is(hir::StepKind::Compare));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Value x = b.input_arg(I32);
+        b.sum_if(b.i32(1), b.cmp_gt(x, b.i32(0)), b.arg(I32));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.size() == 1);
+        SIMJIT_ASSERT(fn->step_roots.size() == 1 && fn->step_roots[0]->is(hir::StepKind::AccArithBinary));
+    }
+}
+
+static void const_cast_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store(b.sext(b.i8(-1), I64), b.arg(I64));
+        hir::Function *fn = b.build();
+        const auto &store = fn->step_roots[0]->step_data<hir::StepKind::Store>();
+        SIMJIT_ASSERT(store.what->is(hir::StepKind::Const));
+        SIMJIT_ASSERT(store.what->step_data<hir::StepKind::Const>().as_signed() == -1);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store(b.zext(b.i8(-1), I64), b.arg(I64));
+        hir::Function *fn = b.build();
+        const auto &store = fn->step_roots[0]->step_data<hir::StepKind::Store>();
+        SIMJIT_ASSERT(store.what->is(hir::StepKind::Const));
+        SIMJIT_ASSERT(store.what->step_data<hir::StepKind::Const>().as_unsigned() == 255);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store(b.trunc(b.i64(0x123456789abcdef0), I8), b.arg(I8));
+        hir::Function *fn = b.build();
+        const auto &store = fn->step_roots[0]->step_data<hir::StepKind::Store>();
+        SIMJIT_ASSERT(store.what->is(hir::StepKind::Const));
+        SIMJIT_ASSERT(store.what->step_data<hir::StepKind::Const>().as_unsigned() == 0xf0);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum(b.i32(1), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+    }
+}
+
 #if SIMJIT_ASMJIT_BACKEND
 static void bitmask_roundtrip() {
     using namespace simjit::jit;
@@ -3752,6 +3872,8 @@ static std::vector<IntegrationTest> make_integration_tests() {
     tests.emplace_back(row_count_shapes);
     tests.emplace_back(store_li_shapes);
     tests.emplace_back(const_bool_rewrite_shapes);
+    tests.emplace_back(const_arith_rewrite_shapes);
+    tests.emplace_back(const_cast_shapes);
 #if SIMJIT_ASMJIT_BACKEND
     tests.emplace_back(bitmask_roundtrip);
     tests.emplace_back(transform_and_aggregate);
