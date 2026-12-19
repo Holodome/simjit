@@ -422,9 +422,8 @@ int run(int argc, char **argv) {
                 std::string_view host_arch = "arm";
 #endif
                 std::string_view foreign_arch(item->variant.data(), item->variant.find('-'));
-                llvm::errs() << std::format(
-                    "stop tying to execute foreign <{0}> on <{1}> host! that won't work\n", foreign_arch,
-                    host_arch);
+                llvm::errs() << std::format("stop tying to execute foreign <{0}> on <{1}> host! that won't work\n",
+                                            foreign_arch, host_arch);
             }
             item->result =
                 CaseResult{.complete = true,

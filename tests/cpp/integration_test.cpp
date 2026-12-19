@@ -603,8 +603,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         SIMJIT_ASSERT(mir->accs.group_offsets[1] == 2);
         size_t i128_result_words = 0;
         for (mir::Step *step : mir->epilogue_roots) {
-            if (!step->is(mir::StepKind::AggResult)) continue;
-            const auto &result = step->step_data<mir::StepKind::AggResult>();
+            if (!step->is(mir::StepKind::Store1)) continue;
+            const auto &result = step->step_data<mir::StepKind::Store1>();
             if (result.dst != dst.idx_ || step->dtype != ScalarDataType::I64) continue;
             SIMJIT_ASSERT(result.byte_offset == i128_result_words * 8);
             ++i128_result_words;
@@ -3569,17 +3569,17 @@ static void store_li_shapes() {
         SIMJIT_ASSERT(fn->li_roots[0]->is(hir::StepKind::StoreLI));
         mir::Function *mir = lower_vectorized(fn);
         SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::AggResult));
-        const auto &result = mir->epilogue_roots[0]->step_data<mir::StepKind::AggResult>();
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+        const auto &result = mir->epilogue_roots[0]->step_data<mir::StepKind::Store1>();
         SIMJIT_ASSERT(result.dst == 0);
         SIMJIT_ASSERT(result.arg->is(mir::StepKind::Const));
         SIMJIT_ASSERT(!mir->main_loop_roots.empty());
         for (const mir::Step *step : mir->main_loop_roots) {
-            SIMJIT_ASSERT(!step->is(mir::StepKind::AggResult));
+            SIMJIT_ASSERT(!step->is(mir::StepKind::Store1));
         }
         mir::Function *scalar = mir::hir_to_mir(fn);
         SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1);
-        SIMJIT_ASSERT(scalar->epilogue_roots[0]->step_data<mir::StepKind::AggResult>().arg->is(mir::StepKind::Const));
+        SIMJIT_ASSERT(scalar->epilogue_roots[0]->step_data<mir::StepKind::Store1>().arg->is(mir::StepKind::Const));
     }
     {
         MemoryArena arena{};
@@ -3590,11 +3590,11 @@ static void store_li_shapes() {
         mir::Function *mir = lower_vectorized(fn);
         SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
         SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::AggResult>().arg->is(mir::StepKind::LoadSplat));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::Store1>().arg->is(mir::StepKind::LoadSplat));
     }
 }
 
-static void countif_rewrite_shapes() {
+static void const_bool_rewrite_shapes() {
     {
         MemoryArena arena{};
         CompilationContext ctx{arena};
@@ -3606,7 +3606,7 @@ static void countif_rewrite_shapes() {
         const auto &zero = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
         SIMJIT_ASSERT(zero.what->is(hir::StepKind::Const) && zero.what->step_data<hir::StepKind::Const>().is_zero());
         mir::Function *mir = lower_vectorized(fn);
-        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::AggResult));
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
     }
     {
         MemoryArena arena{};
@@ -3620,7 +3620,24 @@ static void countif_rewrite_shapes() {
         SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
                       count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
         mir::Function *mir = lower_vectorized(fn);
-        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::AggResult));
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+    }
+    for (PredicateBinaryOp op : {PredicateBinaryOp::And, PredicateBinaryOp::Or, PredicateBinaryOp::AndNot}) {
+        for (bool v : {false, true}) {
+            MemoryArena arena{};
+            CompilationContext ctx{arena};
+            FunctionBuilder b{ctx};
+            b.predicate_agg(b.i1(v), op, b.arg(I1));
+            hir::Function *fn = b.build();
+            SIMJIT_ASSERT(fn->accs.empty());
+            SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+            const auto &cv = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+            if (op == PredicateBinaryOp::AndNot) v = !v;
+            SIMJIT_ASSERT(cv.what->is(hir::StepKind::Const) &&
+                          cv.what->step_data<hir::StepKind::Const>().as_unsigned() == v);
+            mir::Function *mir = lower_vectorized(fn);
+            SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+        }
     }
 }
 
@@ -3734,7 +3751,7 @@ static std::vector<IntegrationTest> make_integration_tests() {
     tests.emplace_back(interleave_and_i128_shapes);
     tests.emplace_back(row_count_shapes);
     tests.emplace_back(store_li_shapes);
-    tests.emplace_back(countif_rewrite_shapes);
+    tests.emplace_back(const_bool_rewrite_shapes);
 #if SIMJIT_ASMJIT_BACKEND
     tests.emplace_back(bitmask_roundtrip);
     tests.emplace_back(transform_and_aggregate);

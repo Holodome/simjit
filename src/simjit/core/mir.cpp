@@ -301,7 +301,7 @@ const char *show_step_kind(StepKind kind) noexcept {
     case StepKind::ArithUnary: return "unary";
     case StepKind::Store: return "store";
     case StepKind::Compare: return "cmp";
-    case StepKind::AggResult: return "aggresult";
+    case StepKind::Store1: return "store1";
     case StepKind::AccLoad: return "accload";
     case StepKind::AccStore: return "accstore";
     case StepKind::VecWidenHighHalf: return "widen-high";
@@ -346,7 +346,7 @@ const char *show_step_kind(StepKind kind) noexcept {
 constexpr bool is_root_step(StepKind kind) noexcept {
     switch (kind) {
     case StepKind::Store:
-    case StepKind::AggResult:
+    case StepKind::Store1:
     case StepKind::AccStore:
     case StepKind::Scatter:
     case StepKind::Pack:
@@ -462,7 +462,7 @@ struct ExprShowState {
             SIMJIT_MATCH (StepKind::Compare)
                 wr("op=%s left=%%%u right=%%%u is_unsigned=%s", show_cmp_op(data.op), ref(data.left), ref(data.right),
                    data.is_unsigned ? "true" : "false");
-            SIMJIT_MATCH (StepKind::AggResult)
+            SIMJIT_MATCH (StepKind::Store1)
                 wr("dst=%zu offset=%zu arg=%%%u", data.dst, data.byte_offset, ref(data.arg));
             SIMJIT_MATCH (StepKind::AccLoad)
                 wr("acc=$%lld:%llu", (long long)data.group, (unsigned long long)data.local);
@@ -1350,7 +1350,7 @@ struct MirConstructState {
             result = remainder_result;
         }
         SIMJIT_ASSERT(result);
-        epilogue_roots.push_back(sm.agg_result({result, arg.idx}, dtype));
+        epilogue_roots.push_back(sm.store1({result, arg.idx}, dtype));
     }
 
     // Similarly to fold_arith_accs, we fold mask accumulators using tree approach.
@@ -1390,7 +1390,7 @@ struct MirConstructState {
             result = remainder_result;
         }
         SIMJIT_ASSERT(result);
-        epilogue_roots.push_back(sm.agg_result({result, arg.idx}, dt));
+        epilogue_roots.push_back(sm.store1({result, arg.idx}, dt));
     }
 
     struct I128AggState {
@@ -1449,8 +1449,8 @@ struct MirConstructState {
         low_values.push_back({remainder_low, zero});
         I128AggState result = i128_agg_fold_values(ArithBinaryOp::Add, std::move(low_values));
         result.high = sm.arith_bin({result.high, hi, ArithBinaryOp::Add}, ScalarDataType::I64);
-        epilogue_roots.push_back(sm.agg_result({result.low, group.dst_arg, 0}, ScalarDataType::I64));
-        epilogue_roots.push_back(sm.agg_result({result.high, group.dst_arg, 8}, ScalarDataType::I64));
+        epilogue_roots.push_back(sm.store1({result.low, group.dst_arg, 0}, ScalarDataType::I64));
+        epilogue_roots.push_back(sm.store1({result.high, group.dst_arg, 8}, ScalarDataType::I64));
     }
 
     void gen_i128_generic_result(const AccGroup &group, ArithBinaryOp op) {
@@ -1474,11 +1474,11 @@ struct MirConstructState {
                              max_i128_product_epilogue_values);
         }
         I128AggState result = i128_agg_fold_values(op, std::move(values));
-        epilogue_roots.push_back(sm.agg_result({result.low, group.dst_arg, 0}, ScalarDataType::I64));
-        epilogue_roots.push_back(sm.agg_result({result.high, group.dst_arg, 8}, ScalarDataType::I64));
+        epilogue_roots.push_back(sm.store1({result.low, group.dst_arg, 0}, ScalarDataType::I64));
+        epilogue_roots.push_back(sm.store1({result.high, group.dst_arg, 8}, ScalarDataType::I64));
     }
 
-    void gen_i128_agg_result(const AccGroup &group) {
+    void gen_i128_store1(const AccGroup &group) {
         ArithBinaryOp op = i128_agg_op(group);
         if (op == ArithBinaryOp::Add) {
             gen_i128_add_result(group);
@@ -1489,11 +1489,11 @@ struct MirConstructState {
 
     // This functions is used to construct code to output aggregate results. Since we might have several instances that
     // belong to one aggregate due to unrolling and remaineder code, we 'collapse' them first.
-    void gen_agg_results() {
+    void gen_store1s() {
         for (const AccGroup &group : acc_groups) {
             const hir::Step *agg_expr = group.agg_expr;
             if (group.kind == AccKind::I128) {
-                gen_i128_agg_result(group);
+                gen_i128_store1(group);
             } else if (agg_expr == nullptr) {
             } else if (agg_expr->is(hir::StepKind::AccArithBinary)) {
                 ArithBinaryOp op = agg_expr->step_data<hir::StepKind::AccArithBinary>().op;
@@ -1512,7 +1512,7 @@ struct MirConstructState {
             } else if (agg_expr->is(hir::StepKind::Pack) || agg_expr->is(hir::StepKind::Pack128)) {
                 SIMJIT_ASSERT(group.main_count() == 0);
                 Step *acc = sm.acc_load(group.remainder(), ScalarDataType::I64);
-                epilogue_roots.push_back(sm.agg_result({acc, group.dst_arg}, ScalarDataType::I64));
+                epilogue_roots.push_back(sm.store1({acc, group.dst_arg}, ScalarDataType::I64));
             } else {
                 SIMJIT_ASSERT(0);
             }
@@ -1552,7 +1552,7 @@ struct MirConstructState {
                 }
             }
             if (!safety_check_arg.has_value()) { messed_up("missing safety check argument"); }
-            combined = sm.agg_result({combined, safety_check_arg.value()}, ScalarDataType::I8);
+            combined = sm.store1({combined, safety_check_arg.value()}, ScalarDataType::I8);
             epilogue_roots.push_back(combined);
         }
     }
@@ -3125,8 +3125,8 @@ struct MirConstructState {
                     {
                         VecDataType count_ty = dtype;
                         count_ty.elem = dtype.elem == VecElemType::F32 ? VecElemType::I32 : VecElemType::I64;
-                        return sm.float_cast(
-                            {make_const(dtype.nelems() * dtype.element_size_bits(), count_ty), true}, dtype);
+                        return sm.float_cast({make_const(dtype.nelems() * dtype.element_size_bits(), count_ty), true},
+                                             dtype);
                     }
                 case NumeralKind::Index: {
                     switch (dtype.elem) {
@@ -4252,8 +4252,10 @@ struct MirConstructState {
         std::vector<Step *> step_map(hir->step_id_count, nullptr);
         for (const hir::Step *hir_root : hir->li_roots) {
             const auto &data = hir_root->step_data<hir::StepKind::StoreLI>();
+            ScalarDataType dt = hir_root->dtype;
+            if (dt == ScalarDataType::I1) dt = ScalarDataType::I8;
             Step *value = _lower_hir_non_root(data.what, step_map);
-            epilogue_roots.push_back(sm.agg_result({value, data.dst}, hir_root->dtype));
+            epilogue_roots.push_back(sm.store1({value, data.dst}, dt));
         }
     }
     Step *fold_mask_combine_subtrees(nonstd::span<Step *> steps) {
@@ -4510,7 +4512,7 @@ Function *vect_to_mir(const vect::Function *vect) {
     // We assume remainder loop has to be generated always
     state.gen_remainder_loop();
     state.gen_acc_inits();
-    state.gen_agg_results();
+    state.gen_store1s();
     state.gen_store_li();
     state.loop_invariant_code_motion();
     return state.build();
@@ -4524,7 +4526,7 @@ Function *hir_to_mir(const hir::Function *hir) {
     state.gen_remainder_loop();
     state.loop_width = 1;
     state.gen_acc_inits();
-    state.gen_agg_results();
+    state.gen_store1s();
     state.gen_store_li();
     state.loop_invariant_code_motion();
     return state.build();

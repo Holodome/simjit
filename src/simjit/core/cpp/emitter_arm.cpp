@@ -2081,7 +2081,7 @@ return vreinterpretq_s64_s32(vbslq_s32(high_zero, vaddq_s32(high32, clz32), high
         }
 
         switch (step->kind) {
-        case StepKind::AggResult:
+        case StepKind::Store1:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:

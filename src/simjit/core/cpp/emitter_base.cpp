@@ -425,7 +425,7 @@ CppEmitterBase::StepNameKind CppEmitterBase::classify_step_name(const Step *step
     case StepKind::Pack:
     case StepKind::Pack128:
     case StepKind::AccStore:
-    case StepKind::AggResult: return StepNameKind::None;
+    case StepKind::Store1: return StepNameKind::None;
     default: return StepNameKind::Temp;
     }
 }
@@ -733,11 +733,11 @@ std::string CppEmitterBase::scalar_compare_expr(const CmpData &data, const char 
 
     return format("(%s %s %s)", left, cmp_op_to_cpp(data.op), right);
 }
-bool CppEmitterBase::can_inline_agg_result_arg(const Step *step) const {
+bool CppEmitterBase::can_inline_store1_arg(const Step *step) const {
     return step->dtype.is_scalar() && step->is(StepKind::ArithBinary) && use_counts[step->id] == 1;
 }
 bool CppEmitterBase::can_inline_store_value_arg(const Step *step) const {
-    return can_inline_agg_result_arg(step) ||
+    return can_inline_store1_arg(step) ||
            (step->dtype.is_scalar() && step->is(StepKind::Select) && use_counts[step->id] == 1);
 }
 bool CppEmitterBase::can_inline_store_arg(const Step *step) const {
@@ -747,7 +747,7 @@ bool CppEmitterBase::can_inline_store_arg(const Step *step) const {
     return arg.dtype == step->dtype.as_scalar() && can_inline_store_value_arg(data.what);
 }
 std::string CppEmitterBase::scalar_output_arg_expr(const Step *step, bool allow_select) {
-    if (can_inline_agg_result_arg(step)) {
+    if (can_inline_store1_arg(step)) {
         const auto &data = step->step_data<StepKind::ArithBinary>();
         return scalar_arith_binary_expr(step->dtype.as_scalar(), data, show_scalar_operand(data.left),
                                         show_scalar_operand(data.right));
@@ -760,10 +760,10 @@ std::string CppEmitterBase::scalar_output_arg_expr(const Step *step, bool allow_
     }
     return show_scalar_operand(step);
 }
-bool CppEmitterBase::suppress_inlined_agg_result_args(const Step *step, ArenaBitmap &suppressed) const {
-    if (!step->is(StepKind::AggResult)) { return false; }
-    auto &data = step->step_data<StepKind::AggResult>();
-    if (!can_inline_agg_result_arg(data.arg)) { return false; }
+bool CppEmitterBase::suppress_inlined_store1_args(const Step *step, ArenaBitmap &suppressed) const {
+    if (!step->is(StepKind::Store1)) { return false; }
+    auto &data = step->step_data<StepKind::Store1>();
+    if (!can_inline_store1_arg(data.arg)) { return false; }
     suppressed.set(data.arg->id);
     return true;
 }
@@ -773,7 +773,7 @@ bool CppEmitterBase::suppress_inlined_store_args(const Step *step, ArenaBitmap &
     suppressed.set(data.what->id);
     return true;
 }
-std::string CppEmitterBase::agg_result_arg_expr(const Step *step) {
+std::string CppEmitterBase::store1_arg_expr(const Step *step) {
     return scalar_output_arg_expr(step, false);
 }
 std::string CppEmitterBase::store_arg_expr(const Step *step) {
@@ -1061,8 +1061,8 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
             return cpp_var_decl(step) +
                    scalar_compare_expr(data, show_scalar_operand(data.left), show_scalar_operand(data.right));
         }
-        SIMJIT_MATCH (StepKind::AggResult) {
-            std::string arg = agg_result_arg_expr(data.arg);
+        SIMJIT_MATCH (StepKind::Store1) {
+            std::string arg = store1_arg_expr(data.arg);
             return format("*(%s *)((char *)arg%zu + %zu) = %s", cpp_dtype(step->dtype), data.dst, data.byte_offset,
                           arg.c_str());
         }
@@ -1236,7 +1236,7 @@ std::string CppEmitterBase::compile_steps(nonstd::span<Step *const> step_roots, 
         (void)suppress_inlined_acc_store_args(step, suppressed);
     }
     for (Step *step : ordered) {
-        (void)suppress_inlined_agg_result_args(step, suppressed);
+        (void)suppress_inlined_store1_args(step, suppressed);
         (void)suppress_inlined_store_args(step, suppressed);
     }
 

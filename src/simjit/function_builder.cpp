@@ -2176,9 +2176,7 @@ void FunctionBuilder::cond_store(Predicate value, MaybePredicate cond, Argument 
     if (cond.is_valid()) {
         Predicate old = load_predicate(dst);
         Predicate selected = select(cond.value(), value, old);
-        if (selected.step_ == old.step_ && impl_->const_false_cond(cond.step_)) {
-            return;
-        }
+        if (selected.step_ == old.step_ && impl_->const_false_cond(cond.step_)) { return; }
         value = selected;
     }
 
@@ -2203,6 +2201,19 @@ void FunctionBuilder::store_li(Value value, Argument dst) {
     impl_->li_roots.push_back(impl_->sm.store_li({value.step_, dst.idx_}, value.step_->dtype));
 }
 
+void FunctionBuilder::store_li(Predicate value, Argument dst) {
+    check_predicate(value);
+
+    StepKind kind = value.step_->kind;
+    if (kind != StepKind::Const && kind != StepKind::LoadSplat) {
+        invalid_type("StoreLI predicate must be constant or load splat, got %s", show_step_kind(kind));
+    }
+
+    const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
+    check_store_dst(func_arg, value.step_, StepKind::StoreLI);
+    impl_->li_roots.push_back(impl_->sm.store_li({value.step_, dst.idx_}, value.step_->dtype));
+}
+
 void FunctionBuilder::pack(Value value, Predicate cond, Argument dst, Argument dst_size) {
     check_value(value);
     check_predicate(cond);
@@ -2211,6 +2222,20 @@ void FunctionBuilder::pack(Value value, Predicate cond, Argument dst, Argument d
 
     const ArgumentDecl &size_arg = impl_->get_arg(dst_size.idx_);
     if (size_arg.dtype != I64) { invalid_type("Pack result size must be i64"); }
+
+    if (bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole)) {
+        ConstClass value_class = classify_const(cond.step_);
+        if (value_class == ConstClass::BoolFalse && !impl_->subtree_has_safety_checks(value.step_)) {
+            store_li(con(0, I64), dst_size);
+            return;
+        }
+        if (value_class == ConstClass::BoolTrue) {
+            store(value, dst);
+            store_li(row_count(I64), dst_size);
+            return;
+        }
+    }
+
     if (value.dtype() == I8 || value.dtype() == I16) { impl_->special_ops |= SpecialOp::SmallPack; }
     impl_->accs.push_back(Accumulator{I64, AccIdx{impl_->accs.size()}, dst_size.idx_, nullptr});
     Accumulator &acc = impl_->accs.back();
@@ -2352,6 +2377,18 @@ void FunctionBuilder::predicate_agg(Predicate value, PredicateBinaryOp op, Argum
 
     const ArgumentDecl &dst_info = impl_->get_arg(dst.idx_);
     check_store_dst(dst_info, value.step_, StepKind::AccPredicateBinary);
+
+    if (bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole) &&
+        (op == PredicateBinaryOp::And || op == PredicateBinaryOp::Or || op == PredicateBinaryOp::AndNot)) {
+        ConstClass value_class = classify_const(value.step_);
+        if ((value_class == ConstClass::BoolFalse || value_class == ConstClass::BoolTrue) &&
+            !impl_->subtree_has_safety_checks(value.step_)) {
+            bool v = value_class == ConstClass::BoolTrue;
+            if (op == PredicateBinaryOp::AndNot) { v = !v; }
+            store_li(i1(v), dst);
+            return;
+        }
+    }
 
     ScalarDataType dtype = value.dtype();
     impl_->accs.push_back(Accumulator{dtype, AccIdx{impl_->accs.size()}, dst.idx_, nullptr});

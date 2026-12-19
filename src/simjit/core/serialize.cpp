@@ -733,13 +733,15 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
 
     auto ref_value = [&step_map](hl::value v) {
         auto maybe_x = step_map.at(parse_step_ref(v)).as_value();
-        if (!maybe_x) serialization_error("non-existent step %s", hl::print(v).c_str());
+        if (!maybe_x)
+            serialization_error("[%s] non-existent step %s", debug_context_str().c_str(), hl::print(v).c_str());
         return *maybe_x;
     };
 
     auto ref_predicate = [&step_map](hl::value v) {
         auto maybe_x = step_map.at(parse_step_ref(v)).as_predicate();
-        if (!maybe_x) serialization_error("non-existent step %s", hl::print(v).c_str());
+        if (!maybe_x)
+            serialization_error("[%s] non-existent step %s", debug_context_str().c_str(), hl::print(v).c_str());
         return *maybe_x;
     };
 
@@ -956,7 +958,10 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
     }
     case StepKind::StoreLI: {
         auto [arg, dst] = bind_step(hl::cap, hl::cap);
-        builder.store_li(ref_value(arg), parse_arg_ref(dst));
+        if (dtype == ScalarDataType::I1)
+            builder.store_li(ref_predicate(arg), parse_arg_ref(dst));
+        else
+            builder.store_li(ref_value(arg), parse_arg_ref(dst));
         return {};
     }
     case StepKind::LoadDeinterleave: {

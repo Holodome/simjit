@@ -1045,7 +1045,7 @@ struct X86CppEmitter : CppEmitterBase {
         SIMJIT_ASSERT(step->dtype == result_step->dtype);
         if (step->dtype.is_scalar() && is_scalar_step(step->kind)) { return scalar_step_to_cpp(step); }
         switch (step->kind) {
-        case StepKind::AggResult:
+        case StepKind::Store1:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:

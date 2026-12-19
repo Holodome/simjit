@@ -596,6 +596,7 @@ public:
     void cond_store_interleave(Value even, Value odd, MaybePredicate cond, Argument dst,
                                LoadStoreKind kind = LoadStoreKind::Unaligned);
     void store_li(Value value, Argument dst);
+    void store_li(Predicate value, Argument dst);
 
     // Aggregates
 

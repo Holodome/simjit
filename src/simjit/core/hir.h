@@ -464,7 +464,7 @@ struct Function {
     ArenaArray<ArgumentUsage> argument_usage{};
     ArenaArray<Accumulator> accs{};
     ArenaArray<Step *> step_roots;
-    // Stores of loop-invariant values; lowered to epilogue AggResult without vectorization.
+    // Stores of loop-invariant values; lowered to epilogue Store1 without vectorization.
     ArenaArray<Step *> li_roots;
     std::optional<ArgumentIdx> safety_check_arg{};
     SpecialOp special_ops = SpecialOp::None;

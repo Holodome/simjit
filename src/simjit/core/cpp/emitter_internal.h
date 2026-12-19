@@ -134,13 +134,13 @@ protected:
     std::optional<std::string> common_compact_acc_store_to_cpp(const Step *step);
     std::optional<std::string> compact_acc_store_to_cpp(const Step *step);
 
-    bool can_inline_agg_result_arg(const Step *step) const;
+    bool can_inline_store1_arg(const Step *step) const;
     bool can_inline_store_value_arg(const Step *step) const;
     bool can_inline_store_arg(const Step *step) const;
     std::string scalar_output_arg_expr(const Step *step, bool allow_select);
-    bool suppress_inlined_agg_result_args(const Step *step, ArenaBitmap &suppressed) const;
+    bool suppress_inlined_store1_args(const Step *step, ArenaBitmap &suppressed) const;
     bool suppress_inlined_store_args(const Step *step, ArenaBitmap &suppressed) const;
-    std::string agg_result_arg_expr(const Step *step);
+    std::string store1_arg_expr(const Step *step);
     std::string store_arg_expr(const Step *step);
 
     std::string scalar_step_to_cpp(const Step *step);

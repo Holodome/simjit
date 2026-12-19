@@ -769,7 +769,7 @@ struct LLVMBuilder {
                     return b->CreateFCmp(compare_to_llvm_float(data.op), left, right);
                 return b->CreateICmp(compare_to_llvm_int(data.op, data.is_unsigned), left, right);
             }
-            SIMJIT_MATCH (StepKind::AggResult) {
+            SIMJIT_MATCH (StepKind::Store1) {
                 V *arg = step_to_llvm(data.arg);
                 ArgInfo &info = func_args[data.dst];
                 V *ptr = info.data_ptr;
@@ -923,7 +923,7 @@ struct LLVMBuilder {
     V *step_to_llvm_internal(const Step *step) {
         if (step->dtype.is_scalar() && is_scalar_step(step->kind)) { return scalar_step_to_llvm_internal(step); }
         switch (step->kind) {
-        case StepKind::AggResult:
+        case StepKind::Store1:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:

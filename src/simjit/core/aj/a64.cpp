@@ -1932,8 +1932,8 @@ struct CompileState {
         return result;
     }
 
-    AnyR scalar_agg_result(const Step *step, SuggestedReg *) {
-        auto &data = step->step_data<StepKind::AggResult>();
+    AnyR scalar_store1(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::Store1>();
         ScalarDataType sdtype = step->dtype.as_scalar();
         const ArgInfo &info = args[data.dst];
         AnyR arg = subexpr(data.arg);
@@ -2393,7 +2393,7 @@ struct CompileState {
         case StepKind::FloatCast: SIMJIT_MUSTTAIL return scalar_float_cast(step, suggested_dst);
         case StepKind::BitCast: SIMJIT_MUSTTAIL return scalar_bit_cast(step, suggested_dst);
         case StepKind::Compare: SIMJIT_MUSTTAIL return scalar_compare(step, suggested_dst);
-        case StepKind::AggResult: SIMJIT_MUSTTAIL return scalar_agg_result(step, suggested_dst);
+        case StepKind::Store1: SIMJIT_MUSTTAIL return scalar_store1(step, suggested_dst);
         case StepKind::VecExtract: SIMJIT_MUSTTAIL return scalar_vec_extract(step, suggested_dst);
         case StepKind::AccLoad: SIMJIT_MUSTTAIL return scalar_acc_load(step, suggested_dst);
         case StepKind::AccStore: SIMJIT_MUSTTAIL return scalar_acc_store(step, suggested_dst);
@@ -4057,7 +4057,7 @@ struct CompileState {
             SIMJIT_MUSTTAIL return scalar_subexpr(step, suggested_dst);
         }
         switch (step->kind) {
-        case StepKind::AggResult:
+        case StepKind::Store1:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:

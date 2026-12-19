@@ -442,11 +442,11 @@ struct DslImportState {
                 push_child(node_id, 0, expr.attr("idx"));
                 return node_id;
             }
-        SIMJIT_MATCH (DslNodeKind::Numeral) {
-            reserve_children(node, 0);
-            data.kind = parse_numeral_kind(py_string_view(expr.attr("kind"), "NumeralExpr.kind"));
-            return node_id;
-        }
+            SIMJIT_MATCH (DslNodeKind::Numeral) {
+                reserve_children(node, 0);
+                data.kind = parse_numeral_kind(py_string_view(expr.attr("kind"), "NumeralExpr.kind"));
+                return node_id;
+            }
             SIMJIT_MATCH (DslNodeKind::ArithBinary) {
                 reserve_children(node, 2);
                 data.op = py_enum_value<sj::ArithBinaryOp>(expr.attr("op"), "ArithBinaryExpr.op");
@@ -1386,10 +1386,10 @@ static void append_signature_node_payload(std::string &out, const DslProgram &pr
                           positions.output(program.string(data.table)));
             return;
         }
-    SIMJIT_MATCH (DslNodeKind::Numeral) {
-        sj::format_to(out, "N%d;", static_cast<int>(data.kind));
-        return;
-    }
+        SIMJIT_MATCH (DslNodeKind::Numeral) {
+            sj::format_to(out, "N%d;", static_cast<int>(data.kind));
+            return;
+        }
     case DslNodeKind::PredicateNot:
     case DslNodeKind::BitCast:
     case DslNodeKind::Select:

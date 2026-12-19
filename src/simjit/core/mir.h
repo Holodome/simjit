@@ -85,7 +85,7 @@ struct AccStoreData {
     Step *arg;
 };
 
-struct AggResultData {
+struct Store1Data {
     Step *arg;
     ArgumentIdx dst{};
     size_t byte_offset{};
@@ -290,7 +290,7 @@ enum class StepKind : uint8_t {
     FloatCast,
     BitCast,
     Compare,
-    AggResult,
+    Store1,
     VecReduce,
     MaskReduce,
     AccLoad,
@@ -358,7 +358,7 @@ private:
         LoadData load;
         LoadDeinterleaveData load_deinterleave;
         AccStoreData acc_store;
-        AggResultData agg_result;
+        Store1Data store1;
         ArithReduceData ab_reduce;
         PredicateReduceData lb_reduce;
         CombineMaskData combine_mask;
@@ -416,7 +416,7 @@ enum class AllowedDataTypes : uint8_t {
     X(count_mask, MaskCount, arg, Scalar)                                         \
     X(cmp, Compare, cmp, ScalarOrMask)                                            \
     X(acc_load, AccLoad, acc_move, Any)                                           \
-    X(agg_result, AggResult, agg_result, Scalar)                                  \
+    X(store1, Store1, store1, Scalar)                                             \
     X(vec_reduce, VecReduce, ab_reduce, Scalar)                                   \
     X(mask_reduce, MaskReduce, lb_reduce, Scalar)                                 \
     X(acc_store, AccStore, acc_store, Any)                                        \
@@ -584,7 +584,7 @@ template <typename Fn> void step_recurse(Step *step, Fn process) {
             process(data.right);
             break;
         }
-        SIMJIT_MATCH (StepKind::AggResult) {
+        SIMJIT_MATCH (StepKind::Store1) {
             process(data.arg);
             break;
         }
@@ -814,7 +814,7 @@ constexpr bool is_scalar_step(StepKind kind) noexcept {
     case StepKind::IntCast:
     case StepKind::FloatCast:
     case StepKind::Compare:
-    case StepKind::AggResult:
+    case StepKind::Store1:
     case StepKind::PredicateNot:
     case StepKind::Select:
     case StepKind::AccLoad:
