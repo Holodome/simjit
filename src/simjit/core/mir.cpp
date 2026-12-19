@@ -2685,7 +2685,8 @@ struct MirConstructState {
         case hir::StepKind::LoadDeinterleave:
         case hir::StepKind::Gather:
         case hir::StepKind::LoadSplat:
-        case hir::StepKind::FunnelShift: SIMJIT_UNREACHABLE();
+        case hir::StepKind::FunnelShift:
+        case hir::StepKind::StoreLI: SIMJIT_UNREACHABLE();
         }
 #undef ref_arg
 #undef ref_left
@@ -2714,6 +2715,7 @@ struct MirConstructState {
         case hir::StepKind::AccI128:
         case hir::StepKind::Countif:
         case hir::StepKind::StoreInterleave:
+        case hir::StepKind::StoreLI:
         case hir::StepKind::I128Div:
             SIMJIT_UNREACHABLE();
             SIMJIT_MATCH (hir::StepKind::Const) { return make_const(data, node->dtype); }
@@ -3834,6 +3836,7 @@ struct MirConstructState {
         case hir::StepKind::AccI128:
         case hir::StepKind::Countif:
         case hir::StepKind::StoreInterleave:
+        case hir::StepKind::StoreLI:
             SIMJIT_UNREACHABLE();
             SIMJIT_MATCH (hir::StepKind::I128Div) {
                 return lower_i128_div(step, data, ref(data.left_low), ref(data.left_high), ref(data.right_low),
@@ -4245,6 +4248,14 @@ struct MirConstructState {
             (void)root;
         }
     }
+    void gen_store_li() {
+        std::vector<Step *> step_map(hir->step_id_count, nullptr);
+        for (const hir::Step *hir_root : hir->li_roots) {
+            const auto &data = hir_root->step_data<hir::StepKind::StoreLI>();
+            Step *value = _lower_hir_non_root(data.what, step_map);
+            epilogue_roots.push_back(sm.agg_result({value, data.dst}, hir_root->dtype));
+        }
+    }
     Step *fold_mask_combine_subtrees(nonstd::span<Step *> steps) {
         SIMJIT_ASSERT(!steps.empty());
         if (steps.size() == 1) { return steps[0]; }
@@ -4500,6 +4511,7 @@ Function *vect_to_mir(const vect::Function *vect) {
     state.gen_remainder_loop();
     state.gen_acc_inits();
     state.gen_agg_results();
+    state.gen_store_li();
     state.loop_invariant_code_motion();
     return state.build();
 }
@@ -4513,6 +4525,7 @@ Function *hir_to_mir(const hir::Function *hir) {
     state.loop_width = 1;
     state.gen_acc_inits();
     state.gen_agg_results();
+    state.gen_store_li();
     state.loop_invariant_code_motion();
     return state.build();
 }

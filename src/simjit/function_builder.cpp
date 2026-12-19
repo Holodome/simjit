@@ -302,6 +302,7 @@ struct FunctionBuilderImpl {
     std::optional<ArgumentIdx> safety_check_arg{};
     std::vector<Accumulator> accs{};
     std::vector<Step *> step_roots{};
+    std::vector<Step *> li_roots{};
     struct DroppedRoot {
         Step *step = nullptr;
         bool scalar_only_mark = false;
@@ -1221,17 +1222,25 @@ struct HirComplexityStats {
 };
 
 static void check_hir_root_limit(FunctionBuilderImpl *impl) {
-    size_t root_count = impl->step_roots.size();
+    size_t root_count = impl->step_roots.size() + impl->li_roots.size();
     size_t max_roots = impl->ctx->build_limits.max_hir_roots;
     if (root_count > max_roots) { unsupported_limit("HIR has too many roots (%zu > %zu)", root_count, max_roots); }
 }
 
 static HirComplexityStats check_hir_complexity(FunctionBuilderImpl *impl) {
     std::vector<uint8_t> state(impl->sm.max_id(), 0);
-    HirComplexityStats stats{impl->step_roots.size(), 0};
+    HirComplexityStats stats{impl->step_roots.size() + impl->li_roots.size(), 0};
     size_t max_live_steps = impl->ctx->build_limits.max_hir_live_steps;
 
     for (Step *root : impl->step_roots) {
+        traverse_steps_postorder_unique(root, state, [&](Step *) {
+            ++stats.live_steps;
+            if (stats.live_steps > max_live_steps) {
+                unsupported_limit("HIR has too many live steps (%zu > %zu)", stats.live_steps, max_live_steps);
+            }
+        });
+    }
+    for (Step *root : impl->li_roots) {
         traverse_steps_postorder_unique(root, state, [&](Step *) {
             ++stats.live_steps;
             if (stats.live_steps > max_live_steps) {
@@ -2190,6 +2199,23 @@ void FunctionBuilder::cond_store(Predicate value, MaybePredicate cond, Argument 
     impl_->step_roots.push_back(step);
 }
 
+void FunctionBuilder::store_li(Value value, Argument dst) {
+    check_value(value);
+
+    StepKind kind = value.step_->kind;
+    if (kind != StepKind::Const && kind != StepKind::LoadSplat && kind != StepKind::Numeral) {
+        invalid_type("StoreLI value must be constant, load splat or numeral, got %s", show_step_kind(kind));
+    }
+    if (kind == StepKind::Numeral && value.step_->step_data<StepKind::Numeral>().kind == NumeralKind::Index) {
+        invalid_type("StoreLI value cannot be index numeral");
+    }
+    if (value.step_->dtype == ScalarDataType::I128) { invalid_type("StoreLI does not support i128"); }
+
+    const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
+    check_store_dst(func_arg, value.step_, StepKind::StoreLI);
+    impl_->li_roots.push_back(impl_->sm.store_li({value.step_, dst.idx_}, value.step_->dtype));
+}
+
 void FunctionBuilder::pack(Value value, Predicate cond, Argument dst, Argument dst_size) {
     check_value(value);
     check_predicate(cond);
@@ -3119,7 +3145,7 @@ Value FunctionBuilder::permute_i8_bits(Value value, uint8_t a1, uint8_t a2, uint
 Function *FunctionBuilder::build() {
     MemoryArena *arena = impl_->ctx->arena;
 
-    if (impl_->step_roots.empty() && !impl_->dropped_roots.empty()) {
+    if (impl_->step_roots.empty() && impl_->li_roots.empty() && !impl_->dropped_roots.empty()) {
         if (impl_->ctx->strict_empty) {
             simjit_exception(ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::EmptyFunction,
                              "Function has no expressions after constant condition optimization");
@@ -3130,7 +3156,9 @@ Function *FunctionBuilder::build() {
         if (dropped.special_ops != SpecialOp::None) { impl_->special_ops |= dropped.special_ops; }
         impl_->step_roots.push_back(dropped.step);
     }
-    if (impl_->step_roots.empty()) { invalid_input("Malformed function with no expressions"); }
+    if (impl_->step_roots.empty() && impl_->li_roots.empty()) {
+        invalid_input("Malformed function with no expressions");
+    }
     check_hir_root_limit(impl_);
     (void)check_hir_complexity(impl_);
 
@@ -3140,6 +3168,7 @@ Function *FunctionBuilder::build() {
     func->args = arena->copy_array<ArgumentDecl>(impl_->args);
     func->accs = arena->copy_array<Accumulator>(impl_->accs);
     func->step_roots = arena->copy_array<Step *>(impl_->step_roots);
+    func->li_roots = arena->copy_array<Step *>(impl_->li_roots);
     func->safety_check_arg = impl_->safety_check_arg;
     func->special_ops = impl_->special_ops;
     if (bool(impl_->ctx->transformations & CodeTransformations::I128Rewrite)) { rewrite_i128_hir(impl_, func); }

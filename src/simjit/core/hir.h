@@ -112,6 +112,11 @@ struct StoreData {
     Step *cond = nullptr;
 };
 
+struct StoreLIData {
+    Step *what{};
+    ArgumentIdx dst{};
+};
+
 struct CmpData {
     CmpOp op{};
     Step *left{};
@@ -254,6 +259,7 @@ enum class StepKind : uint8_t {
     Pack128,
     Scatter,
     StoreInterleave,
+    StoreLI,
 
     // Accumulator
     AccArithBinary,
@@ -308,6 +314,7 @@ private:
         FpclassData fpclass;
         FunnelShiftData funnel;
         StoreInterleaveData store_interleave;
+        StoreLIData store_li;
     };
 };
 
@@ -340,7 +347,8 @@ private:
     X(bitcast, BitCast, arg)                                  \
     X(fpclass, Fpclass, fpclass)                              \
     X(countif, Countif, acc_ab)                               \
-    X(store_interleave, StoreInterleave, store_interleave)
+    X(store_interleave, StoreInterleave, store_interleave)    \
+    X(store_li, StoreLI, store_li)
 
 #define ASSOC_STEP_DATA(_0, _kind, _field)           \
     template <> struct Step::Data<StepKind::_kind> { \
@@ -456,6 +464,8 @@ struct Function {
     ArenaArray<ArgumentUsage> argument_usage{};
     ArenaArray<Accumulator> accs{};
     ArenaArray<Step *> step_roots;
+    // Stores of loop-invariant values; lowered to epilogue AggResult without vectorization.
+    ArenaArray<Step *> li_roots;
     std::optional<ArgumentIdx> safety_check_arg{};
     SpecialOp special_ops = SpecialOp::None;
     VectorizationHint vectorization_hint = VectorizationHint::None;
@@ -603,6 +613,10 @@ template <typename Fn> void step_recurse(Step *step, Fn process) {
             process(data.even);
             process(data.odd);
             if (data.cond) process(data.cond);
+            break;
+        }
+        SIMJIT_MATCH (StepKind::StoreLI) {
+            process(data.what);
             break;
         }
     }

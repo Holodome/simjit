@@ -1496,6 +1496,7 @@ struct AlgebraicVectorizer {
             acc_dtypes[data.acc] = node->dtype;
             break;
         }
+        case StepKind::StoreLI: SIMJIT_UNREACHABLE();
         }
 
         node->coef = assignment.coefs[node->id];
@@ -1901,6 +1902,11 @@ nonstd::expected<Function *, ErrorInfo> try_hir_to_vect(const hir::Function *fun
         });
     }
     AlgebraicVectorizer algebraic = AlgebraicVectorizer{func};
+    if (func->step_roots.empty()) {
+        // Loop-invariant stores alone leave nothing to vectorize.
+        algebraic.loop_width = 1;
+        return make_vectorization_result(algebraic);
+    }
     if (algebraic.try_vectorize()) { return make_vectorization_result(algebraic); }
     ErrorKind kind = algebraic.graph_failure.internal ? ErrorKind::InternalInvariant : ErrorKind::VectorizationFailed;
     return nonstd::unexpected<ErrorInfo>(ErrorInfo{

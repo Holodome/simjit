@@ -1490,12 +1490,54 @@ static void api_rt_row_count() {
     }
 }
 
+static void api_rt_store_li() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.con(42, I32), b.arg(I32));
+        b.store(b.input_arg(I32), b.arg(I32));
+        hir::Function *fn = b.build();
+        require_api_rt(fn->li_roots.size() == 1, "store-li root is kept in its own root list");
+        require_api_rt(fn->step_roots.size() == 1, "store-li does not enter the regular root list");
+        require_api_rt(fn->li_roots[0]->is(hir::StepKind::StoreLI), "store-li root has the StoreLI kind");
+        mir::Function *mir = lower_vectorized(fn);
+        require_api_rt(mir->epilogue_roots.size() == 1, "vectorized lowering moves store-li to the epilogue");
+        require_api_rt(mir->epilogue_roots[0]->is(mir::StepKind::AggResult), "store-li lowers to an AggResult");
+        const auto &result = mir->epilogue_roots[0]->step_data<mir::StepKind::AggResult>();
+        require_api_rt(result.dst == 0, "store-li epilogue result targets its argument");
+        require_api_rt(result.arg->is(mir::StepKind::Const), "store-li constant stays constant");
+        require_api_rt(!mir->main_loop_roots.empty(), "vectorized store lands in the main loop");
+        for (const mir::Step *step : mir->main_loop_roots) {
+            require_api_rt(!step->is(mir::StepKind::AggResult), "main loop never stores loop-invariant values");
+        }
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        require_api_rt(scalar->epilogue_roots.size() == 1, "scalar lowering keeps store-li in the epilogue");
+        require_api_rt(scalar->epilogue_roots[0]->step_data<mir::StepKind::AggResult>().arg->is(mir::StepKind::Const),
+                       "scalar store-li value stays constant");
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.load_splat(b.arg(I64)), b.arg(I64));
+        hir::Function *fn = b.build();
+        mir::Function *mir = lower_vectorized(fn);
+        require_api_rt(mir->main_loop_roots.empty() && mir->remainder_roots.empty(),
+                       "store-li-only function runs no loops");
+        require_api_rt(mir->epilogue_roots.size() == 1, "store-li-only function stores from the epilogue");
+        require_api_rt(mir->epilogue_roots[0]->step_data<mir::StepKind::AggResult>().arg->is(mir::StepKind::LoadSplat),
+                       "store-li load splat stays a load splat");
+    }
+}
+
 static void run_public_api_rt_tests() {
 #if SIMJIT_ASMJIT_BACKEND
     api_rt_arena_context();
     api_rt_builder_context();
     api_rt_strict_empty();
     api_rt_row_count();
+    api_rt_store_li();
     api_rt_operator_overloads();
     api_rt_sum();
     api_rt_vectorized_function_types();

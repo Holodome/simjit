@@ -316,6 +316,7 @@ template <> struct hl::from_list<simjit::hir::StepKind> {
         if (s == "float-cast") return simjit::hir::StepKind::FloatCast;
         if (s == "store") return simjit::hir::StepKind::Store;
         if (s == "store-interleave") return simjit::hir::StepKind::StoreInterleave;
+        if (s == "store-li") return simjit::hir::StepKind::StoreLI;
         if (s == "cmp") return simjit::hir::StepKind::Compare;
         if (s == "acc-arith-bin") return simjit::hir::StepKind::AccArithBinary;
         if (s == "acc-predicate-bin") return simjit::hir::StepKind::AccPredicateBinary;
@@ -553,6 +554,10 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
                                    data.cond ? hl::list(ref(data.cond)) : nullptr);
             break;
         }
+        SIMJIT_MATCH (StepKind::StoreLI) {
+            payload = hl::list(ref(data.what), serialize_arg_ref(data.dst));
+            break;
+        }
         SIMJIT_MATCH (StepKind::Compare) {
             payload =
                 hl::list_dot(data.op, ref(data.left), ref(data.right), data.is_unsigned ? hl::list(true) : nullptr);
@@ -636,6 +641,7 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
 static hl::value serialize_headerlisp(const Function *func) {
     hl::value steps_head, steps_tail;
     hl::value roots_head, roots_tail;
+    hl::value li_roots_head, li_roots_tail;
 
     size_t id_counter = 0;
     std::vector<size_t> id_map(func->step_id_count, 0);
@@ -647,6 +653,13 @@ static hl::value serialize_headerlisp(const Function *func) {
         });
         hl::add_last(roots_head, roots_tail, serialize_step_ref(root, id_map));
     }
+    for (Step *root : func->li_roots) {
+        traverse_steps_postorder_unique(root, traversal_state, [&](Step *step) {
+            id_map[step->id] = id_counter++;
+            hl::add_last(steps_head, steps_tail, serialize_step(step, id_map));
+        });
+        hl::add_last(li_roots_head, li_roots_tail, serialize_step_ref(root, id_map));
+    }
 
     hl::list_builder b{};
     b.add("func");
@@ -654,6 +667,7 @@ static hl::value serialize_headerlisp(const Function *func) {
     if (!func->accs.empty()) { b.add(serialize_accs(func, id_map)); }
     b.add(hl::cons("steps", steps_head));
     b.add(hl::cons("roots", roots_head));
+    if (!func->li_roots.empty()) { b.add(hl::cons("li-roots", li_roots_head)); }
     if (func->vectorization_hint == VectorizationHint::ScalarOnly) { b.add(hl::list("scalar-only")); }
     return b.list();
 }
@@ -938,6 +952,11 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
         } else {
             builder.store_interleave(parse_arg_ref(dst), ref_value(even), ref_value(odd), store_kind);
         }
+        return {};
+    }
+    case StepKind::StoreLI: {
+        auto [arg, dst] = bind_step(hl::cap, hl::cap);
+        builder.store_li(ref_value(arg), parse_arg_ref(dst));
         return {};
     }
     case StepKind::LoadDeinterleave: {

@@ -55,6 +55,7 @@ const char *show_step_kind(StepKind kind) noexcept {
     case StepKind::Fpclass: return "fpclass";
     case StepKind::Countif: return "countif";
     case StepKind::StoreInterleave: return "store-interleave";
+    case StepKind::StoreLI: return "store-li";
     }
     SIMJIT_UNREACHABLE();
 }
@@ -231,6 +232,9 @@ void add_step_argument_accesses(std::vector<ArgumentUsage> &usages, const Step *
     case StepKind::Pack128:
         add_argument_access(usages, step->step_data<StepKind::Pack128>().dst, ArgumentUsage::AppendWrite);
         return;
+    case StepKind::StoreLI:
+        add_argument_access(usages, step->step_data<StepKind::StoreLI>().dst, ArgumentUsage::AppendWrite);
+        return;
     default: return;
     }
 }
@@ -261,6 +265,9 @@ void analyze_argument_usage(Function *func) {
                 mark_bounded_index_inputs(usages, step->step_data<StepKind::Scatter>().idx, func->step_id_count);
             }
         });
+    }
+    for (Step *root : func->li_roots) {
+        traverse_steps_postorder_unique(root, state, [&](Step *step) { add_step_argument_accesses(usages, step); });
     }
     for (const Accumulator &acc : func->accs) {
         add_argument_access(usages, acc.dst_arg, ArgumentUsage::AggregateWrite);
@@ -358,6 +365,7 @@ static void show_step(const Step *step, nonstd::span<uint32_t const> show_cache,
         SIMJIT_MATCH (StepKind::Fpclass) wr("arg=%%%u flags=%s", ref(data.arg), show_fpclass(data.flags).c_str());
         SIMJIT_MATCH (StepKind::StoreInterleave)
             wr("even=%%%u odd=%%%u dst=@%zu", ref(data.even), ref(data.odd), data.dst);
+        SIMJIT_MATCH (StepKind::StoreLI) wr("dst=@%zu src=%%%u", data.dst, ref(data.what));
     }
 #undef wr
 #undef wr_
@@ -389,6 +397,17 @@ std::string print_function(const Function *func) {
     std::vector<uint8_t> traversal_state(func->step_id_count, 0);
     uint32_t counter = 1;
     for (Step *root : func->step_roots) {
+        traverse_steps_postorder_unique(root, traversal_state, [&](Step *step) {
+            if (show_cache[step->id] == 0) {
+                uint32_t idx = counter++;
+                show_cache[step->id] = idx;
+                simjit::format_to(buf, "%%%u <- ", idx);
+                show_step(step, show_cache, buf);
+                simjit::format_to(buf, "\n");
+            }
+        });
+    }
+    for (Step *root : func->li_roots) {
         traverse_steps_postorder_unique(root, traversal_state, [&](Step *step) {
             if (show_cache[step->id] == 0) {
                 uint32_t idx = counter++;

@@ -498,6 +498,12 @@ static StepUseInfo collect_step_use_info(hl::value step) {
         if (cond) { add_step(cond.value()); }
         return result;
     }
+    if (kind == "store-li") {
+        auto [arg, dst] = bind_step(hl::cap, hl::cap);
+        add_step(arg);
+        add_arg(dst);
+        return result;
+    }
     if (kind == "scatter") {
         auto [arg, idx, dst, cond] = bind_step(hl::cap, hl::cap, hl::cap, hl::maybe);
         add_step(arg);
@@ -625,6 +631,10 @@ static hl::value rewrite_step(hl::value step, const std::unordered_map<int, int>
         if (cond) { return step_form(step_ref(arg), arg_ref(dst), store_kind, step_ref(*cond)); }
         return step_form(step_ref(arg), arg_ref(dst), store_kind);
     }
+    if (kind_str == "store-li") {
+        auto [arg, dst] = bind_step(hl::cap, hl::cap);
+        return step_form(step_ref(arg), arg_ref(dst));
+    }
     if (kind_str == "scatter") {
         auto [arg, idx, dst, cond] = bind_step(hl::cap, hl::cap, hl::cap, hl::maybe);
         if (cond) { return step_form(step_ref(arg), step_ref(idx), arg_ref(dst), step_ref(*cond)); }
@@ -660,6 +670,7 @@ static std::string minimize_item(std::string_view input, const ParseResult &conf
     hl::value steps = hl::assoc_ref("steps", body);
     hl::value roots = hl::assoc_ref("roots", body);
     hl::value accs = hl::assoc_ref("accs", body);
+    hl::value li_roots = hl::assoc_ref("li-roots", body);
     bool has_scalar_only = !!hl::assoc("scalar-only", body);
 
     if (!args || !steps || !roots) {
@@ -673,6 +684,7 @@ static std::string minimize_item(std::string_view input, const ParseResult &conf
     std::vector<int> arg_order;
     std::vector<int> acc_order;
     std::unordered_set<int> actual_roots;
+    std::vector<int> li_root_order;
 
     for (auto arg : args.iter()) {
         ArgDecl decl = parse_arg_decl(arg);
@@ -692,6 +704,9 @@ static std::string minimize_item(std::string_view input, const ParseResult &conf
     for (auto root : roots.iter()) {
         actual_roots.insert(parse_named_ref(root, "step"));
     }
+    if (li_roots) {
+        for (auto root : li_roots.iter()) { li_root_order.push_back(parse_named_ref(root, "step")); }
+    }
 
     for (int root : config.roots) {
         if (!actual_roots.contains(root)) {
@@ -707,6 +722,7 @@ static std::string minimize_item(std::string_view input, const ParseResult &conf
     std::unordered_set<int> keep_accs;
     bool needs_safety_check_arg = false;
     std::vector<int> stack(config.roots.begin(), config.roots.end());
+    stack.insert(stack.end(), li_root_order.begin(), li_root_order.end());
 
     while (!stack.empty()) {
         int id = stack.back();
@@ -806,6 +822,13 @@ static std::string minimize_item(std::string_view input, const ParseResult &conf
             b.add(hl::list("step", step_id_map.at(root_id)));
         }
         func_fields.add(hl::cons("roots", b.list()));
+    }
+    if (!li_root_order.empty()) {
+        hl::list_builder b{};
+        for (int root_id : li_root_order) {
+            b.add(hl::list("step", step_id_map.at(root_id)));
+        }
+        func_fields.add(hl::cons("li-roots", b.list()));
     }
 
     if (has_scalar_only) { func_fields.add(hl::list("scalar-only")); }

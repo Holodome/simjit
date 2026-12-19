@@ -175,6 +175,20 @@ static void add_store_tests(std::vector<Test> &tests) {
     }
 }
 
+static void add_store_li_invalid_tests(std::vector<Test> &tests) {
+    add_invalid(tests, [](FunctionBuilder &b) {
+        Argument src = b.arg(I32);
+        b.store_li(b.load(src), b.arg(I32));
+    });
+    add_invalid(tests, [](FunctionBuilder &b) { b.store_li(b.i32(1), b.arg(I64)); });
+    add_invalid(tests, [](FunctionBuilder &b) { b.store_li(b.con(1, I128), b.arg(I128)); });
+    add_invalid(tests, [](FunctionBuilder &b) { b.store_li(b.index(I32), b.arg(I32)); });
+    add_invalid(tests, [](FunctionBuilder &b) {
+        Value x = b.input_arg(I32);
+        b.store_li(b.add(x, x), b.arg(I32));
+    });
+}
+
 static void add_pack_tests(std::vector<Test> &tests) {
     for (ScalarDataType arg_dtype : kAllDtypes) {
         for (ScalarDataType dst_dtype : kAllDtypes) {
@@ -515,6 +529,7 @@ static std::vector<Test> make_invalid_tests() {
     std::vector<Test> tests;
     add_load_predicate_tests(tests);
     add_store_tests(tests);
+    add_store_li_invalid_tests(tests);
     add_pack_tests(tests);
     add_gather_scatter_tests(tests);
     add_aggregate_tests(tests);

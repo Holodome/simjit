@@ -209,6 +209,43 @@ static void add_row_count_tests(std::vector<Test> &tests) {
     });
 }
 
+static void add_store_li_tests(std::vector<Test> &tests) {
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        b.store_li(b.i32(42), dst1);
+        b.store(b.input_arg(I32), dst2);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument src = b.arg(I64);
+        Argument dst = b.arg(I64);
+        b.store_li(b.load_splat(src), dst);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I64);
+        b.store_li(b.iteration_width(I64), dst);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I32);
+        b.store_li(b.elem_count(I32), dst);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I32);
+        b.store_li(b.bit_count(I32), dst);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I32);
+        b.store_li(b.i32(7), dst);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst1 = b.arg(I32);
+        Argument dst2 = b.arg(I32);
+        Value x = b.input_arg(I32);
+        b.cond_store(b.add(x, x), b.false_(), dst1);
+        b.store_li(b.i32(5), dst2);
+    });
+}
+
 static std::vector<Test> make_misc_tests() {
     std::vector<Test> tests;
     add_binary_identity_peephole_runtime_tests(tests);
@@ -219,6 +256,7 @@ static std::vector<Test> make_misc_tests() {
     add_grouped_table_alias_tests(tests);
     add_constant_false_condition_store_tests(tests);
     add_row_count_tests(tests);
+    add_store_li_tests(tests);
     return tests;
 }
 
