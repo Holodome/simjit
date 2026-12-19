@@ -254,6 +254,27 @@ static void add_empty_function_tests(std::vector<Test> &tests) {
     });
 }
 
+static void add_countif_constant_condition_tests(std::vector<Test> &tests) {
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I64);
+        b.countif(b.false_(), dst);
+        b.store(b.input_arg(I32), b.arg(I32));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I64);
+        b.countif(b.true_(), dst);
+        b.store(b.input_arg(I32), b.arg(I32));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I64);
+        b.countif(b.false_(), dst);
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument dst = b.arg(I64);
+        b.countif(b.true_(), dst);
+    });
+}
+
 static std::vector<Test> make_misc_tests() {
     std::vector<Test> tests;
     add_binary_identity_peephole_runtime_tests(tests);
@@ -266,6 +287,7 @@ static std::vector<Test> make_misc_tests() {
     add_row_count_tests(tests);
     add_store_li_tests(tests);
     add_empty_function_tests(tests);
+    add_countif_constant_condition_tests(tests);
     return tests;
 }
 

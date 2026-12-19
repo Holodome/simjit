@@ -1544,6 +1544,42 @@ static void api_rt_store_li() {
     }
 }
 
+static void api_rt_countif_rewrite() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.countif(b.false_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        require_api_rt(fn->accs.empty(), "countif(false) does not create an accumulator");
+        require_api_rt(fn->step_roots.empty() && fn->li_roots.size() == 1,
+                       "countif(false) rewrites to a store-li root");
+        const auto &zero = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        require_api_rt(zero.what->is(hir::StepKind::Const) && zero.what->step_data<hir::StepKind::Const>().is_zero(),
+                       "countif(false) stores a constant zero");
+        mir::Function *mir = lower_vectorized(fn);
+        require_api_rt(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::AggResult),
+                       "countif(false) lowers to an epilogue result");
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.countif(b.true_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        require_api_rt(fn->accs.empty(), "countif(true) does not create an accumulator");
+        require_api_rt(fn->step_roots.empty() && fn->li_roots.size() == 1,
+                       "countif(true) rewrites to a store-li root");
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        require_api_rt(count.what->is(hir::StepKind::Numeral) &&
+                           count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount,
+                       "countif(true) stores the row count numeral");
+        mir::Function *mir = lower_vectorized(fn);
+        require_api_rt(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::AggResult),
+                       "countif(true) lowers to an epilogue result");
+    }
+}
+
 static void run_public_api_rt_tests() {
 #if SIMJIT_ASMJIT_BACKEND
     api_rt_arena_context();
@@ -1551,6 +1587,7 @@ static void run_public_api_rt_tests() {
     api_rt_strict_empty();
     api_rt_row_count();
     api_rt_store_li();
+    api_rt_countif_rewrite();
     api_rt_operator_overloads();
     api_rt_sum();
     api_rt_vectorized_function_types();

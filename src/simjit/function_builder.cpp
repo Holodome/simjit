@@ -2768,6 +2768,18 @@ void FunctionBuilder::countif(Predicate value, Argument dst) {
     ScalarDataType dtype = dst_info.dtype;
     if (dtype != I64) { invalid_type("Only support calculating 64-bit countif, got %s", show_scalar_dtype(dtype)); }
 
+    if (bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole)) {
+        ConstClass value_class = classify_const(value.step_);
+        if (value_class == ConstClass::BoolFalse) {
+            store_li(con(0, I64), dst);
+            return;
+        }
+        if (value_class == ConstClass::BoolTrue) {
+            store_li(row_count(I64), dst);
+            return;
+        }
+    }
+
     impl_->accs.push_back(Accumulator{dtype, AccIdx{impl_->accs.size()}, dst.idx_, nullptr});
     Accumulator &acc = impl_->accs.back();
     auto *step = impl_->countif(value.step_, acc);

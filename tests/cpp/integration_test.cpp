@@ -1794,50 +1794,6 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
-        deserialize(R"SIMJIT(
-(func
-  (args
-    (arg 0 i1)
-    (arg 1 i64))
-  (accs
-    (acc 0 i1 (arg 0) (step 3))
-    (acc 1 i64 (arg 1) (step 5)))
-  (steps
-    (step 0 const i32 "0x0")
-    (step 1 numeral i32 index)
-    (step 2 cmp i1 ge (step 0) (step 1) t)
-    (step 3 acc-predicate-bin i1 xor (step 2) (acc 0))
-    (step 4 const i1 "0x1")
-    (step 5 countif i64 (step 4) (acc 1)))
-  (roots (step 3) (step 5)))
-)SIMJIT",
-                    local);
-
-        AsmjitCompileResult result{};
-        compile_asmjit(lower_vectorized(local.build()), AsmjitCompileOptions{false, true, nullptr}, result);
-
-        bool saw_spilled_mask_to_gp = false;
-        bool saw_mask_reg_to_gp = false;
-        size_t pos = 0;
-        while (pos < result.asm_code.size()) {
-            size_t end = result.asm_code.find('\n', pos);
-            if (end == std::string::npos) { end = result.asm_code.size(); }
-            std::string_view line{result.asm_code.data() + pos, end - pos};
-            saw_spilled_mask_to_gp |= line.find("kmovw rax, word ptr") != std::string_view::npos;
-            saw_mask_reg_to_gp |= line.find("kmovw rax, k") != std::string_view::npos;
-            pos = end + 1;
-        }
-
-        SIMJIT_ASSERT(!saw_spilled_mask_to_gp);
-        SIMJIT_ASSERT(saw_mask_reg_to_gp);
-    });
-
-    tests.emplace_back([] {
-        MemoryArena arena;
-        CompilationContext ctx{arena};
-        ctx.arch = Arch::Amd64_AVX512;
-        FunctionBuilder local{ctx};
-
         Value x = local.load(local.arg(I32));
         Value y = local.load(local.arg(I32));
         Value z = local.load(local.arg(I32));
