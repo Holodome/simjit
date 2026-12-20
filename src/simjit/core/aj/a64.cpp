@@ -1946,7 +1946,11 @@ struct CompileState {
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
         GpR len = cc.new_gp64();
-        cc.lsl(len, row_count, scalar_dtype_size_log2(step->dtype.as_scalar()));
+        if (step->dtype == ScalarDataType::I1) {
+            cc.lsr(len, row_count, 3);
+        } else {
+            cc.lsl(len, row_count, scalar_dtype_size_log2(step->dtype.as_scalar()));
+        }
         GpR target = cc.new_gp64();
         cc.mov(target, (uint64_t)memset_address());
         aj::InvokeNode *invoke = nullptr;
@@ -1954,6 +1958,24 @@ struct CompileState {
         invoke->set_arg(0, info.gp);
         invoke->set_arg(1, data.byte);
         invoke->set_arg(2, len);
+        if (step->dtype == ScalarDataType::I1) {
+            GpR tail = cc.new_gp64();
+            cc.and_(tail, row_count, 7);
+            GpR mask = cc.new_gp64();
+            cc.mov(mask, 1);
+            cc.lsl(mask, mask, tail);
+            cc.sub(mask, mask, 1);
+            GpR addr = cc.new_gp64();
+            cc.add(addr, info.gp, len);
+            GpR old = cc.new_gp32();
+            cc.ldrb(old.w(), aja64::ptr(addr));
+            if (data.byte) {
+                cc.orr(old.w(), old.w(), mask.w());
+            } else {
+                cc.bic(old.w(), old.w(), mask.w());
+            }
+            cc.strb(old.w(), aja64::ptr(addr));
+        }
         return {};
     }
 

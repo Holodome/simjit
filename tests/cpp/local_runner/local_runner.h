@@ -116,6 +116,7 @@ struct RunnerOptions {
     std::set<std::string> code_names;
     bool verbose_item = false;
     bool bench = false;
+    bool low_rows = false;
     BenchmarkO3 benchmark_o3 = BenchmarkO3::Scalar;
     bool timings = false;
     size_t workers = 0;

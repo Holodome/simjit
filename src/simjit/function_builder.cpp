@@ -2218,16 +2218,16 @@ void FunctionBuilder::store_li(Value value, Argument dst, bool all_rows) {
 
 void FunctionBuilder::store_li(Predicate value, Argument dst, bool all_rows) {
     check_predicate(value);
-    if (all_rows) { invalid_type("StoreLI broadcast does not support predicates"); }
 
     StepKind kind = value.step_->kind;
     if (kind != StepKind::Const && kind != StepKind::LoadSplat) {
         invalid_type("StoreLI predicate must be constant or load splat, got %s", show_step_kind(kind));
     }
+    if (all_rows && kind != StepKind::Const) { invalid_type("StoreLI broadcast requires a constant predicate value"); }
 
     const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
     check_store_dst(func_arg, value.step_, StepKind::StoreLI);
-    impl_->li_roots.push_back(impl_->sm.store_li({value.step_, dst.idx_}, value.step_->dtype));
+    impl_->li_roots.push_back(impl_->sm.store_li({value.step_, dst.idx_, all_rows}, value.step_->dtype));
 }
 
 void FunctionBuilder::pack(Value value, Predicate cond, Argument dst, Argument dst_size) {

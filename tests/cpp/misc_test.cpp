@@ -256,6 +256,8 @@ static void add_store_li_tests(std::vector<Test> &tests) {
     add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.i8(-85), b.arg(I8), true); });
     add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.i64(-1), b.arg(I64), true); });
     add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.i32(16843009), b.arg(I32), true); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.true_(), b.arg(I1), true); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.false_(), b.arg(I1), true); });
 }
 
 static void add_empty_function_tests(std::vector<Test> &tests) {

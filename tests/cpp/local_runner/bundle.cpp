@@ -91,6 +91,7 @@ static std::string usage() {
            "  --workers N            Worker threads\n"
            "  --seed N               Deterministic base seed\n"
            "  --rows N               Rows per call (default 2048, benchmark 4096)\n"
+           "  --low-rows             Confirm running with row counts below 1024\n"
            "  --benchmark_*          Forward Google Benchmark options\n"
            "  --timings              Print queue timings\n";
 }
@@ -125,6 +126,8 @@ RunnerOptions parse_options(int argc, char **argv) {
             if (options.workers == 0) { throw std::runtime_error("--workers must be positive"); }
         } else if (arg == "--seed") {
             options.seed = parse_u64(require_value(i, arg), arg);
+        } else if (arg == "--low-rows") {
+            options.low_rows = true;
         } else if (arg == "--rows") {
             options.rows = parse_u64(require_value(i, arg), arg);
             rows_explicit = true;
@@ -160,6 +163,11 @@ RunnerOptions parse_options(int argc, char **argv) {
         throw std::runtime_error("--bench-o3 requires --bench");
     }
     if (options.bench && !rows_explicit) options.rows = 4096;
+    if (rows_explicit && options.rows < 1024 && !options.low_rows) {
+        throw std::runtime_error(
+            "WARNING: some test cases might assume row count is >= 1024 to perform variable gather and scatter. "
+            "Don't try to run this on default tests. Pass --low-rows to confirm launching");
+    }
     return options;
 }
 

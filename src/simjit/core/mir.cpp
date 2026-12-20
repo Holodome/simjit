@@ -4263,12 +4263,13 @@ struct MirConstructState {
         for (const hir::Step *hir_root : hir->li_roots) {
             const auto &data = hir_root->step_data<hir::StepKind::StoreLI>();
             ScalarDataType dt = hir_root->dtype;
-            if (dt == ScalarDataType::I1) dt = ScalarDataType::I8;
             if (data.all_rows) {
-                uint8_t byte = static_cast<uint8_t>(data.what->step_data<hir::StepKind::Const>().as_unsigned());
+                uint64_t bit = data.what->step_data<hir::StepKind::Const>().as_unsigned();
+                uint8_t byte = dt == ScalarDataType::I1 ? (bit ? 0xFF : 0x00) : static_cast<uint8_t>(bit);
                 epilogue_roots.push_back(sm.store_all({data.dst, byte}, dt));
                 continue;
             }
+            if (dt == ScalarDataType::I1) dt = ScalarDataType::I8;
             Step *value = _lower_hir_non_root(data.what, step_map);
             epilogue_roots.push_back(sm.store1({value, data.dst}, dt));
         }

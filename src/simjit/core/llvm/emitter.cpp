@@ -781,8 +781,20 @@ struct LLVMBuilder {
             }
             SIMJIT_MATCH (StepKind::StoreAll) {
                 ArgInfo &info = func_args[data.dst];
-                V *len = b->CreateMul(rows_count_arg, b->getInt64(scalar_dtype_size(step->dtype.as_scalar())));
+                bool bitmask = step->dtype == ScalarDataType::I1;
+                V *len = bitmask
+                             ? b->CreateLShr(rows_count_arg, b->getInt64(3))
+                             : b->CreateMul(rows_count_arg, b->getInt64(scalar_dtype_size(step->dtype.as_scalar())));
                 b->CreateMemSet(info.data_ptr, b->getInt8(data.byte), len, llvm::MaybeAlign());
+                if (bitmask) {
+                    V *m = b->CreateAnd(rows_count_arg, b->getInt64(7));
+                    V *ones = b->CreateSub(b->CreateShl(b->getInt64(1), m), b->getInt64(1));
+                    V *ones8 = b->CreateTrunc(ones, b->getInt8Ty());
+                    V *tail_ptr = b->CreateInBoundsGEP(b->getInt8Ty(), info.data_ptr, len);
+                    V *old = b->CreateLoad(b->getInt8Ty(), tail_ptr);
+                    V *blended = data.byte ? b->CreateOr(old, ones8) : b->CreateAnd(old, b->CreateNot(ones8));
+                    b->CreateStore(blended, tail_ptr);
+                }
                 return nullptr;
             }
             SIMJIT_MATCH (StepKind::VecExtract) {

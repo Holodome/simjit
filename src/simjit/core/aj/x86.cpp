@@ -2117,8 +2117,7 @@ struct CompileState {
             cc.mov(x, mem_offset(arg.gp, idx, ScalarDataType::I64));
             cc.btr(x, counter);
             GpR in = cc.new_gp64();
-            cc.xor_(in, in);
-            cc.mov(in.r8(), what);
+            cc.movzx(in, what.r8());
             cc.shlx(in, in, counter.r64());
             cc.or_(x, in);
             cc.mov(mem_offset(arg.gp, idx, ScalarDataType::I64), x);
@@ -2591,14 +2590,35 @@ struct CompileState {
         const ArgInfo &info = args[data.dst];
         GpR len = cc.new_gp64();
         GpR target = cc.new_gp64();
-        cc.mov(len, row_count.r64());
-        cc.shl(len, scalar_dtype_size_log2(step->dtype.as_scalar()));
+        bool bitmask = step->dtype == ScalarDataType::I1;
+        if (bitmask) {
+            cc.shr(len, 3);
+        } else {
+            cc.shl(len, scalar_dtype_size_log2(step->dtype.as_scalar()));
+        }
         cc.mov(target, (uint64_t)memset_address());
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uintptr_t, uint32_t, uint64_t>());
         invoke->set_arg(0, info.gp);
         invoke->set_arg(1, data.byte);
         invoke->set_arg(2, len);
+        if (bitmask) {
+            GpR tail = cc.new_gp64();
+            cc.mov(tail, row_count.r64());
+            cc.and_(tail, 7);
+            GpR mask = cc.new_gp64();
+            cc.mov(mask, -1);
+            cc.bzhi(mask, mask, tail);
+            GpR addr = cc.new_gp64();
+            cc.lea(addr, ax86::ptr(info.gp, len, 0));
+            ax86::Mem mem(addr, 0, 1);
+            if (data.byte) {
+                cc.or_(mem, mask.r8());
+            } else {
+                cc.not_(mask);
+                cc.and_(mem, mask.r8());
+            }
+        }
         return {};
     }
 

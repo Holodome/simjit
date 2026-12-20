@@ -1068,6 +1068,16 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                           arg.c_str());
         }
         SIMJIT_MATCH (StepKind::StoreAll) {
+            if (step->dtype == ScalarDataType::I1) {
+                return format(
+                    "memset((void *)arg%zu, %u, nelems / 8);\n"
+                    "{\n"
+                    "    uint8_t store_all_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
+                    "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(0x%02xu | ~store_all_mask)) |\n"
+                    "                                 uint8_t(0x%02xu & store_all_mask));\n"
+                    "}\n",
+                    data.dst, unsigned(data.byte), data.dst, data.dst, unsigned(data.byte), unsigned(data.byte));
+            }
             return format("memset((void *)arg%zu, %u, nelems * %zu)", data.dst, unsigned(data.byte),
                           scalar_dtype_size(step->dtype.as_scalar()));
         }
