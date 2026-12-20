@@ -84,10 +84,10 @@ struct ErrorInfo {
     ErrorKind kind = ErrorKind::InternalInvariant;
     ErrorSubKind subkind = ErrorSubKind::None;
     std::string message{};
-#if SIMJIT_ERROR_SOURCE_LOCATION
-    const char *file = "";
+
+    // These two fields are always present, but filled only under SIMJIT_ERROR_SOURCE_LOCATION
+    const char *file = nullptr;
     int line = 0;
-#endif
 
     std::string verbose() const;
 };

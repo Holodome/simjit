@@ -365,7 +365,8 @@ static void show_step(const Step *step, nonstd::span<uint32_t const> show_cache,
         SIMJIT_MATCH (StepKind::Fpclass) wr("arg=%%%u flags=%s", ref(data.arg), show_fpclass(data.flags).c_str());
         SIMJIT_MATCH (StepKind::StoreInterleave)
             wr("even=%%%u odd=%%%u dst=@%zu", ref(data.even), ref(data.odd), data.dst);
-        SIMJIT_MATCH (StepKind::StoreLI) wr("dst=@%zu src=%%%u%s", data.dst, ref(data.what), data.all_rows ? " all" : "");
+        SIMJIT_MATCH (StepKind::StoreLI)
+            wr("dst=@%zu src=%%%u%s", data.dst, ref(data.what), data.all_rows ? " all" : "");
     }
 #undef wr
 #undef wr_

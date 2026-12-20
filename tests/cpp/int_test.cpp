@@ -4746,14 +4746,12 @@ def func(n, x, y, z):
         s += y[i] > z[i]
     x[0] = s
         )FOO"},
-    Test{[](FunctionBuilder &b) { b.countif(b.true_(), b.arg(I32)); },
-         PASS_ALL,
+    Test{[](FunctionBuilder &b) { b.countif(b.true_(), b.arg(I32)); }, PASS_ALL,
          R"FOO(
 def func(n, x):
     x[0] = n
         )FOO"},
-    Test{[](FunctionBuilder &b) { b.countif(b.false_(), b.arg(I32)); },
-         PASS_ALL,
+    Test{[](FunctionBuilder &b) { b.countif(b.false_(), b.arg(I32)); }, PASS_ALL,
          R"FOO(
 def func(n, x):
     x[0] = 0

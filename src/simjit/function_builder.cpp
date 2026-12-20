@@ -880,9 +880,8 @@ struct FunctionBuilderImpl {
 
     Step *int_cast_peephole(const Step *arg, ScalarDataType dtype, IntCastKind kind) {
         if (arg->is(StepKind::Const) && arg->dtype != ScalarDataType::I128 && dtype != ScalarDataType::I128) {
-            uint64_t bits = kind == IntCastKind::Sext
-                                ? (uint64_t)arg->step_data<StepKind::Const>().as_signed()
-                                : arg->step_data<StepKind::Const>().as_unsigned();
+            uint64_t bits = kind == IntCastKind::Sext ? (uint64_t)arg->step_data<StepKind::Const>().as_signed()
+                                                      : arg->step_data<StepKind::Const>().as_unsigned();
             return con(ConstData::u64(bits).retag(dtype), dtype);
         }
         if (!arg->is(StepKind::IntCast)) { return nullptr; }
@@ -3382,10 +3381,10 @@ void FunctionBuilder::scalar_only() noexcept {
 std::string ErrorInfo::verbose() const {
     std::string result{};
     result.reserve(128);
-#if SIMJIT_ERROR_SOURCE_LOCATION
-    result += file;
-    simjit::format_to(result, ":%d ", line);
-#endif
+    if (file != nullptr) {
+        result += file;
+        simjit::format_to(result, ":%d ", line);
+    }
     result += "module=";
     simjit::format_to(result, "0x%llx", (unsigned long long)module);
     result += " kind=";

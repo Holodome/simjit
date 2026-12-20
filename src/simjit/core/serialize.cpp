@@ -555,8 +555,8 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
             break;
         }
         SIMJIT_MATCH (StepKind::StoreLI) {
-            payload = hl::list_dot(ref(data.what), serialize_arg_ref(data.dst),
-                                   data.all_rows ? hl::list("all") : nullptr);
+            payload =
+                hl::list_dot(ref(data.what), serialize_arg_ref(data.dst), data.all_rows ? hl::list("all") : nullptr);
             break;
         }
         SIMJIT_MATCH (StepKind::Compare) {
