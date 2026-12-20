@@ -1583,6 +1583,13 @@ struct CompileState {
         return result;
     }
 
+    GpR call_target(void *address) {
+        GpR target = cc.new_gp64();
+        aja64::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &address, sizeof(address));
+        cc.ldr(target, mem);
+        return target;
+    }
+
     AnyR scalar_i128_div(const Step *step, SuggestedReg *) {
         auto &data = step->step_data<StepKind::I128Div>();
         if (step->dtype != ScalarDataType::I64 || data.partner == nullptr || data.partner->kind != StepKind::I128Div ||
@@ -1595,8 +1602,7 @@ struct CompileState {
         GpR right_high = int_subexpr(data.right_high);
         GpR low = cc.new_gp64();
         GpR high = cc.new_gp64();
-        GpR target = cc.new_gp64();
-        cc.mov(target, (uint64_t)i128_div_helper_address(data.op));
+        GpR target = call_target(i128_div_helper_address(data.op));
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target,
                   aj::FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>());
@@ -1951,8 +1957,7 @@ struct CompileState {
         } else {
             cc.lsl(len, row_count, scalar_dtype_size_log2(step->dtype.as_scalar()));
         }
-        GpR target = cc.new_gp64();
-        cc.mov(target, (uint64_t)memset_address());
+        GpR target = call_target(memset_address());
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uint64_t, uint32_t, uint64_t>());
         invoke->set_arg(0, info.gp);

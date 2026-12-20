@@ -2278,6 +2278,13 @@ struct CompileState {
         return remainder;
     }
 
+    GpR call_target(void *address) {
+        GpR target = cc.new_gp64();
+        ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &address, sizeof(address));
+        cc.mov(target, mem);
+        return target;
+    }
+
     AnyR scalar_i128_div(const Step *step) {
         auto &data = step->step_data<StepKind::I128Div>();
         if (step->dtype != ScalarDataType::I64 || data.partner == nullptr || data.partner->kind != StepKind::I128Div ||
@@ -2290,8 +2297,7 @@ struct CompileState {
         GpR right_high = int_subexpr(data.right_high);
         GpR low = cc.new_gp64();
         GpR high = cc.new_gp64();
-        GpR target = cc.new_gp64();
-        cc.mov(target, (uint64_t)i128_div_helper_address(data.op));
+        GpR target = call_target(i128_div_helper_address(data.op));
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target,
                   aj::FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>());
@@ -2589,14 +2595,13 @@ struct CompileState {
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
         GpR len = cc.new_gp64();
-        GpR target = cc.new_gp64();
         bool bitmask = step->dtype == ScalarDataType::I1;
         if (bitmask) {
             cc.shr(len, 3);
         } else {
             cc.shl(len, scalar_dtype_size_log2(step->dtype.as_scalar()));
         }
-        cc.mov(target, (uint64_t)memset_address());
+        GpR target = call_target(memset_address());
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uintptr_t, uint32_t, uint64_t>());
         invoke->set_arg(0, info.gp);
