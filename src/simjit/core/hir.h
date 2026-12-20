@@ -115,6 +115,7 @@ struct StoreData {
 struct StoreLIData {
     Step *what{};
     ArgumentIdx dst{};
+    bool all_rows{};
 };
 
 struct CmpData {

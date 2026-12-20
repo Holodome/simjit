@@ -1942,6 +1942,21 @@ struct CompileState {
         return {};
     }
 
+    AnyR scalar_store_all(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::StoreAll>();
+        const ArgInfo &info = args[data.dst];
+        GpR len = cc.new_gp64();
+        cc.lsl(len, row_count, scalar_dtype_size_log2(step->dtype.as_scalar()));
+        GpR target = cc.new_gp64();
+        cc.mov(target, (uint64_t)memset_address());
+        aj::InvokeNode *invoke = nullptr;
+        cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uint64_t, uint32_t, uint64_t>());
+        invoke->set_arg(0, info.gp);
+        invoke->set_arg(1, data.byte);
+        invoke->set_arg(2, len);
+        return {};
+    }
+
     AnyR scalar_vec_extract(const Step *step, SuggestedReg *) {
         auto &data = step->step_data<StepKind::VecExtract>();
         ScalarDataType sdtype = step->dtype.as_scalar();
@@ -2394,6 +2409,7 @@ struct CompileState {
         case StepKind::BitCast: SIMJIT_MUSTTAIL return scalar_bit_cast(step, suggested_dst);
         case StepKind::Compare: SIMJIT_MUSTTAIL return scalar_compare(step, suggested_dst);
         case StepKind::Store1: SIMJIT_MUSTTAIL return scalar_store1(step, suggested_dst);
+        case StepKind::StoreAll: SIMJIT_MUSTTAIL return scalar_store_all(step, suggested_dst);
         case StepKind::VecExtract: SIMJIT_MUSTTAIL return scalar_vec_extract(step, suggested_dst);
         case StepKind::AccLoad: SIMJIT_MUSTTAIL return scalar_acc_load(step, suggested_dst);
         case StepKind::AccStore: SIMJIT_MUSTTAIL return scalar_acc_store(step, suggested_dst);
@@ -4058,6 +4074,7 @@ struct CompileState {
         }
         switch (step->kind) {
         case StepKind::Store1:
+        case StepKind::StoreAll:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:

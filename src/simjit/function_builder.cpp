@@ -2190,7 +2190,7 @@ void FunctionBuilder::cond_store(Predicate value, MaybePredicate cond, Argument 
     impl_->step_roots.push_back(step);
 }
 
-void FunctionBuilder::store_li(Value value, Argument dst) {
+void FunctionBuilder::store_li(Value value, Argument dst, bool all_rows) {
     check_value(value);
 
     StepKind kind = value.step_->kind;
@@ -2201,14 +2201,25 @@ void FunctionBuilder::store_li(Value value, Argument dst) {
         invalid_type("StoreLI value cannot be index numeral");
     }
     if (value.step_->dtype == ScalarDataType::I128) { invalid_type("StoreLI does not support i128"); }
+    if (all_rows) {
+        if (kind != StepKind::Const) { invalid_type("StoreLI broadcast requires a constant value"); }
+        uint64_t bits = value.step_->step_data<StepKind::Const>().as_unsigned();
+        uint8_t byte = static_cast<uint8_t>(bits);
+        for (size_t i = 1; i < scalar_dtype_size(value.step_->dtype); ++i) {
+            if (static_cast<uint8_t>((bits >> (8 * i)) & 0xFF) != byte) {
+                invalid_type("StoreLI broadcast requires a constant with a repeating byte pattern");
+            }
+        }
+    }
 
     const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
     check_store_dst(func_arg, value.step_, StepKind::StoreLI);
-    impl_->li_roots.push_back(impl_->sm.store_li({value.step_, dst.idx_}, value.step_->dtype));
+    impl_->li_roots.push_back(impl_->sm.store_li({value.step_, dst.idx_, all_rows}, value.step_->dtype));
 }
 
-void FunctionBuilder::store_li(Predicate value, Argument dst) {
+void FunctionBuilder::store_li(Predicate value, Argument dst, bool all_rows) {
     check_predicate(value);
+    if (all_rows) { invalid_type("StoreLI broadcast does not support predicates"); }
 
     StepKind kind = value.step_->kind;
     if (kind != StepKind::Const && kind != StepKind::LoadSplat) {

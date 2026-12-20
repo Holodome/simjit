@@ -187,6 +187,12 @@ static void add_store_li_invalid_tests(std::vector<Test> &tests) {
         Value x = b.input_arg(I32);
         b.store_li(b.add(x, x), b.arg(I32));
     });
+    add_invalid(tests, [](FunctionBuilder &b) { b.store_li(b.con(1, I32), b.arg(I32), true); });
+    add_invalid(tests, [](FunctionBuilder &b) {
+        Value x = b.input_arg(I32);
+        b.store_li(b.add(x, x), b.arg(I32), true);
+    });
+    add_invalid(tests, [](FunctionBuilder &b) { b.store_li(b.input_predicate_arg(), b.arg(I8), true); });
 }
 
 static void add_pack_tests(std::vector<Test> &tests) {

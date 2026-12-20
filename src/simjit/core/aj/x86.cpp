@@ -2586,6 +2586,22 @@ struct CompileState {
         return {};
     }
 
+    AnyR scalar_store_all(const Step *step) {
+        auto &data = step->step_data<StepKind::StoreAll>();
+        const ArgInfo &info = args[data.dst];
+        GpR len = cc.new_gp64();
+        GpR target = cc.new_gp64();
+        cc.mov(len, row_count.r64());
+        cc.shl(len, scalar_dtype_size_log2(step->dtype.as_scalar()));
+        cc.mov(target, (uint64_t)memset_address());
+        aj::InvokeNode *invoke = nullptr;
+        cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uintptr_t, uint32_t, uint64_t>());
+        invoke->set_arg(0, info.gp);
+        invoke->set_arg(1, data.byte);
+        invoke->set_arg(2, len);
+        return {};
+    }
+
     AnyR scalar_vec_extract(const Step *step) {
         auto &data = step->step_data<StepKind::VecExtract>();
         ScalarDataType sdtype = step->dtype.as_scalar();
@@ -2897,6 +2913,7 @@ struct CompileState {
         case StepKind::BitCast: SIMJIT_MUSTTAIL return scalar_bit_cast(step);
         case StepKind::Compare: SIMJIT_MUSTTAIL return scalar_compare(step);
         case StepKind::Store1: SIMJIT_MUSTTAIL return scalar_store1(step);
+        case StepKind::StoreAll: SIMJIT_MUSTTAIL return scalar_store_all(step);
         case StepKind::VecExtract: SIMJIT_MUSTTAIL return scalar_vec_extract(step);
         case StepKind::AccLoad: SIMJIT_MUSTTAIL return scalar_acc_load(step);
         case StepKind::AccStore: SIMJIT_MUSTTAIL return scalar_acc_store(step);
@@ -4552,7 +4569,8 @@ struct CompileState {
         case StepKind::ScalarPermute:
         case StepKind::VecExtract:
         case StepKind::ConstDiv:
-        case StepKind::I128Div: messed_up("this is scalar instruction");
+        case StepKind::I128Div:
+        case StepKind::StoreAll: messed_up("this is scalar instruction");
         case StepKind::Const: SIMJIT_MUSTTAIL return vec_const(step, mask_pushdown);
         case StepKind::VecConst: SIMJIT_MUSTTAIL return vec_vec_const(step, mask_pushdown);
         case StepKind::RowCount: SIMJIT_MUSTTAIL return vec_row_count(step, mask_pushdown);

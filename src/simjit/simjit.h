@@ -595,8 +595,8 @@ public:
     void store_interleave(Argument dst, Value even, Value odd, LoadStoreKind kind = LoadStoreKind::Unaligned);
     void cond_store_interleave(Value even, Value odd, MaybePredicate cond, Argument dst,
                                LoadStoreKind kind = LoadStoreKind::Unaligned);
-    void store_li(Value value, Argument dst);
-    void store_li(Predicate value, Argument dst);
+    void store_li(Value value, Argument dst, bool all_rows = false);
+    void store_li(Predicate value, Argument dst, bool all_rows = false);
 
     // Aggregates
 

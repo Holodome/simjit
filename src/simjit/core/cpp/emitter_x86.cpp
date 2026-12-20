@@ -1046,6 +1046,7 @@ struct X86CppEmitter : CppEmitterBase {
         if (step->dtype.is_scalar() && is_scalar_step(step->kind)) { return scalar_step_to_cpp(step); }
         switch (step->kind) {
         case StepKind::Store1:
+        case StepKind::StoreAll:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:

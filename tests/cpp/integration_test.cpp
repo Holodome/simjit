@@ -3592,6 +3592,46 @@ static void store_li_shapes() {
         SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
         SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::Store1>().arg->is(mir::StepKind::LoadSplat));
     }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.con(0, I32), b.arg(I32), true);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        SIMJIT_ASSERT(fn->li_roots[0]->step_data<hir::StepKind::StoreLI>().all_rows);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().dst == 0);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().byte == 0);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->dtype.as_scalar() == I32);
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.i64(-1), b.arg(I64), true);
+        hir::Function *fn = b.build();
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().byte == 0xff);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.con(0, I32), b.arg(I32), true);
+        b.store_li(b.con(7, I64), b.arg(I64));
+        hir::Function *fn = b.build();
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 2);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots[1]->is(mir::StepKind::Store1));
+    }
 }
 
 static void const_bool_rewrite_shapes() {

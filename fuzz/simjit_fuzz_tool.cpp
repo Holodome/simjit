@@ -499,7 +499,7 @@ static StepUseInfo collect_step_use_info(hl::value step) {
         return result;
     }
     if (kind == "store-li") {
-        auto [arg, dst] = bind_step(hl::cap, hl::cap);
+        auto [arg, dst, all] = bind_step(hl::cap, hl::cap, hl::maybe);
         add_step(arg);
         add_arg(dst);
         return result;
@@ -632,7 +632,8 @@ static hl::value rewrite_step(hl::value step, const std::unordered_map<int, int>
         return step_form(step_ref(arg), arg_ref(dst), store_kind);
     }
     if (kind_str == "store-li") {
-        auto [arg, dst] = bind_step(hl::cap, hl::cap);
+        auto [arg, dst, all] = bind_step(hl::cap, hl::cap, hl::maybe);
+        if (all) { return step_form(step_ref(arg), arg_ref(dst), hl::list("all")); }
         return step_form(step_ref(arg), arg_ref(dst));
     }
     if (kind_str == "scatter") {

@@ -91,6 +91,11 @@ struct Store1Data {
     size_t byte_offset{};
 };
 
+struct StoreAllData {
+    ArgumentIdx dst{};
+    uint8_t byte{};
+};
+
 struct ArithReduceData {
     Step *arg;
     ArithBinaryOp op{};
@@ -291,6 +296,7 @@ enum class StepKind : uint8_t {
     BitCast,
     Compare,
     Store1,
+    StoreAll,
     VecReduce,
     MaskReduce,
     AccLoad,
@@ -359,6 +365,7 @@ private:
         LoadDeinterleaveData load_deinterleave;
         AccStoreData acc_store;
         Store1Data store1;
+        StoreAllData store_all;
         ArithReduceData ab_reduce;
         PredicateReduceData lb_reduce;
         CombineMaskData combine_mask;
@@ -417,6 +424,7 @@ enum class AllowedDataTypes : uint8_t {
     X(cmp, Compare, cmp, ScalarOrMask)                                            \
     X(acc_load, AccLoad, acc_move, Any)                                           \
     X(store1, Store1, store1, Scalar)                                             \
+    X(store_all, StoreAll, store_all, Scalar)                                     \
     X(vec_reduce, VecReduce, ab_reduce, Scalar)                                   \
     X(mask_reduce, MaskReduce, lb_reduce, Scalar)                                 \
     X(acc_store, AccStore, acc_store, Any)                                        \
@@ -588,6 +596,7 @@ template <typename Fn> void step_recurse(Step *step, Fn process) {
             process(data.arg);
             break;
         }
+        SIMJIT_MATCH (StepKind::StoreAll) { break; }
         SIMJIT_MATCH (StepKind::Select) {
             process(data.cond);
             process(data.truthy);
@@ -815,6 +824,7 @@ constexpr bool is_scalar_step(StepKind kind) noexcept {
     case StepKind::FloatCast:
     case StepKind::Compare:
     case StepKind::Store1:
+    case StepKind::StoreAll:
     case StepKind::PredicateNot:
     case StepKind::Select:
     case StepKind::AccLoad:
@@ -843,6 +853,7 @@ std::vector<uint8_t> generate_bit_permute_lut(uint64_t func);
 
 const char *i128_div_helper_symbol(ArithBinaryOp op);
 void *i128_div_helper_address(ArithBinaryOp op);
+void *memset_address();
 
 } // namespace mir
 } // namespace simjit

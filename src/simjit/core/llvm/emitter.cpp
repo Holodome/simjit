@@ -779,6 +779,12 @@ struct LLVMBuilder {
                 b->CreateStore(arg, ptr);
                 return nullptr;
             }
+            SIMJIT_MATCH (StepKind::StoreAll) {
+                ArgInfo &info = func_args[data.dst];
+                V *len = b->CreateMul(rows_count_arg, b->getInt64(scalar_dtype_size(step->dtype.as_scalar())));
+                b->CreateMemSet(info.data_ptr, b->getInt8(data.byte), len, llvm::MaybeAlign());
+                return nullptr;
+            }
             SIMJIT_MATCH (StepKind::VecExtract) {
                 return b->CreateExtractElement(step_to_llvm(data.arg), b->getInt64(data.lane));
             }
@@ -924,6 +930,7 @@ struct LLVMBuilder {
         if (step->dtype.is_scalar() && is_scalar_step(step->kind)) { return scalar_step_to_llvm_internal(step); }
         switch (step->kind) {
         case StepKind::Store1:
+        case StepKind::StoreAll:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:

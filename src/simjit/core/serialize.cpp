@@ -555,7 +555,8 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
             break;
         }
         SIMJIT_MATCH (StepKind::StoreLI) {
-            payload = hl::list(ref(data.what), serialize_arg_ref(data.dst));
+            payload = hl::list_dot(ref(data.what), serialize_arg_ref(data.dst),
+                                   data.all_rows ? hl::list("all") : nullptr);
             break;
         }
         SIMJIT_MATCH (StepKind::Compare) {
@@ -957,11 +958,12 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
         return {};
     }
     case StepKind::StoreLI: {
-        auto [arg, dst] = bind_step(hl::cap, hl::cap);
+        auto [arg, dst, all] = bind_step(hl::cap, hl::cap, hl::or_nil);
+        bool all_rows = !hl::is_nil(all);
         if (dtype == ScalarDataType::I1)
-            builder.store_li(ref_predicate(arg), parse_arg_ref(dst));
+            builder.store_li(ref_predicate(arg), parse_arg_ref(dst), all_rows);
         else
-            builder.store_li(ref_value(arg), parse_arg_ref(dst));
+            builder.store_li(ref_value(arg), parse_arg_ref(dst), all_rows);
         return {};
     }
     case StepKind::LoadDeinterleave: {

@@ -68,6 +68,7 @@ std::string cpp_prologue() {
     result += R"CPP(#include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <string.h>
 #include <bit>
 #include <math.h>
 #include <float.h>

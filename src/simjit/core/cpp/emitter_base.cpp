@@ -425,7 +425,8 @@ CppEmitterBase::StepNameKind CppEmitterBase::classify_step_name(const Step *step
     case StepKind::Pack:
     case StepKind::Pack128:
     case StepKind::AccStore:
-    case StepKind::Store1: return StepNameKind::None;
+    case StepKind::Store1:
+    case StepKind::StoreAll: return StepNameKind::None;
     default: return StepNameKind::Temp;
     }
 }
@@ -1065,6 +1066,10 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
             std::string arg = store1_arg_expr(data.arg);
             return format("*(%s *)((char *)arg%zu + %zu) = %s", cpp_dtype(step->dtype), data.dst, data.byte_offset,
                           arg.c_str());
+        }
+        SIMJIT_MATCH (StepKind::StoreAll) {
+            return format("memset((void *)arg%zu, %u, nelems * %zu)", data.dst, unsigned(data.byte),
+                          scalar_dtype_size(step->dtype.as_scalar()));
         }
 
         SIMJIT_MATCH (StepKind::PredicateNot) { return cpp_var_decl(step) + format("!%s", show_scalar_operand(data)); }
