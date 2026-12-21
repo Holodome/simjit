@@ -415,7 +415,7 @@ static bool is_int_unary_op(sj::ArithUnaryOp op) {
 class NativeDslResolver {
 public:
     NativeDslResolver(DslProgram &program_arg, DslTypeMap input_types_arg, DslTypeMap output_types_arg)
-        : program(program_arg), input_types(input_types_arg), output_types(output_types_arg) {}
+        : program(program_arg), input_types(std::move(input_types_arg)), output_types(std::move(output_types_arg)) {}
 
     size_t resolve_in_place() {
         collect_graph();
@@ -1244,7 +1244,7 @@ private:
 };
 
 void resolve_native_dsl_program(DslProgram &program, DslTypeMap input_types, DslTypeMap output_types) {
-    NativeDslResolver resolver{program, input_types, output_types};
+    NativeDslResolver resolver{program, std::move(input_types), std::move(output_types)};
     resolver.resolve_in_place();
 }
 

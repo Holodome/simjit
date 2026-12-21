@@ -2,12 +2,13 @@
 //
 // See LICENSE for license and copyright information
 // SPDX-License-Identifier: Zlib
+#include <map>
 
-#include "simjit/core/x86.h"
 #include "simjit/asmjit.h"
 #include "simjit/core/expr.h"
 #include "simjit/core/hir.h"
 #include "simjit/core/mir.h"
+#include "simjit/core/x86.h"
 #include "simjit/simjit.h"
 
 #include "asmjit/x86/x86compiler.h"
@@ -1186,6 +1187,11 @@ struct CompileState {
     };
     std::vector<InterleaveIdxTable> interleave_tables{};
 
+    struct {
+        std::map<RuntimeSymbol, size_t> slots{};
+        std::vector<uint8_t> data{};
+        aj::Label label{};
+    } runtime_symbols{};
     aj::Label remainder_label{};
     aj::Label end_label{};
     // Spill arguments that are only used in epilogue
@@ -2278,10 +2284,20 @@ struct CompileState {
         return remainder;
     }
 
-    GpR call_target(void *address) {
+    GpR call_target(RuntimeSymbol symbol, void *address) {
+        if (!runtime_symbols.label.is_valid()) { runtime_symbols.label = cc.new_label(); }
+        if (auto slot = runtime_symbols.slots.find(symbol); slot != runtime_symbols.slots.end()) {
+            GpR target = cc.new_gp64();
+            cc.mov(target, ax86::qword_ptr(runtime_symbols.label, (int)slot->second));
+            return target;
+        }
+        size_t offset = runtime_symbols.data.size();
+        uint64_t value = uintptr_t(address);
+        runtime_symbols.data.insert(runtime_symbols.data.end(), reinterpret_cast<const uint8_t *>(&value),
+                                    reinterpret_cast<const uint8_t *>(&value + 1));
+        runtime_symbols.slots.emplace(symbol, offset);
         GpR target = cc.new_gp64();
-        ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &address, sizeof(address));
-        cc.mov(target, mem);
+        cc.mov(target, ax86::qword_ptr(runtime_symbols.label, (int)offset));
         return target;
     }
 
@@ -2297,7 +2313,15 @@ struct CompileState {
         GpR right_high = int_subexpr(data.right_high);
         GpR low = cc.new_gp64();
         GpR high = cc.new_gp64();
-        GpR target = call_target(i128_div_helper_address(data.op));
+        RuntimeSymbol symbol;
+        switch (data.op) {
+        case ArithBinaryOp::Div: symbol = RuntimeSymbol::I128Div; break;
+        case ArithBinaryOp::UDiv: symbol = RuntimeSymbol::I128UDiv; break;
+        case ArithBinaryOp::Mod: symbol = RuntimeSymbol::I128Mod; break;
+        case ArithBinaryOp::UMod: symbol = RuntimeSymbol::I128UMod; break;
+        default: SIMJIT_UNREACHABLE();
+        }
+        GpR target = call_target(symbol, i128_div_helper_address(data.op));
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target,
                   aj::FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>());
@@ -2601,7 +2625,7 @@ struct CompileState {
         } else {
             cc.shl(len, scalar_dtype_size_log2(step->dtype.as_scalar()));
         }
-        GpR target = call_target(memset_address());
+        GpR target = call_target(RuntimeSymbol::Memset, memset_address());
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uintptr_t, uint32_t, uint64_t>());
         invoke->set_arg(0, info.gp);
@@ -4822,7 +4846,8 @@ static aj::FuncNode *create_func_node(size_t arg_count, ax86::Compiler &cc) {
     return func_node;
 }
 
-static void compile_asmjit(const mir::Function *func, ax86::Compiler &cc) {
+static void compile_asmjit(const mir::Function *func, ax86::Compiler &cc, aj::CodeHolder &code,
+                           AsmjitCompileResult &result) {
     aj::FuncNode *func_node = create_func_node(func->args.size(), cc);
     func_node->frame().set_avx_enabled();
     func_node->frame().set_avx512_enabled();
@@ -4905,7 +4930,18 @@ static void compile_asmjit(const mir::Function *func, ax86::Compiler &cc) {
     cc.ret();
     cc.end_func();
     state.emit_bit_luts();
+    if (state.runtime_symbols.label.is_valid()) {
+        cc.align(aj::AlignMode::kData, 8);
+        cc.bind(state.runtime_symbols.label);
+        cc.embed(state.runtime_symbols.data.data(), state.runtime_symbols.data.size());
+    }
     cc.finalize();
+    if (state.runtime_symbols.label.is_valid()) {
+        size_t pool_base = code.label_offset_from_base(state.runtime_symbols.label.id());
+        for (const auto &[symbol, offset] : state.runtime_symbols.slots) {
+            result.runtime_symbols.push_back({symbol, uint32_t(pool_base + offset)});
+        }
+    }
 }
 
 static void handle_compilation_result(asmjit::StringLogger *logger, asmjit::CodeHolder &code,
@@ -4948,7 +4984,7 @@ static void compile_asmjit(const mir::Function *func, const AsmjitCompileOptions
         code->reset_logger();
     }
 
-    compile_asmjit(func, *cc);
+    compile_asmjit(func, *cc, *code, result);
     handle_compilation_result(tmp_state.logger.get(), *code, opts, result);
 }
 

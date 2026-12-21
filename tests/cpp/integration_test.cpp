@@ -3801,6 +3801,43 @@ static void const_cast_shapes() {
     }
 }
 
+static void runtime_symbol_offsets() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+        FunctionBuilder b{ctx};
+        b.store_li(b.i32(0), b.arg(I32), true);
+        mir::Function *mir = lower_vectorized(b.build());
+        AsmjitCompileResult result{};
+        compile_asmjit_x86(mir, {}, result);
+        SIMJIT_ASSERT(result.runtime_symbols.size() == 1);
+        SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::Memset);
+        uint32_t offset = result.runtime_symbols[0].offset;
+        SIMJIT_ASSERT(offset + sizeof(void *) <= result.machine_code.size());
+        void *baked = nullptr;
+        std::memcpy((void *)&baked, result.machine_code.data() + offset, sizeof(baked));
+        SIMJIT_ASSERT(baked == reinterpret_cast<void *>(&memset));
+    }
+#if SIMJIT_ASMJIT_BACKEND_ARM
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder b{ctx};
+        b.store_li(b.i32(0), b.arg(I32), true);
+        mir::Function *mir = lower_vectorized(b.build());
+        AsmjitCompileResult result{};
+        compile_asmjit_arm(mir, {}, result);
+        SIMJIT_ASSERT(result.runtime_symbols.size() == 1);
+        SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::Memset);
+        uint32_t offset = result.runtime_symbols[0].offset;
+        SIMJIT_ASSERT(offset + sizeof(void *) <= result.machine_code.size());
+        void *baked = nullptr;
+        std::memcpy((void *)&baked, result.machine_code.data() + offset, sizeof(baked));
+        SIMJIT_ASSERT(baked == reinterpret_cast<void *>(&memset));
+    }
+#endif
+}
+
 #if SIMJIT_ASMJIT_BACKEND
 static void bitmask_roundtrip() {
     using namespace simjit::jit;
@@ -3914,6 +3951,7 @@ static std::vector<IntegrationTest> make_integration_tests() {
     tests.emplace_back(const_bool_rewrite_shapes);
     tests.emplace_back(const_arith_rewrite_shapes);
     tests.emplace_back(const_cast_shapes);
+    tests.emplace_back(runtime_symbol_offsets);
 #if SIMJIT_ASMJIT_BACKEND
     tests.emplace_back(bitmask_roundtrip);
     tests.emplace_back(transform_and_aggregate);

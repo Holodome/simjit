@@ -128,9 +128,23 @@ struct AsmjitCompileOptions {
     AsmjitSession *session = nullptr;
 };
 
+enum class RuntimeSymbol : uint32_t {
+    Memset,
+    I128Div,
+    I128UDiv,
+    I128Mod,
+    I128UMod,
+};
+
+struct RuntimeSymbolEntry {
+    RuntimeSymbol symbol;
+    uint32_t offset;
+};
+
 struct AsmjitCompileResult {
     std::vector<uint8_t> machine_code{};
     std::string asm_code{};
+    std::vector<RuntimeSymbolEntry> runtime_symbols{};
 };
 
 void compile_asmjit(const mir::Function *function, const AsmjitCompileOptions &opts, AsmjitCompileResult &result);
