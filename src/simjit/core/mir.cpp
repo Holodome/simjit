@@ -472,7 +472,7 @@ struct ExprShowState {
                    data.is_unsigned ? "true" : "false");
             SIMJIT_MATCH (StepKind::Store1)
                 wr("dst=%zu offset=%zu arg=%%%u", data.dst, data.byte_offset, ref(data.arg));
-            SIMJIT_MATCH (StepKind::StoreAll) wr("dst=%zu byte=%u", data.dst, unsigned(data.byte));
+            SIMJIT_MATCH (StepKind::StoreAll) wr("dst=%zu src=%%%u", data.dst, ref(data.what));
             SIMJIT_MATCH (StepKind::AccLoad)
                 wr("acc=$%lld:%llu", (long long)data.group, (unsigned long long)data.local);
             SIMJIT_MATCH (StepKind::AccStore)
@@ -4263,14 +4263,12 @@ struct MirConstructState {
         for (const hir::Step *hir_root : hir->li_roots) {
             const auto &data = hir_root->step_data<hir::StepKind::StoreLI>();
             ScalarDataType dt = hir_root->dtype;
+            Step *value = _lower_hir_non_root(data.what, step_map);
             if (data.all_rows) {
-                uint64_t bit = data.what->step_data<hir::StepKind::Const>().as_unsigned();
-                uint8_t byte = dt == ScalarDataType::I1 ? (bit ? 0xFF : 0x00) : static_cast<uint8_t>(bit);
-                epilogue_roots.push_back(sm.store_all({data.dst, byte}, dt));
+                epilogue_roots.push_back(sm.store_all({value, data.dst}, dt));
                 continue;
             }
             if (dt == ScalarDataType::I1) dt = ScalarDataType::I8;
-            Step *value = _lower_hir_non_root(data.what, step_map);
             epilogue_roots.push_back(sm.store1({value, data.dst}, dt));
         }
     }

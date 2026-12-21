@@ -92,8 +92,8 @@ struct Store1Data {
 };
 
 struct StoreAllData {
+    Step *what;
     ArgumentIdx dst{};
-    uint8_t byte{};
 };
 
 struct ArithReduceData {
@@ -596,7 +596,10 @@ template <typename Fn> void step_recurse(Step *step, Fn process) {
             process(data.arg);
             break;
         }
-        SIMJIT_MATCH (StepKind::StoreAll) { break; }
+        SIMJIT_MATCH (StepKind::StoreAll) {
+            process(data.what);
+            break;
+        }
         SIMJIT_MATCH (StepKind::Select) {
             process(data.cond);
             process(data.truthy);

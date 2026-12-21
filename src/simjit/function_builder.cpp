@@ -2201,12 +2201,16 @@ void FunctionBuilder::store_li(Value value, Argument dst, bool all_rows) {
     }
     if (value.step_->dtype == ScalarDataType::I128) { invalid_type("StoreLI does not support i128"); }
     if (all_rows) {
-        if (kind != StepKind::Const) { invalid_type("StoreLI broadcast requires a constant value"); }
-        uint64_t bits = value.step_->step_data<StepKind::Const>().as_unsigned();
-        uint8_t byte = static_cast<uint8_t>(bits);
-        for (size_t i = 1; i < scalar_dtype_size(value.step_->dtype); ++i) {
-            if (static_cast<uint8_t>((bits >> (8 * i)) & 0xFF) != byte) {
-                invalid_type("StoreLI broadcast requires a constant with a repeating byte pattern");
+        if (kind != StepKind::Const && kind != StepKind::LoadSplat) {
+            invalid_type("StoreLI broadcast requires a constant value or load splat");
+        }
+        if (kind == StepKind::Const) {
+            uint64_t bits = value.step_->step_data<StepKind::Const>().as_unsigned();
+            uint8_t byte = static_cast<uint8_t>(bits);
+            for (size_t i = 1; i < scalar_dtype_size(value.step_->dtype); ++i) {
+                if (static_cast<uint8_t>((bits >> (8 * i)) & 0xFF) != byte) {
+                    invalid_type("StoreLI broadcast requires a constant with a repeating byte pattern");
+                }
             }
         }
     }

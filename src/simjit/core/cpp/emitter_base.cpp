@@ -1068,7 +1068,16 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                           arg.c_str());
         }
         SIMJIT_MATCH (StepKind::StoreAll) {
-            if (step->dtype == ScalarDataType::I1) {
+            bool bitmask = step->dtype == ScalarDataType::I1;
+            if (!data.what->is(StepKind::Const)) {
+                return format("for (size_t i = 0; i < nelems; ++i) {\n"
+                              "    ((%s *)arg%zu)[i] = %s;\n"
+                              "}\n",
+                              cpp_dtype(step->dtype.as_scalar()), data.dst, show_scalar_operand(data.what));
+            }
+            uint64_t bits = data.what->step_data<StepKind::Const>().as_unsigned();
+            if (bitmask) {
+                uint8_t byte = bits ? 0xFF : 0x00;
                 return format(
                     "memset((void *)arg%zu, %u, nelems / 8);\n"
                     "{\n"
@@ -1076,9 +1085,9 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                     "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(0x%02xu | ~store_all_mask)) |\n"
                     "                                 uint8_t(0x%02xu & store_all_mask));\n"
                     "}\n",
-                    data.dst, unsigned(data.byte), data.dst, data.dst, unsigned(data.byte), unsigned(data.byte));
+                    data.dst, unsigned(byte), data.dst, data.dst, unsigned(byte), unsigned(byte));
             }
-            return format("memset((void *)arg%zu, %u, nelems * %zu)", data.dst, unsigned(data.byte),
+            return format("memset((void *)arg%zu, %u, nelems * %zu)", data.dst, unsigned(uint8_t(bits)),
                           scalar_dtype_size(step->dtype.as_scalar()));
         }
 

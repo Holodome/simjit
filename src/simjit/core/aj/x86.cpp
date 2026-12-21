@@ -2618,18 +2618,50 @@ struct CompileState {
     AnyR scalar_store_all(const Step *step) {
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
-        GpR len = cc.new_gp64();
         bool bitmask = step->dtype == ScalarDataType::I1;
+        if (!data.what->is(StepKind::Const)) {
+            ScalarDataType sdtype = step->dtype.as_scalar();
+            GpR val = cc.new_gp64();
+            if (is_float_dtype(sdtype)) {
+                VecR fval = subexpr(data.what).as<VecR>();
+                if (sdtype == ScalarDataType::F32) {
+                    cc.vmovd(val.r32(), fval);
+                } else {
+                    cc.vmovq(val, fval);
+                }
+            } else {
+                val = subexpr(data.what).as<GpR>();
+            }
+            // rep stos post-modifies its pointer operand, so it must not be the argument register itself
+            GpR dst = cc.new_gp64();
+            cc.mov(dst, info.gp);
+            GpR count = cc.new_gp64();
+            cc.mov(count, row_count.r64());
+            cc.rep(count);
+            switch (scalar_dtype_size(sdtype)) {
+            case 1: cc.stos(ax86::ptr(dst), val.r8()); break;
+            case 2: cc.stos(ax86::word_ptr(dst), val.r16()); break;
+            case 4: cc.stos(ax86::dword_ptr(dst), val.r32()); break;
+            case 8: cc.stos(ax86::qword_ptr(dst), val.r64()); break;
+            default: SIMJIT_UNREACHABLE();
+            }
+            return {};
+        }
+        uint64_t bits = data.what->step_data<StepKind::Const>().as_unsigned();
+        uint8_t byte = bitmask ? (bits ? 0xFF : 0x00) : static_cast<uint8_t>(bits);
+        GpR len = cc.new_gp64();
         if (bitmask) {
+            cc.mov(len, row_count.r64());
             cc.shr(len, 3);
         } else {
+            cc.mov(len, row_count.r64());
             cc.shl(len, scalar_dtype_size_log2(step->dtype.as_scalar()));
         }
         GpR target = call_target(RuntimeSymbol::Memset, memset_address());
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uintptr_t, uint32_t, uint64_t>());
         invoke->set_arg(0, info.gp);
-        invoke->set_arg(1, data.byte);
+        invoke->set_arg(1, byte);
         invoke->set_arg(2, len);
         if (bitmask) {
             GpR tail = cc.new_gp64();
@@ -2641,7 +2673,7 @@ struct CompileState {
             GpR addr = cc.new_gp64();
             cc.lea(addr, ax86::ptr(info.gp, len, 0));
             ax86::Mem mem(addr, 0, 1);
-            if (data.byte) {
+            if (byte) {
                 cc.or_(mem, mask.r8());
             } else {
                 cc.not_(mask);

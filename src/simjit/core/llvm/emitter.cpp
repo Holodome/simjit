@@ -782,17 +782,36 @@ struct LLVMBuilder {
             SIMJIT_MATCH (StepKind::StoreAll) {
                 ArgInfo &info = func_args[data.dst];
                 bool bitmask = step->dtype == ScalarDataType::I1;
+                if (!data.what->is(StepKind::Const)) {
+                    V *val = step_to_llvm(data.what);
+                    llvm::BasicBlock *before = b->GetInsertBlock();
+                    llvm::BasicBlock *loop = llvm::BasicBlock::Create(*context, "store_all_loop", function);
+                    llvm::BasicBlock *done = llvm::BasicBlock::Create(*context, "store_all_done", function);
+                    b->CreateBr(loop);
+                    b->SetInsertPoint(loop);
+                    llvm::PHINode *idx = b->CreatePHI(b->getInt64Ty(), 2);
+                    idx->addIncoming(b->getInt64(0), before);
+                    V *slot = b->CreateInBoundsGEP(val->getType(), info.data_ptr, idx);
+                    b->CreateStore(val, slot);
+                    V *next = b->CreateAdd(idx, b->getInt64(1));
+                    idx->addIncoming(next, loop);
+                    b->CreateCondBr(b->CreateICmpULT(next, rows_count_arg), loop, done);
+                    b->SetInsertPoint(done);
+                    return nullptr;
+                }
+                uint64_t bits = data.what->step_data<StepKind::Const>().as_unsigned();
+                uint8_t byte = bitmask ? (bits ? 0xFF : 0x00) : static_cast<uint8_t>(bits);
                 V *len = bitmask
                              ? b->CreateLShr(rows_count_arg, b->getInt64(3))
                              : b->CreateMul(rows_count_arg, b->getInt64(scalar_dtype_size(step->dtype.as_scalar())));
-                b->CreateMemSet(info.data_ptr, b->getInt8(data.byte), len, llvm::MaybeAlign());
+                b->CreateMemSet(info.data_ptr, b->getInt8(byte), len, llvm::MaybeAlign());
                 if (bitmask) {
                     V *m = b->CreateAnd(rows_count_arg, b->getInt64(7));
                     V *ones = b->CreateSub(b->CreateShl(b->getInt64(1), m), b->getInt64(1));
                     V *ones8 = b->CreateTrunc(ones, b->getInt8Ty());
                     V *tail_ptr = b->CreateInBoundsGEP(b->getInt8Ty(), info.data_ptr, len);
                     V *old = b->CreateLoad(b->getInt8Ty(), tail_ptr);
-                    V *blended = data.byte ? b->CreateOr(old, ones8) : b->CreateAnd(old, b->CreateNot(ones8));
+                    V *blended = byte ? b->CreateOr(old, ones8) : b->CreateAnd(old, b->CreateNot(ones8));
                     b->CreateStore(blended, tail_ptr);
                 }
                 return nullptr;

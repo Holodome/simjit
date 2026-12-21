@@ -1978,8 +1978,26 @@ struct CompileState {
     AnyR scalar_store_all(const Step *step, SuggestedReg *) {
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
+        bool bitmask = step->dtype == ScalarDataType::I1;
+        if (!data.what->is(StepKind::Const)) {
+            ScalarDataType sdtype = step->dtype.as_scalar();
+            AnyR val = subexpr(data.what);
+            GpR i = cc.new_gp64();
+            cc.mov(i, row_count);
+            aj::Label loop = cc.new_label();
+            aj::Label done = cc.new_label();
+            cc.bind(loop);
+            cc.cbz(i, done);
+            cc.sub(i, i, 1);
+            store(cc, val, mem_offset(info.gp, i, sdtype), sdtype);
+            cc.b(loop);
+            cc.bind(done);
+            return {};
+        }
+        uint64_t bits = data.what->step_data<StepKind::Const>().as_unsigned();
+        uint8_t byte = bitmask ? (bits ? 0xFF : 0x00) : static_cast<uint8_t>(bits);
         GpR len = cc.new_gp64();
-        if (step->dtype == ScalarDataType::I1) {
+        if (bitmask) {
             cc.lsr(len, row_count, 3);
         } else {
             cc.lsl(len, row_count, scalar_dtype_size_log2(step->dtype.as_scalar()));
@@ -1988,9 +2006,9 @@ struct CompileState {
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uint64_t, uint32_t, uint64_t>());
         invoke->set_arg(0, info.gp);
-        invoke->set_arg(1, data.byte);
+        invoke->set_arg(1, byte);
         invoke->set_arg(2, len);
-        if (step->dtype == ScalarDataType::I1) {
+        if (bitmask) {
             GpR tail = cc.new_gp64();
             cc.and_(tail, row_count, 7);
             GpR mask = cc.new_gp64();
@@ -2001,7 +2019,7 @@ struct CompileState {
             cc.add(addr, info.gp, len);
             GpR old = cc.new_gp32();
             cc.ldrb(old.w(), aja64::ptr(addr));
-            if (data.byte) {
+            if (byte) {
                 cc.orr(old.w(), old.w(), mask.w());
             } else {
                 cc.bic(old.w(), old.w(), mask.w());
