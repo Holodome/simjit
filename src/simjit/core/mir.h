@@ -856,7 +856,6 @@ std::vector<uint8_t> generate_bit_permute_lut(uint64_t func);
 
 const char *i128_div_helper_symbol(ArithBinaryOp op);
 void *i128_div_helper_address(ArithBinaryOp op);
-void *memset_address();
 
 } // namespace mir
 } // namespace simjit

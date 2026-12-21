@@ -2616,58 +2616,63 @@ struct CompileState {
     }
 
     AnyR scalar_store_all(const Step *step) {
+        if (step->dtype == ScalarDataType::I1) { SIMJIT_MUSTTAIL return scalar_store_all_bitmask(step); }
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
-        bool bitmask = step->dtype == ScalarDataType::I1;
-        uint8_t byte = 0;
         GpR val = cc.new_gp64();
-        if (!data.what->is(StepKind::Const)) {
-            ScalarDataType sdtype = step->dtype.as_scalar();
-            if (is_float_dtype(sdtype)) {
-                VecR fval = subexpr(data.what).as<VecR>();
-                if (sdtype == ScalarDataType::F32) {
-                    cc.vmovd(val.r32(), fval);
-                } else {
-                    cc.vmovq(val, fval);
-                }
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        if (is_float_dtype(sdtype)) {
+            VecR fval = subexpr(data.what).as<VecR>();
+            if (sdtype == ScalarDataType::F32) {
+                cc.vmovd(val.r32(), fval);
             } else {
-                val = subexpr(data.what).as<GpR>();
+                cc.vmovq(val, fval);
             }
         } else {
-            uint64_t bits = data.what->step_data<StepKind::Const>().as_unsigned();
-            byte = bitmask ? (bits ? 0xFF : 0x00) : static_cast<uint8_t>(bits);
-            cc.mov(val, bitmask ? static_cast<uint64_t>(byte) : bits);
+            val = subexpr(data.what).as<GpR>();
         }
-        // rep stos post-modifies its pointer operand, so it must not be the argument register itself
         GpR dst = cc.new_gp64();
         cc.mov(dst, info.gp);
         GpR count = cc.new_gp64();
         cc.mov(count, row_count.r64());
-        if (bitmask) { cc.shr(count, 3); }
         cc.rep(count);
-        switch (bitmask ? 1 : scalar_dtype_size(step->dtype.as_scalar())) {
+        switch (scalar_dtype_size(step->dtype.as_scalar())) {
         case 1: cc.stos(ax86::ptr(dst), val.r8()); break;
         case 2: cc.stos(ax86::word_ptr(dst), val.r16()); break;
         case 4: cc.stos(ax86::dword_ptr(dst), val.r32()); break;
         case 8: cc.stos(ax86::qword_ptr(dst), val.r64()); break;
         default: SIMJIT_UNREACHABLE();
         }
-        if (bitmask) {
-            // dst points at the partial tail byte now (info.gp + row_count / 8)
-            GpR tail = cc.new_gp64();
-            cc.mov(tail, row_count.r64());
-            cc.and_(tail, 7);
-            GpR mask = cc.new_gp64();
-            cc.mov(mask, -1);
-            cc.bzhi(mask, mask, tail);
-            ax86::Mem mem(dst, 0, 1);
-            if (byte) {
-                cc.or_(mem, mask.r8());
-            } else {
-                cc.not_(mask);
-                cc.and_(mem, mask.r8());
-            }
-        }
+        return {};
+    }
+
+    AnyR scalar_store_all_bitmask(const Step *step) {
+        auto &data = step->step_data<StepKind::StoreAll>();
+        const ArgInfo &info = args[data.dst];
+        GpR raw = subexpr(data.what).as<GpR>();
+        cc.neg(raw.r8());
+        GpR pred = cc.new_gp64();
+        cc.movzx(pred, raw.r8());
+        GpR tail = cc.new_gp64();
+        cc.mov(tail, row_count.r64());
+        cc.and_(tail, 7);
+        GpR mask = cc.new_gp64();
+        cc.mov(mask, -1);
+        cc.bzhi(mask, mask, tail);
+        GpR t = cc.new_gp64();
+        cc.andn(t, pred, mask);
+        cc.not_(t);
+        cc.and_(pred, mask);
+        GpR dst = cc.new_gp64();
+        cc.mov(dst, info.gp);
+        GpR count = cc.new_gp64();
+        cc.mov(count, row_count.r64());
+        cc.shr(count, 3);
+        cc.rep(count);
+        cc.stos(ax86::ptr(dst), raw.r8());
+        ax86::Mem mem(dst, 0, 1);
+        cc.and_(mem, t.r8());
+        cc.or_(mem, pred.r8());
         return {};
     }
 

@@ -777,6 +777,18 @@ bool CppEmitterBase::suppress_inlined_store_args(const Step *step, ArenaBitmap &
 std::string CppEmitterBase::store1_arg_expr(const Step *step) {
     return scalar_output_arg_expr(step, false);
 }
+std::string CppEmitterBase::store_all_bitmask(const Step *step) {
+    auto &data = step->step_data<StepKind::StoreAll>();
+    return format(
+        "uint8_t store_all_fill = uint8_t(0u - static_cast<uint8_t>(%s));\n"
+        "memset((void *)arg%zu, store_all_fill, nelems / 8);\n"
+        "{\n"
+        "    uint8_t store_all_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
+        "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(store_all_fill | ~store_all_mask)) |\n"
+        "                                 uint8_t(store_all_fill & store_all_mask));\n"
+        "}\n",
+        show_scalar_operand(data.what), data.dst, data.dst, data.dst);
+}
 std::string CppEmitterBase::store_arg_expr(const Step *step) {
     if (!can_inline_store_arg(step)) { return show_scalar_operand(step->step_data<StepKind::Store>().what); }
     return scalar_output_arg_expr(step->step_data<StepKind::Store>().what, true);
@@ -1068,27 +1080,11 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                           arg.c_str());
         }
         SIMJIT_MATCH (StepKind::StoreAll) {
-            bool bitmask = step->dtype == ScalarDataType::I1;
-            if (!data.what->is(StepKind::Const)) {
-                return format("for (size_t i = 0; i < nelems; ++i) {\n"
-                              "    ((%s *)arg%zu)[i] = %s;\n"
-                              "}\n",
-                              cpp_dtype(step->dtype.as_scalar()), data.dst, show_scalar_operand(data.what));
-            }
-            uint64_t bits = data.what->step_data<StepKind::Const>().as_unsigned();
-            if (bitmask) {
-                uint8_t byte = bits ? 0xFF : 0x00;
-                return format(
-                    "memset((void *)arg%zu, %u, nelems / 8);\n"
-                    "{\n"
-                    "    uint8_t store_all_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
-                    "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(0x%02xu | ~store_all_mask)) |\n"
-                    "                                 uint8_t(0x%02xu & store_all_mask));\n"
-                    "}\n",
-                    data.dst, unsigned(byte), data.dst, data.dst, unsigned(byte), unsigned(byte));
-            }
-            return format("memset((void *)arg%zu, %u, nelems * %zu)", data.dst, unsigned(uint8_t(bits)),
-                          scalar_dtype_size(step->dtype.as_scalar()));
+            if (step->dtype == ScalarDataType::I1) { return store_all_bitmask(step); }
+            return format("for (size_t i = 0; i < nelems; ++i) {\n"
+                          "    ((%s *)arg%zu)[i] = %s;\n"
+                          "}\n",
+                          cpp_dtype(step->dtype.as_scalar()), data.dst, show_scalar_operand(data.what));
         }
 
         SIMJIT_MATCH (StepKind::PredicateNot) { return cpp_var_decl(step) + format("!%s", show_scalar_operand(data)); }

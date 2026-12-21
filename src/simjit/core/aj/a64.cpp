@@ -1975,57 +1975,59 @@ struct CompileState {
         return {};
     }
 
-    AnyR scalar_store_all(const Step *step, SuggestedReg *) {
+    AnyR scalar_store_all(const Step *step, SuggestedReg *suggested_dst) {
+        if (step->dtype == ScalarDataType::I1) { SIMJIT_MUSTTAIL return scalar_store_all_bitmask(step, suggested_dst); }
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
-        bool bitmask = step->dtype == ScalarDataType::I1;
-        if (!data.what->is(StepKind::Const)) {
-            ScalarDataType sdtype = step->dtype.as_scalar();
-            AnyR val = subexpr(data.what);
-            GpR i = cc.new_gp64();
-            cc.mov(i, row_count);
-            aj::Label loop = cc.new_label();
-            aj::Label done = cc.new_label();
-            cc.bind(loop);
-            cc.cbz(i, done);
-            cc.sub(i, i, 1);
-            store(cc, val, mem_offset(info.gp, i, sdtype), sdtype);
-            cc.b(loop);
-            cc.bind(done);
-            return {};
-        }
-        uint64_t bits = data.what->step_data<StepKind::Const>().as_unsigned();
-        uint8_t byte = bitmask ? (bits ? 0xFF : 0x00) : static_cast<uint8_t>(bits);
+        ScalarDataType sdtype = step->dtype.as_scalar();
+        AnyR val = subexpr(data.what);
+        GpR i = cc.new_gp64();
+        cc.mov(i, row_count);
+        aj::Label loop = cc.new_label();
+        aj::Label done = cc.new_label();
+        cc.bind(loop);
+        cc.cbz(i, done);
+        cc.sub(i, i, 1);
+        store(cc, val, mem_offset(info.gp, i, sdtype), sdtype);
+        cc.b(loop);
+        cc.bind(done);
+        return {};
+    }
+
+    AnyR scalar_store_all_bitmask(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::StoreAll>();
+        const ArgInfo &info = args[data.dst];
+        AnyR val = subexpr(data.what);
+        cc.neg(val.as<GpR>(), val.as<GpR>());
         GpR len = cc.new_gp64();
-        if (bitmask) {
-            cc.lsr(len, row_count, 3);
-        } else {
-            cc.lsl(len, row_count, scalar_dtype_size_log2(step->dtype.as_scalar()));
-        }
-        GpR target = call_target(RuntimeSymbol::Memset, memset_address());
-        aj::InvokeNode *invoke = nullptr;
-        cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uint64_t, uint32_t, uint64_t>());
-        invoke->set_arg(0, info.gp);
-        invoke->set_arg(1, byte);
-        invoke->set_arg(2, len);
-        if (bitmask) {
-            GpR tail = cc.new_gp64();
-            cc.and_(tail, row_count, 7);
-            GpR mask = cc.new_gp64();
-            cc.mov(mask, 1);
-            cc.lsl(mask, mask, tail);
-            cc.sub(mask, mask, 1);
-            GpR addr = cc.new_gp64();
-            cc.add(addr, info.gp, len);
-            GpR old = cc.new_gp32();
-            cc.ldrb(old.w(), aja64::ptr(addr));
-            if (byte) {
-                cc.orr(old.w(), old.w(), mask.w());
-            } else {
-                cc.bic(old.w(), old.w(), mask.w());
-            }
-            cc.strb(old.w(), aja64::ptr(addr));
-        }
+        cc.lsr(len, row_count, 3);
+        GpR i = cc.new_gp64();
+        cc.mov(i, len);
+        aj::Label loop = cc.new_label();
+        aj::Label done = cc.new_label();
+        cc.bind(loop);
+        cc.cbz(i, done);
+        cc.sub(i, i, 1);
+        store(cc, val, mem_offset(info.gp, i, ScalarDataType::I8), ScalarDataType::I8);
+        cc.b(loop);
+        cc.bind(done);
+        GpR tail = cc.new_gp64();
+        cc.and_(tail, row_count, 7);
+        GpR mask = cc.new_gp64();
+        cc.mov(mask, 1);
+        cc.lsl(mask, mask, tail);
+        cc.sub(mask, mask, 1);
+        GpR addr = cc.new_gp64();
+        cc.add(addr, info.gp, len);
+        GpR old = cc.new_gp32();
+        cc.ldrb(old.w(), aja64::ptr(addr));
+        GpR t = cc.new_gp32();
+        cc.bic(t.w(), mask.w(), val.as<GpR>().w());
+        cc.mvn(t.w(), t.w());
+        cc.and_(old.w(), old.w(), t.w());
+        cc.and_(val.as<GpR>().w(), val.as<GpR>().w(), mask.w());
+        cc.orr(old.w(), old.w(), val.as<GpR>().w());
+        cc.strb(old.w(), aja64::ptr(addr));
         return {};
     }
 

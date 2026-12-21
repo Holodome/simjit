@@ -149,12 +149,6 @@ void *i128_div_helper_address(ArithBinaryOp op) {
     }
 }
 
-extern "C" void *memset(void *, int, size_t);
-
-void *memset_address() {
-    return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(&memset));
-}
-
 namespace {
 template <AllowedDataTypes Allowed> struct AllowedMap;
 

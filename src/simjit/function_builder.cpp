@@ -2227,7 +2227,6 @@ void FunctionBuilder::store_li(Predicate value, Argument dst, bool all_rows) {
     if (kind != StepKind::Const && kind != StepKind::LoadSplat) {
         invalid_type("StoreLI predicate must be constant or load splat, got %s", show_step_kind(kind));
     }
-    if (all_rows && kind != StepKind::Const) { invalid_type("StoreLI broadcast requires a constant predicate value"); }
 
     const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
     check_store_dst(func_arg, value.step_, StepKind::StoreLI);

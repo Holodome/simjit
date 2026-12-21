@@ -3642,6 +3642,22 @@ static void store_li_shapes() {
         MemoryArena arena{};
         CompilationContext ctx{arena};
         FunctionBuilder b{ctx};
+        b.store_li(b.load_predicate_splat(b.arg(I1)), b.arg(I1), true);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        SIMJIT_ASSERT(fn->li_roots[0]->step_data<hir::StepKind::StoreLI>().all_rows);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->dtype.as_scalar() == I1);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::LoadSplat));
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
         b.store_li(b.con(0, I32), b.arg(I32), true);
         b.store_li(b.con(7, I64), b.arg(I64));
         hir::Function *fn = b.build();
@@ -3824,28 +3840,38 @@ static void runtime_symbol_offsets() {
         MemoryArena arena{};
         CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
         FunctionBuilder b{ctx};
-        b.store_li(b.i32(0), b.arg(I32), true);
-        mir::Function *mir = lower_vectorized(b.build());
+        Value x = b.load_splat(b.arg(I128));
+        Value d = b.load_splat(b.arg(I128));
+        b.store(b.div(x, d), b.arg(I128));
+        mir::Function *mir = mir::hir_to_mir(b.build());
         AsmjitCompileResult result{};
         compile_asmjit_x86(mir, {}, result);
-        SIMJIT_ASSERT(result.runtime_symbols.empty());
+        SIMJIT_ASSERT(result.runtime_symbols.size() == 1);
+        SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::I128Div);
+        uint32_t offset = result.runtime_symbols[0].offset;
+        SIMJIT_ASSERT(offset + sizeof(void *) <= result.machine_code.size());
+        void *baked = nullptr;
+        std::memcpy((void *)&baked, result.machine_code.data() + offset, sizeof(baked));
+        SIMJIT_ASSERT(baked == mir::i128_div_helper_address(ArithBinaryOp::Div));
     }
 #if SIMJIT_ASMJIT_BACKEND_ARM
     {
         MemoryArena arena{};
         CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
         FunctionBuilder b{ctx};
-        b.store_li(b.i32(0), b.arg(I32), true);
-        mir::Function *mir = lower_vectorized(b.build());
+        Value x = b.load_splat(b.arg(I128));
+        Value d = b.load_splat(b.arg(I128));
+        b.store(b.div(x, d), b.arg(I128));
+        mir::Function *mir = mir::hir_to_mir(b.build());
         AsmjitCompileResult result{};
         compile_asmjit_arm(mir, {}, result);
         SIMJIT_ASSERT(result.runtime_symbols.size() == 1);
-        SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::Memset);
+        SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::I128Div);
         uint32_t offset = result.runtime_symbols[0].offset;
         SIMJIT_ASSERT(offset + sizeof(void *) <= result.machine_code.size());
         void *baked = nullptr;
         std::memcpy((void *)&baked, result.machine_code.data() + offset, sizeof(baked));
-        SIMJIT_ASSERT(baked == reinterpret_cast<void *>(&memset));
+        SIMJIT_ASSERT(baked == mir::i128_div_helper_address(ArithBinaryOp::Div));
     }
 #endif
 }
