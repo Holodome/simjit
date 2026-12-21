@@ -3828,13 +3828,7 @@ static void runtime_symbol_offsets() {
         mir::Function *mir = lower_vectorized(b.build());
         AsmjitCompileResult result{};
         compile_asmjit_x86(mir, {}, result);
-        SIMJIT_ASSERT(result.runtime_symbols.size() == 1);
-        SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::Memset);
-        uint32_t offset = result.runtime_symbols[0].offset;
-        SIMJIT_ASSERT(offset + sizeof(void *) <= result.machine_code.size());
-        void *baked = nullptr;
-        std::memcpy((void *)&baked, result.machine_code.data() + offset, sizeof(baked));
-        SIMJIT_ASSERT(baked == reinterpret_cast<void *>(&memset));
+        SIMJIT_ASSERT(result.runtime_symbols.empty());
     }
 #if SIMJIT_ASMJIT_BACKEND_ARM
     {
