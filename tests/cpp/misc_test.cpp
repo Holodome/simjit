@@ -258,6 +258,10 @@ static void add_store_li_tests(std::vector<Test> &tests) {
     add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.i32(16843009), b.arg(I32), true); });
     add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.true_(), b.arg(I1), true); });
     add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.false_(), b.arg(I1), true); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.i16(0x1234), b.arg(I16), true); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.i32(0x11223344), b.arg(I32), true); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.u64(0x8899AABBCCDDEEFF), b.arg(I64), true); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.f64(1.5), b.arg(F64), true); });
     add_valid(tests, [](FunctionBuilder &b) { b.store_li(b.load_predicate_splat(b.arg(I1)), b.arg(I1), true); });
     add_valid(tests, [](FunctionBuilder &b) {
         Argument src = b.arg(I32);

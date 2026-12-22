@@ -130,10 +130,15 @@ struct AsmjitCompileOptions {
 
 enum class RuntimeSymbol : uint32_t {
     Memset,
+    MemsetI1,
     I128Div,
     I128UDiv,
     I128Mod,
     I128UMod,
+    MemsetPattern2,
+    MemsetPattern4,
+    MemsetPattern8,
+    MemsetPattern16,
 };
 
 struct RuntimeSymbolEntry {

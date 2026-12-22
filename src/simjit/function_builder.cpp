@@ -2204,15 +2204,6 @@ void FunctionBuilder::store_li(Value value, Argument dst, bool all_rows) {
         if (kind != StepKind::Const && kind != StepKind::LoadSplat) {
             invalid_type("StoreLI broadcast requires a constant value or load splat");
         }
-        if (kind == StepKind::Const) {
-            uint64_t bits = value.step_->step_data<StepKind::Const>().as_unsigned();
-            uint8_t byte = static_cast<uint8_t>(bits);
-            for (size_t i = 1; i < scalar_dtype_size(value.step_->dtype); ++i) {
-                if (static_cast<uint8_t>((bits >> (8 * i)) & 0xFF) != byte) {
-                    invalid_type("StoreLI broadcast requires a constant with a repeating byte pattern");
-                }
-            }
-        }
     }
 
     const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
