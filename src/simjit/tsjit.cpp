@@ -33,7 +33,7 @@ SimjitFunctionBase::SimjitFunctionBase(TsjitContext &ctx, std::string_view ident
     : jit_ctx_(&ctx), builder_(builder) {
     try {
         identifier_ = identifier;
-    } catch (const std::bad_alloc &e) { state_ = kStateFailed; }
+    } catch (const std::exception &e) { state_ = kStateFailed; }
 }
 
 SimjitFunctionBase::SimjitFunctionBase(const SimjitFunctionBase &other)

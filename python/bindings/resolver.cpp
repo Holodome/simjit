@@ -166,9 +166,9 @@ struct TypeSlot {
 
     static TypeSlot none() { return {}; }
     static TypeSlot of(LogicalType type) { return TypeSlot{true, type}; }
-    static TypeSlot i1() { return of(LogicalType::simple(sj::ScalarDataType::I1)); }
-    static TypeSlot i32() { return of(LogicalType::simple(sj::ScalarDataType::I32)); }
-    static TypeSlot i64() { return of(LogicalType::simple(sj::ScalarDataType::I64)); }
+    static TypeSlot i1() { return of(LogicalType(sj::ScalarDataType::I1)); }
+    static TypeSlot i32() { return of(LogicalType(sj::ScalarDataType::I32)); }
+    static TypeSlot i64() { return of(LogicalType(sj::ScalarDataType::I64)); }
 
     bool operator==(const TypeSlot &rhs) const {
         if (has != rhs.has) { return false; }
@@ -267,7 +267,7 @@ static TypeSlot unify_hard(const TypeSlot &current, const TypeSlot &incoming, st
 static LogicalType wider_int(const LogicalType &type) {
     TypeSlot slot = TypeSlot::of(type);
     if (!slot.is_int() || slot.bit_width() < 64) {
-        return LogicalType::simple(sj::ScalarDataType::I64, slot.is_unsigned_int());
+        return LogicalType(sj::ScalarDataType::I64, slot.is_unsigned_int());
     }
     return type;
 }
@@ -278,9 +278,9 @@ static TypeSlot promote_same_sign_numeric_pair(std::string_view where, const Typ
     if (lhs == rhs) { return lhs; }
     if (lhs.is_float() && rhs.is_float()) {
         return TypeSlot::of(
-            LogicalType::simple(lhs.type.dtype == sj::ScalarDataType::F64 || rhs.type.dtype == sj::ScalarDataType::F64
-                                    ? sj::ScalarDataType::F64
-                                    : sj::ScalarDataType::F32));
+            LogicalType(lhs.type.dtype == sj::ScalarDataType::F64 || rhs.type.dtype == sj::ScalarDataType::F64
+                            ? sj::ScalarDataType::F64
+                            : sj::ScalarDataType::F32));
     }
     if (lhs.is_signed_int() && rhs.is_signed_int()) { return lhs.bit_width() >= rhs.bit_width() ? lhs : rhs; }
     if (lhs.is_unsigned_int() && rhs.is_unsigned_int()) { return lhs.bit_width() >= rhs.bit_width() ? lhs : rhs; }

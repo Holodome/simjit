@@ -493,7 +493,7 @@ endif()
 add_library(simjit STATIC ${simjit_sources})
 add_library(simjit::simjit ALIAS simjit)
 set_target_properties(simjit PROPERTIES
-  CXX_STANDARD 17
+  CXX_STANDARD 20
   CXX_STANDARD_REQUIRED ON
   CXX_EXTENSIONS OFF
   POSITION_INDEPENDENT_CODE ON

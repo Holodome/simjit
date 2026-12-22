@@ -49,7 +49,7 @@ pybind11_add_module(_simjit
   bindings/resolver.cpp)
 target_link_libraries(_simjit PRIVATE simjit)
 set_target_properties(_simjit PROPERTIES
-  CXX_STANDARD 17
+  CXX_STANDARD 20
   CXX_STANDARD_REQUIRED ON
   CXX_EXTENSIONS OFF)
 simjit_apply_lto(_simjit)

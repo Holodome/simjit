@@ -83,12 +83,6 @@ struct PyBufferHandle : BufferDesc {
 };
 
 struct DslModule {
-    DslModule() = delete;
-    DslModule(const DslModule &) = delete;
-    DslModule(DslModule &&) = delete;
-    DslModule &operator=(const DslModule &) = delete;
-    DslModule &operator=(DslModule &&) = delete;
-
     py::module_ mod;
 #define X(_name) py::object _name;
     DSL_ATTR_LIST(X)
@@ -921,17 +915,17 @@ static LogicalType infer_type_from_buffer_format(std::string_view name, std::str
         throw py::type_error(
             sj::format("input %.*s uses datetime buffer format without explicit source semantics", SV(name)));
     }
-    if (fmt == "?") { return LogicalType::simple(sj::ScalarDataType::I1); }
-    if (fmt == "b") { return LogicalType::simple(sj::ScalarDataType::I8); }
-    if (fmt == "B") { return LogicalType::simple(sj::ScalarDataType::I8, true); }
-    if (fmt == "h") { return LogicalType::simple(sj::ScalarDataType::I16); }
-    if (fmt == "H") { return LogicalType::simple(sj::ScalarDataType::I16, true); }
-    if (fmt == "i") { return LogicalType::simple(sj::ScalarDataType::I32); }
-    if (fmt == "I") { return LogicalType::simple(sj::ScalarDataType::I32, true); }
-    if (fmt == "q") { return LogicalType::simple(sj::ScalarDataType::I64); }
-    if (fmt == "Q") { return LogicalType::simple(sj::ScalarDataType::I64, true); }
-    if (fmt == "f") { return LogicalType::simple(sj::ScalarDataType::F32); }
-    if (fmt == "d") { return LogicalType::simple(sj::ScalarDataType::F64); }
+    if (fmt == "?") { return LogicalType(sj::ScalarDataType::I1); }
+    if (fmt == "b") { return LogicalType(sj::ScalarDataType::I8); }
+    if (fmt == "B") { return LogicalType(sj::ScalarDataType::I8, true); }
+    if (fmt == "h") { return LogicalType(sj::ScalarDataType::I16); }
+    if (fmt == "H") { return LogicalType(sj::ScalarDataType::I16, true); }
+    if (fmt == "i") { return LogicalType(sj::ScalarDataType::I32); }
+    if (fmt == "I") { return LogicalType(sj::ScalarDataType::I32, true); }
+    if (fmt == "q") { return LogicalType(sj::ScalarDataType::I64); }
+    if (fmt == "Q") { return LogicalType(sj::ScalarDataType::I64, true); }
+    if (fmt == "f") { return LogicalType(sj::ScalarDataType::F32); }
+    if (fmt == "d") { return LogicalType(sj::ScalarDataType::F64); }
     throw py::type_error(sj::format("input %.*s uses unsupported buffer format %.*s", SV(name), SV(fmt)));
 }
 
@@ -946,17 +940,17 @@ static LogicalType infer_type_from_numpy_dtype(py::handle dtype_obj) {
                 TimestampTimezone::None};
     }
     std::string_view name = py_string_view(dtype.attr("name"), "numpy dtype name");
-    if (name == "bool") { return LogicalType::simple(sj::ScalarDataType::I1); }
-    if (name == "int8") { return LogicalType::simple(sj::ScalarDataType::I8); }
-    if (name == "int16") { return LogicalType::simple(sj::ScalarDataType::I16); }
-    if (name == "int32") { return LogicalType::simple(sj::ScalarDataType::I32); }
-    if (name == "int64") { return LogicalType::simple(sj::ScalarDataType::I64); }
-    if (name == "uint8") { return LogicalType::simple(sj::ScalarDataType::I8, true); }
-    if (name == "uint16") { return LogicalType::simple(sj::ScalarDataType::I16, true); }
-    if (name == "uint32") { return LogicalType::simple(sj::ScalarDataType::I32, true); }
-    if (name == "uint64") { return LogicalType::simple(sj::ScalarDataType::I64, true); }
-    if (name == "float32") { return LogicalType::simple(sj::ScalarDataType::F32); }
-    if (name == "float64") { return LogicalType::simple(sj::ScalarDataType::F64); }
+    if (name == "bool") { return LogicalType(sj::ScalarDataType::I1); }
+    if (name == "int8") { return LogicalType(sj::ScalarDataType::I8); }
+    if (name == "int16") { return LogicalType(sj::ScalarDataType::I16); }
+    if (name == "int32") { return LogicalType(sj::ScalarDataType::I32); }
+    if (name == "int64") { return LogicalType(sj::ScalarDataType::I64); }
+    if (name == "uint8") { return LogicalType(sj::ScalarDataType::I8, true); }
+    if (name == "uint16") { return LogicalType(sj::ScalarDataType::I16, true); }
+    if (name == "uint32") { return LogicalType(sj::ScalarDataType::I32, true); }
+    if (name == "uint64") { return LogicalType(sj::ScalarDataType::I64, true); }
+    if (name == "float32") { return LogicalType(sj::ScalarDataType::F32); }
+    if (name == "float64") { return LogicalType(sj::ScalarDataType::F64); }
     throw py::type_error(sj::format("unsupported numpy dtype %.*s", SV(name)));
 }
 
@@ -1025,7 +1019,7 @@ static LogicalType arrow_type_to_ir(std::string_view name, py::handle arrow_type
         TimestampTimezone timezone = arrow_type.attr("tz").is_none() ? TimestampTimezone::None : TimestampTimezone::UTC;
         return {sj::ScalarDataType::I64, false, SemanticKind::Timestamp64, unit, timezone};
     }
-    if (types.attr("is_boolean")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I1); }
+    if (types.attr("is_boolean")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I1); }
     if (types.attr("is_decimal")(arrow_type).cast<bool>()) {
         if (types.attr("is_decimal256")(arrow_type).cast<bool>()) {
             throw py::type_error(sj::format("input %.*s uses unsupported Arrow type %s: decimal256 is not supported",
@@ -1037,18 +1031,18 @@ static LogicalType arrow_type_to_ir(std::string_view name, py::handle arrow_type
                 sj::format("input %.*s uses unsupported Arrow type %s: only scale-0 decimal128 maps to i128", SV(name),
                            py::str(arrow_type).cast<std::string>().c_str()));
         }
-        return LogicalType::simple(sj::ScalarDataType::I128);
+        return LogicalType(sj::ScalarDataType::I128);
     }
-    if (types.attr("is_int8")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I8); }
-    if (types.attr("is_int16")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I16); }
-    if (types.attr("is_int32")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I32); }
-    if (types.attr("is_int64")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I64); }
-    if (types.attr("is_uint8")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I8, true); }
-    if (types.attr("is_uint16")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I16, true); }
-    if (types.attr("is_uint32")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I32, true); }
-    if (types.attr("is_uint64")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I64, true); }
-    if (types.attr("is_float32")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::F32); }
-    if (types.attr("is_float64")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::F64); }
+    if (types.attr("is_int8")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I8); }
+    if (types.attr("is_int16")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I16); }
+    if (types.attr("is_int32")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I32); }
+    if (types.attr("is_int64")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I64); }
+    if (types.attr("is_uint8")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I8, true); }
+    if (types.attr("is_uint16")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I16, true); }
+    if (types.attr("is_uint32")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I32, true); }
+    if (types.attr("is_uint64")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I64, true); }
+    if (types.attr("is_float32")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::F32); }
+    if (types.attr("is_float64")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::F64); }
     throw py::type_error(sj::format("input %.*s uses unsupported Arrow type %s", SV(name),
                                     py::str(arrow_type).cast<std::string>().c_str()));
 }
@@ -1842,7 +1836,7 @@ static void allocate_native_safety_check(NativeRuntimePlan &plan) {
     static constexpr char ZERO = 0;
     plan.safety_check_buffer = py::bytearray(&ZERO, 1);
     plan.buffers[name] =
-        make_buffer_handle(LogicalType::simple(sj::ScalarDataType::I8), plan.safety_check_buffer, 1, false, false);
+        make_buffer_handle(LogicalType(sj::ScalarDataType::I8), plan.safety_check_buffer, 1, false, false);
     plan.has_safety_check = true;
 }
 
@@ -2016,7 +2010,7 @@ py::dict inspect_schema_function(py::handle outputs, py::handle schema, std::str
             throw py::value_error("reserved internal safety-check buffer name is in use");
         }
         PyBufferHandle handle{};
-        handle.ty = LogicalType::simple(sj::ScalarDataType::I8);
+        handle.ty = LogicalType(sj::ScalarDataType::I8);
         handle.length = 1;
         buffers.insert_or_assign(NATIVE_SAFETY_CHECK_BUFFER, std::move(handle));
     }
@@ -2314,7 +2308,7 @@ void run_explicit_native(SessionState &state, const py::dict &buffers, py::handl
         static constexpr char ZERO = 0;
         safety_check_buffer = py::bytearray(&ZERO, 1);
         bound_buffers[name] =
-            make_buffer_handle(LogicalType::simple(sj::ScalarDataType::I8), safety_check_buffer, 1, false, false);
+            make_buffer_handle(LogicalType(sj::ScalarDataType::I8), safety_check_buffer, 1, false, false);
     }
     std::vector<NativePointerBinding> pointer_plan;
     std::vector<void *> ptrs = build_resolved_native_pointer_table(bound_buffers, program, n, &pointer_plan);

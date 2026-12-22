@@ -80,9 +80,11 @@ struct LogicalType {
     LogicalType &operator=(const LogicalType &) = default;
     LogicalType &operator=(LogicalType &&) = default;
 
-    static LogicalType simple(sj::ScalarDataType dtype, bool is_unsigned = false) {
-        return LogicalType{dtype, is_unsigned, SemanticKind::Plain};
-    }
+    // Can make this implicit but whatever
+    explicit LogicalType(sj::ScalarDataType d) : dtype(d) {}
+    LogicalType(sj::ScalarDataType d, bool u) : dtype(d), is_unsigned(u) {}
+    LogicalType(sj::ScalarDataType d, bool u, SemanticKind s, TimestampUnit un, TimestampTimezone t)
+        : dtype(d), is_unsigned(u), semantic(s), unit(un), timezone(t) {}
 
     bool is_int() const {
         return dtype == sj::ScalarDataType::I8 || dtype == sj::ScalarDataType::I16 ||

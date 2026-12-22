@@ -102,7 +102,7 @@ public:
     constexpr ErrorKind kind() const noexcept { return info_.kind; }
     constexpr ErrorSubKind subkind() const noexcept { return info_.subkind; }
     constexpr ErrorSubKind vectorization_failure() const noexcept { return info_.subkind; }
-    std::string verbose() const noexcept { return info_.verbose(); }
+    std::string verbose() const { return info_.verbose(); }
 
     const char *what() const noexcept override { return info_.message.c_str(); }
 

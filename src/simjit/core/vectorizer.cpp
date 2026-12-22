@@ -497,7 +497,8 @@ struct AlgebraicVectorizer {
         return node;
     }
 
-    bool fail_graph_assignment(ErrorSubKind kind, std::string message, bool internal = false) noexcept {
+    bool fail_graph_assignment(ErrorSubKind kind, std::string message, bool internal = false) {
+        // FIXME: Why do we store error string in two places?
         assignment.error = message;
         graph_failure = VectorizationFailure{kind, std::move(message), internal};
         return false;
