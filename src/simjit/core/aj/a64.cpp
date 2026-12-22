@@ -1980,59 +1980,52 @@ struct CompileState {
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
         ScalarDataType sdtype = step->dtype.as_scalar();
-        if (data.what->is(StepKind::Const) || sdtype == ScalarDataType::I8) {
-            bool uniform = true;
-            if (data.what->is(StepKind::Const)) {
-                uint64_t bits = data.what->step_data<StepKind::Const>().as_unsigned();
-                uint8_t byte = static_cast<uint8_t>(bits);
-                for (size_t i = 1; i < scalar_dtype_size(sdtype); ++i) {
-                    if (static_cast<uint8_t>((bits >> (8 * i)) & 0xFF) != byte) {
-                        uniform = false;
-                        break;
-                    }
+
+        bool uniform = step->dtype == ScalarDataType::I8;
+        if (data.what->is(StepKind::Const) && step->dtype != ScalarDataType::I8) {
+            // Determine if constant is uniform for multibyte types
+            uniform = true;
+            uint64_t bits = data.what->step_data<StepKind::Const>().as_unsigned();
+            uint8_t byte = static_cast<uint8_t>(bits);
+            for (size_t i = 1; i < scalar_dtype_size(sdtype); ++i) {
+                if (static_cast<uint8_t>((bits >> (8 * i)) & 0xFF) != byte) {
+                    uniform = false;
+                    break;
                 }
             }
-            RuntimeSymbol symbol = RuntimeSymbol::Memset;
-            if (!uniform) {
-                switch (scalar_dtype_size(sdtype)) {
-                case 2: symbol = RuntimeSymbol::MemsetPattern2; break;
-                case 4: symbol = RuntimeSymbol::MemsetPattern4; break;
-                case 8: symbol = RuntimeSymbol::MemsetPattern8; break;
-                default: SIMJIT_UNREACHABLE();
-                }
+        }
+        RuntimeSymbol symbol = RuntimeSymbol::Memset;
+        if (!uniform) {
+            switch (scalar_dtype_size(sdtype)) {
+            case 2: symbol = RuntimeSymbol::MemsetPattern2; break;
+            case 4: symbol = RuntimeSymbol::MemsetPattern4; break;
+            case 8: symbol = RuntimeSymbol::MemsetPattern8; break;
+            default: SIMJIT_UNREACHABLE();
             }
-            AnyR val = subexpr(data.what);
-            GpR val_gp = cc.new_gp64();
-            if (is_float_dtype(sdtype)) {
-                if (sdtype == ScalarDataType::F32) {
-                    cc.umov(val_gp.r32(), val.as<VecR>().s(0));
-                } else {
-                    cc.umov(val_gp, val.as<VecR>().d(0));
-                }
-            } else {
-                val_gp = val.as<GpR>();
-            }
-            GpR len = cc.new_gp64();
-            cc.lsl(len, row_count, scalar_dtype_size_log2(sdtype));
-            GpR target = call_target(symbol);
-            aj::InvokeNode *invoke = nullptr;
-            cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uintptr_t, uint64_t, uint64_t>());
-            invoke->set_arg(0, info.gp);
-            invoke->set_arg(1, val_gp);
-            invoke->set_arg(2, len);
-            return {};
         }
         AnyR val = subexpr(data.what);
-        GpR i = cc.new_gp64();
-        cc.mov(i, row_count);
-        aj::Label loop = cc.new_label();
-        aj::Label done = cc.new_label();
-        cc.bind(loop);
-        cc.cbz(i, done);
-        cc.sub(i, i, 1);
-        store(cc, val, mem_offset(info.gp, i, sdtype), sdtype);
-        cc.b(loop);
-        cc.bind(done);
+        GpR val_gp;
+        if (is_float_dtype(sdtype)) {
+            val_gp = cc.new_gp64();
+            if (sdtype == ScalarDataType::F32) {
+                cc.umov(val_gp.r32(), val.as<VecR>().s(0));
+            } else {
+                cc.umov(val_gp, val.as<VecR>().d(0));
+            }
+        } else {
+            val_gp = val.as<GpR>();
+        }
+        GpR len = row_count;
+        if (sdtype != ScalarDataType::I8) {
+            len = cc.new_gp64();
+            cc.lsl(len, row_count, scalar_dtype_size_log2(sdtype));
+        }
+        GpR target = call_target(symbol);
+        aj::InvokeNode *invoke = nullptr;
+        cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uintptr_t, uint64_t, uint64_t>());
+        invoke->set_arg(0, info.gp);
+        invoke->set_arg(1, val_gp);
+        invoke->set_arg(2, len);
         return {};
     }
 
@@ -2050,15 +2043,20 @@ struct CompileState {
     }
 
     AnyR scalar_store_copy(const Step *step, SuggestedReg *) {
+        ScalarDataType sdtype = step->dtype.as_scalar();
         auto &data = step->step_data<StepKind::StoreCopy>();
         const ArgInfo &src = args[data.src];
         const ArgInfo &dst = args[data.dst];
         bool bitmask = step->dtype == ScalarDataType::I1;
-        GpR len = cc.new_gp64();
+        GpR len;
         if (bitmask) {
+            len = cc.new_gp64();
             cc.lsr(len, row_count, 3);
+        } else if (sdtype != ScalarDataType::I8 && sdtype != ScalarDataType::I1) {
+            len = cc.new_gp64();
+            cc.lsl(len, row_count, scalar_dtype_size_log2(sdtype));
         } else {
-            cc.lsl(len, row_count, scalar_dtype_size_log2(step->dtype.as_scalar()));
+            len = row_count;
         }
         GpR target = call_target(RuntimeSymbol::Memcpy);
         aj::InvokeNode *invoke = nullptr;
@@ -2069,22 +2067,22 @@ struct CompileState {
         if (bitmask) {
             GpR tail = cc.new_gp64();
             cc.and_(tail, row_count, 7);
-            GpR mask = cc.new_gp64();
+            GpR mask = cc.new_gp32();
             cc.mov(mask, 1);
-            cc.lsl(mask, mask, tail);
+            cc.lsl(mask, mask, tail.w());
             cc.sub(mask, mask, 1);
             GpR src_addr = cc.new_gp64();
             cc.add(src_addr, src.gp, len);
             GpR dst_addr = cc.new_gp64();
             cc.add(dst_addr, dst.gp, len);
             GpR old = cc.new_gp32();
-            cc.ldrb(old.w(), aja64::ptr(dst_addr));
+            cc.ldrb(old, aja64::ptr(dst_addr));
             GpR src_byte = cc.new_gp32();
-            cc.ldrb(src_byte.w(), aja64::ptr(src_addr));
-            cc.and_(src_byte.w(), src_byte.w(), mask.w());
-            cc.bic(old.w(), old.w(), mask.w());
-            cc.orr(old.w(), old.w(), src_byte.w());
-            cc.strb(old.w(), aja64::ptr(dst_addr));
+            cc.ldrb(src_byte, aja64::ptr(src_addr));
+            cc.and_(src_byte, src_byte, mask);
+            cc.bic(old, old, mask);
+            cc.orr(old, old, src_byte);
+            cc.strb(old, aja64::ptr(dst_addr));
         }
         return {};
     }

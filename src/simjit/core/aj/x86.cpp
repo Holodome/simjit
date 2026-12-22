@@ -2619,17 +2619,19 @@ struct CompileState {
         if (step->dtype == ScalarDataType::I1) { SIMJIT_MUSTTAIL return scalar_store_all_bitmask(step); }
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
-        GpR val = cc.new_gp64();
+        GpR val;
         ScalarDataType sdtype = step->dtype.as_scalar();
         if (is_float_dtype(sdtype)) {
-            VecR fval = subexpr(data.what).as<VecR>();
+            VecR fval = vec_subexpr(data.what);
             if (sdtype == ScalarDataType::F32) {
-                cc.vmovd(val.r32(), fval);
+                val = cc.new_gp32();
+                cc.vmovd(val, fval);
             } else {
+                val = cc.new_gp64();
                 cc.vmovq(val, fval);
             }
         } else {
-            val = subexpr(data.what).as<GpR>();
+            val = int_subexpr(data.what);
         }
         GpR dst = cc.new_gp64();
         cc.mov(dst, info.gp);
@@ -2637,10 +2639,10 @@ struct CompileState {
         cc.mov(count, row_count.r64());
         cc.rep(count);
         switch (scalar_dtype_size(step->dtype.as_scalar())) {
-        case 1: cc.stos(ax86::ptr(dst), val.r8()); break;
-        case 2: cc.stos(ax86::word_ptr(dst), val.r16()); break;
-        case 4: cc.stos(ax86::dword_ptr(dst), val.r32()); break;
-        case 8: cc.stos(ax86::qword_ptr(dst), val.r64()); break;
+        case 1: cc.stos(ax86::ptr(dst), val); break;
+        case 2: cc.stos(ax86::word_ptr(dst), val); break;
+        case 4: cc.stos(ax86::dword_ptr(dst), val); break;
+        case 8: cc.stos(ax86::qword_ptr(dst), val); break;
         default: SIMJIT_UNREACHABLE();
         }
         return {};
@@ -2649,12 +2651,12 @@ struct CompileState {
     AnyR scalar_store_all_bitmask(const Step *step) {
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
-        GpR raw = subexpr(data.what).as<GpR>();
-        cc.neg(raw.r8());
+        GpR raw = int_subexpr(data.what);
+        cc.neg(raw);
         GpR pred = cc.new_gp64();
-        cc.movzx(pred, raw.r8());
+        cc.movzx(pred, raw);
         GpR tail = cc.new_gp64();
-        cc.mov(tail, row_count.r64());
+        cc.mov(tail, row_count);
         cc.and_(tail, 7);
         GpR mask = cc.new_gp64();
         cc.mov(mask, -1);
@@ -2666,10 +2668,9 @@ struct CompileState {
         GpR dst = cc.new_gp64();
         cc.mov(dst, info.gp);
         GpR count = cc.new_gp64();
-        cc.mov(count, row_count.r64());
+        cc.mov(count, row_count);
         cc.shr(count, 3);
-        cc.rep(count);
-        cc.stos(ax86::ptr(dst), raw.r8());
+        cc.rep(count).stos(ax86::ptr(dst), raw);
         ax86::Mem mem(dst, 0, 1);
         cc.and_(mem, t.r8());
         cc.or_(mem, pred.r8());
