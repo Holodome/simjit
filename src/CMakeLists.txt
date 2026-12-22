@@ -453,6 +453,7 @@ endif()
 
 if(SIMJIT_ENABLE_ASMJIT)
   list(APPEND simjit_sources
+    "${SIMJIT_SOURCE_ROOT}/src/simjit/core/runtime.cpp"
     "${SIMJIT_SOURCE_ROOT}/src/simjit/asmjit.cpp"
     "${SIMJIT_SOURCE_ROOT}/src/simjit/jit.cpp"
     "${SIMJIT_SOURCE_ROOT}/src/simjit/tsjit.cpp")
