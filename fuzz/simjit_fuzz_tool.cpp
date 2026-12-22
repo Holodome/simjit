@@ -706,7 +706,9 @@ static std::string minimize_item(std::string_view input, const ParseResult &conf
         actual_roots.insert(parse_named_ref(root, "step"));
     }
     if (li_roots) {
-        for (auto root : li_roots.iter()) { li_root_order.push_back(parse_named_ref(root, "step")); }
+        for (auto root : li_roots.iter()) {
+            li_root_order.push_back(parse_named_ref(root, "step"));
+        }
     }
 
     for (int root : config.roots) {

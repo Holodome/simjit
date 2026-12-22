@@ -18,7 +18,6 @@
 #include <gandiva/tree_expr_builder.h>
 
 #include <algorithm>
-#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -138,8 +137,8 @@ template <typename T> T unwrap(arrow::Result<T> result) {
     return std::move(result).ValueOrDie();
 }
 
-arrow::Datum call_arrow(std::string_view name, std::vector<arrow::Datum> args) {
-    return unwrap(arrow::compute::CallFunction(std::string(name), std::move(args)));
+arrow::Datum call_arrow(std::string_view name, const std::vector<arrow::Datum> &args) {
+    return unwrap(arrow::compute::CallFunction(std::string(name), args));
 }
 
 template <typename Builder, typename ValueFn> std::shared_ptr<arrow::Array> make_array(int64_t rows, ValueFn value) {
@@ -392,13 +391,13 @@ arrow::Datum qs(int64_t value) {
 arrow::Datum is(int32_t value) {
     return arrow::Datum(value);
 }
-arrow::Datum amin(arrow::Datum a, arrow::Datum b) {
+arrow::Datum amin(const arrow::Datum &a, const arrow::Datum &b) {
     return call_arrow("if_else", {call_arrow("less", {a, b}), a, b});
 }
-arrow::Datum amax(arrow::Datum a, arrow::Datum b) {
+arrow::Datum amax(const arrow::Datum &a, const arrow::Datum &b) {
     return call_arrow("if_else", {call_arrow("greater", {a, b}), a, b});
 }
-arrow::Datum aabs(arrow::Datum a) {
+arrow::Datum aabs(const arrow::Datum &a) {
     return call_arrow("if_else", {call_arrow("less", {a, qs(0)}), call_arrow("subtract", {qs(0), a}), a});
 }
 
@@ -412,7 +411,7 @@ std::pair<arrow::Datum, arrow::Datum> arrow_pricing(const Data &d) {
             call_arrow("divide", {call_arrow("multiply", {revenue, call_arrow("add", {qs(10000), tax})}), qs(10000)})};
 }
 
-arrow::Datum arrow_predicate(const Data &d, arrow::Datum margin) {
+arrow::Datum arrow_predicate(const Data &d, const arrow::Datum &margin) {
     std::vector<arrow::Datum> terms = {call_arrow("greater_equal", {idatum(d, Shipdate), is(19940101)}),
                                        call_arrow("less_equal", {idatum(d, Shipdate), is(19940501)}),
                                        call_arrow("greater_equal", {idatum(d, Discount), is(500)}),
@@ -426,7 +425,7 @@ arrow::Datum arrow_predicate(const Data &d, arrow::Datum margin) {
 }
 
 int64_t arrow_scalar_i64(const arrow::Datum &datum) {
-    auto scalar = datum.scalar();
+    auto &scalar = datum.scalar();
     switch (scalar->type->id()) {
     case arrow::Type::INT32: return std::static_pointer_cast<arrow::Int32Scalar>(scalar)->value;
     case arrow::Type::INT64: return std::static_pointer_cast<arrow::Int64Scalar>(scalar)->value;
@@ -517,7 +516,7 @@ Prepared prepare_arrow(const std::shared_ptr<Data> &data, Workload workload) {
                            qs(10000)});
             auto line = call_arrow(
                 "divide", {call_arrow("multiply", {net, call_arrow("add", {qs(10000), i64(TaxBp)})}), qs(10000)});
-            auto sum_if = [&](arrow::Datum pred) {
+            auto sum_if = [&](const arrow::Datum &pred) {
                 return unwrap(arrow::compute::Sum(call_arrow("filter", {line, pred})));
             };
             auto minmax = arrow_minmax(line);
@@ -543,8 +542,8 @@ Prepared prepare_arrow(const std::shared_ptr<Data> &data, Workload workload) {
             expected, is_selection(workload) ? int64_t(expected.indices.size()) : data->rows};
 }
 
-gandiva::NodePtr gcall(const char *name, gandiva::NodeVector args, std::shared_ptr<arrow::DataType> type) {
-    return gandiva::TreeExprBuilder::MakeFunction(name, std::move(args), std::move(type));
+gandiva::NodePtr gcall(const char *name, const gandiva::NodeVector &args, std::shared_ptr<arrow::DataType> type) {
+    return gandiva::TreeExprBuilder::MakeFunction(name, args, std::move(type));
 }
 gandiva::NodePtr gq(std::string_view name) {
     return gandiva::TreeExprBuilder::MakeField(arrow::field(std::string(name), arrow::int64(), false));
@@ -558,25 +557,25 @@ gandiva::NodePtr gql(int64_t value) {
 gandiva::NodePtr gil(int32_t value) {
     return gandiva::TreeExprBuilder::MakeLiteral(value);
 }
-gandiva::NodePtr ga(gandiva::NodePtr a, gandiva::NodePtr b) {
+gandiva::NodePtr ga(const gandiva::NodePtr &a, const gandiva::NodePtr &b) {
     return gcall("add", {a, b}, arrow::int64());
 }
-gandiva::NodePtr gs(gandiva::NodePtr a, gandiva::NodePtr b) {
+gandiva::NodePtr gs(const gandiva::NodePtr &a, const gandiva::NodePtr &b) {
     return gcall("subtract", {a, b}, arrow::int64());
 }
-gandiva::NodePtr gm(gandiva::NodePtr a, gandiva::NodePtr b) {
+gandiva::NodePtr gm(const gandiva::NodePtr &a, const gandiva::NodePtr &b) {
     return gcall("multiply", {a, b}, arrow::int64());
 }
-gandiva::NodePtr gd(gandiva::NodePtr a, gandiva::NodePtr b) {
+gandiva::NodePtr gd(const gandiva::NodePtr &a, const gandiva::NodePtr &b) {
     return gcall("divide", {a, b}, arrow::int64());
 }
-gandiva::NodePtr gmin(gandiva::NodePtr a, gandiva::NodePtr b) {
+gandiva::NodePtr gmin(const gandiva::NodePtr &a, const gandiva::NodePtr &b) {
     return gandiva::TreeExprBuilder::MakeIf(gcall("less_than", {a, b}, arrow::boolean()), a, b, arrow::int64());
 }
-gandiva::NodePtr gmax(gandiva::NodePtr a, gandiva::NodePtr b) {
+gandiva::NodePtr gmax(const gandiva::NodePtr &a, const gandiva::NodePtr &b) {
     return gandiva::TreeExprBuilder::MakeIf(gcall("greater_than", {a, b}, arrow::boolean()), a, b, arrow::int64());
 }
-gandiva::NodePtr gabs(gandiva::NodePtr a) {
+gandiva::NodePtr gabs(const gandiva::NodePtr &a) {
     return gandiva::TreeExprBuilder::MakeIf(gcall("less_than", {a, gql(0)}, arrow::boolean()), gs(gql(0), a), a,
                                             arrow::int64());
 }
@@ -675,7 +674,7 @@ Prepared prepare_gandiva(const std::shared_ptr<Data> &data, Workload workload,
     return {run, result, release, expected, is_selection(workload) ? int64_t(expected.indices.size()) : data->rows};
 }
 
-simjit::hir::Function *build_simjit_hir(simjit::Context &context, Workload workload) {
+simjit::hir::Function *build_simjit_hir(simjit::CompilationContext &context, Workload workload) {
     simjit::FunctionBuilder b{context};
     if (workload == Workload::PricingProjection) {
         auto price = b.input_arg(I64), discount = b.signed_cast(b.input_arg(I32), I64),
@@ -773,8 +772,8 @@ Prepared prepare_simjit(const std::shared_ptr<Data> &d, Workload w, simjit::jit:
                         simjit::hir::Function *hir = nullptr, std::shared_ptr<simjit::MemoryArena> arena = nullptr,
                         std::shared_ptr<simjit::AsmjitSession> session = nullptr, void *compiled = nullptr) {
     if (!arena) arena = std::make_shared<simjit::MemoryArena>();
-    auto context = std::make_shared<simjit::Context>(*arena, "external", simjit::CodeTransformations::Default,
-                                                     simjit::Arch::Native);
+    auto context = std::make_shared<simjit::CompilationContext>(
+        *arena, "external", simjit::CodeTransformations::Default, simjit::Arch::Native);
     if (!hir) hir = build_simjit_hir(*context, w);
     if (!session) session = std::make_shared<simjit::AsmjitSession>(simjit::Arch::Native);
     if (!compiled) compiled = simjit::compile_asmjit_from_hir(hir, *session, policy);
@@ -949,8 +948,8 @@ double compile_sample(Backend backend, Workload workload, int64_t rows, uint64_t
         return std::chrono::duration<double, std::micro>(end - begin).count();
     }
     auto arena = std::make_shared<simjit::MemoryArena>();
-    auto context = std::make_shared<simjit::Context>(*arena, "external", simjit::CodeTransformations::Default,
-                                                     simjit::Arch::Native);
+    auto context = std::make_shared<simjit::CompilationContext>(
+        *arena, "external", simjit::CodeTransformations::Default, simjit::Arch::Native);
     auto *hir = build_simjit_hir(*context, workload);
     auto session = std::make_shared<simjit::AsmjitSession>(simjit::Arch::Native);
     auto policy =
@@ -996,8 +995,8 @@ int verify_x86_vectorization() {
     int cases = 0;
     for (Workload workload : Workloads) {
         simjit::MemoryArena arena;
-        simjit::Context context(arena, "external-x86-check", simjit::CodeTransformations::Default,
-                                simjit::Arch::Amd64_AVX512);
+        simjit::CompilationContext context(arena, "external-x86-check", simjit::CodeTransformations::Default,
+                                           simjit::Arch::Amd64_AVX512);
         auto *hir = build_simjit_hir(context, workload);
         auto *mir = simjit::lower_vectorized(hir);
         simjit::AsmjitSession session(simjit::Arch::Amd64_AVX512);

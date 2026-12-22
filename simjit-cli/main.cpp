@@ -138,9 +138,9 @@ static std::string escape_json(std::string_view src) {
     return result;
 }
 
-static const std::string base64_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                                        "abcdefghijklmnopqrstuvwxyz"
-                                        "0123456789+/";
+static const char *base64_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                  "abcdefghijklmnopqrstuvwxyz"
+                                  "0123456789+/";
 
 static std::string base64_encode(const uint8_t *buf, size_t buf_len) {
     std::string ret;
@@ -229,15 +229,16 @@ static std::string make_code_obj(std::string_view name, std::string_view code, s
     result += name;
     result += "\",\"code\":\"";
     result += code;
-    result += "\"";
+    result += '\"';
     if (!symbols.empty()) {
         result += ",\"symbols\":";
         result += symbols;
     }
-    result += "}";
+    result += '}';
     return result;
 }
 
+#if SIMJIT_ASMJIT_BACKEND
 static std::string make_symbols_json(const std::vector<simjit::RuntimeSymbolEntry> &symbols) {
     if (symbols.empty()) { return {}; }
     std::string result = "[";
@@ -247,11 +248,12 @@ static std::string make_symbols_json(const std::vector<simjit::RuntimeSymbolEntr
         result += simjit::runtime_symbol_name(symbols[i].symbol);
         result += "\",\"offset\":";
         result += std::to_string(symbols[i].offset);
-        result += "}";
+        result += '}';
     }
-    result += "]";
+    result += ']';
     return result;
 }
+#endif
 
 static bool wants_any_backend_output() {
     return cli_opts.output_cpp || cli_opts.output_llvm || cli_opts.output_asmjit;

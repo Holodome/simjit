@@ -278,3 +278,4 @@ clang-format:
 	find "$(ROOT)/explorer" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
 	find "$(ROOT)/python" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
 	find "$(ROOT)/benchmarks" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
+	find "$(ROOT)/fuzz" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;

@@ -19,11 +19,11 @@ unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
 }
 
 extern "C" void memset_i1(uint8_t *dst, uint32_t value, uint64_t rows) {
-    uint8_t fill = value ? 0xFF : 0x00;
+    uint32_t fill = value ? 0xFF : 0x00;
     size_t full = size_t(rows / 8);
-    __builtin_memset(dst, fill, full);
-    uint8_t mask = uint8_t((1u << (rows % 8)) - 1u);
-    dst[full] = uint8_t((dst[full] & uint8_t(fill | ~mask)) | uint8_t(fill & mask));
+    __builtin_memset(dst, int(fill), full);
+    uint32_t mask = uint32_t((1u << (rows % 8)) - 1u);
+    dst[full] = uint8_t((dst[full] & (fill | ~mask)) | (fill & mask));
 }
 
 #if defined(__APPLE__)

@@ -683,6 +683,7 @@ std::optional<std::string> CppEmitterBase::inline_scalar_leaf_expr(const Step *s
                           data.addr.arg, data.addr.offset, scalar_dtype_size(arg.dtype), data.lane * half_size);
         }
         SIMJIT_MATCH (StepKind::LoadSplat) {
+            // FIXME: Only int128 requires type cast. Other types can be written directly.
             return format("*(const %s *)((const char *)arg%zu + %zu)", cpp_dtype(step->dtype), data.addr.arg,
                           data.byte_offset);
         }
@@ -812,7 +813,7 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
             size_t size = scalar_dtype_size(step->dtype.as_scalar());
             std::string offset_str =
                 data.addr.offset != 0 ? format(" + %zu * %zu", data.addr.offset / (size * 8), size) : "";
-            return format("%s %s; memcpy(&%s, (char *)arg%zu + i * %zu%s, %zu)", cpp_dtype(step->dtype),
+            return format("%s %s; __builtin_memcpy(&%s, (char *)arg%zu + i * %zu%s, %zu)", cpp_dtype(step->dtype),
                           show_scalar_operand(step), show_scalar_operand(step), data.addr.arg, size, offset_str.c_str(),
                           size);
         }
@@ -829,6 +830,7 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                 return cpp_var_decl(step) +
                        format("*(const uint8_t *)((const char *)arg%zu + %zu) & 1", data.addr.arg, data.byte_offset);
             }
+            // FIXME: Only int128 requires type cast. Other types can be written directly.
             return cpp_var_decl(step) + format("*(const %s *)((const char *)arg%zu + %zu)", cpp_dtype(step->dtype),
                                                data.addr.arg, data.byte_offset);
         }
@@ -854,8 +856,8 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
             }
             size_t size = scalar_dtype_size(step->dtype.as_scalar());
             std::string offset_str = data.addr.offset != 0 ? format(" + %zu", data.addr.offset) : "";
-            return format("memcpy((char *)arg%zu + i * %zu%s, &%s, %zu)", data.addr.arg, size, offset_str.c_str(),
-                          show_scalar_operand(data.what), size);
+            return format("__builtin_memcpy((char *)arg%zu + i * %zu%s, &%s, %zu)", data.addr.arg, size,
+                          offset_str.c_str(), show_scalar_operand(data.what), size);
         }
         SIMJIT_MATCH (StepKind::StoreInterleave) {
             const ArgumentDecl &arg = func->args[data.dst.arg];
@@ -1077,22 +1079,23 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
         }
         SIMJIT_MATCH (StepKind::Store1) {
             std::string arg = store1_arg_expr(data.arg);
+            // FIXME: Only int128 requires type cast. Other types can be written directly.
             return format("*(%s *)((char *)arg%zu + %zu) = %s", cpp_dtype(step->dtype), data.dst, data.byte_offset,
                           arg.c_str());
         }
         SIMJIT_MATCH (StepKind::StoreBroadcast) {
             if (step->dtype == ScalarDataType::I1) { return store_broadcast_bitmask(step); }
-            return format("for (size_t i = 0; i < nelems; ++i) {\n"
-                          "    ((%s *)arg%zu)[i] = %s;\n"
+            return format("for (size_t j = 0; j < nelems; ++j) {\n"
+                          "    arg%zu[j] = %s;\n"
                           "}\n",
-                          cpp_dtype(step->dtype.as_scalar()), data.dst, show_scalar_operand(data.what));
+                          data.dst, show_scalar_operand(data.what));
         }
 
         SIMJIT_MATCH (StepKind::StoreCopy) {
             bool bitmask = step->dtype == ScalarDataType::I1;
             if (bitmask) {
                 return format(
-                    "memcpy((void *)arg%zu, (const void *)arg%zu, nelems / 8);\n"
+                    "__builtin_memcpy(arg%zu, arg%zu, nelems / 8);\n"
                     "{\n"
                     "    uint8_t store_copy_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
                     "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(~store_copy_mask)) |\n"
@@ -1100,7 +1103,7 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                     "}\n",
                     data.dst, data.src, data.dst, data.dst, data.src);
             }
-            return format("memcpy((void *)arg%zu, (const void *)arg%zu, nelems * %zu)", data.dst, data.src,
+            return format("__builtin_memcpy(arg%zu, arg%zu, nelems * %zu)", data.dst, data.src,
                           scalar_dtype_size(step->dtype.as_scalar()));
         }
         SIMJIT_MATCH (StepKind::PredicateNot) { return cpp_var_decl(step) + format("!%s", show_scalar_operand(data)); }

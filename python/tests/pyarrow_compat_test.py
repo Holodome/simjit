@@ -1,6 +1,6 @@
 # This file is part of Simjit project <https://simjit.org>
 #
-# See LICENSE for license information
+# See LICENSE for license and copyright information
 # SPDX-License-Identifier: Zlib
 
 """Randomized compatibility suite for Arrow Decimal128 scale-0 <-> signed i128.

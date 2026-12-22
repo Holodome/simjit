@@ -267,7 +267,7 @@ static void fail_compilation(const CompileRef &ref, std::string message) {
     if (!ref.item->result.failed) {
         ref.item->result.failed = true;
         ref.item->result.message =
-            std::format("{} {}: {}", backend_name(ref.item->implementations[ref.implementation_index].backend),
+            std::format("{}-{}: {}", backend_name(ref.item->implementations[ref.implementation_index].backend),
                         ref.item->implementations[ref.implementation_index].bundle_name, message);
     }
 }

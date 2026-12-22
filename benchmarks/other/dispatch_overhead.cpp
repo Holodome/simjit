@@ -1,3 +1,8 @@
+// This file is part of Simjit project <https://simjit.org>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: Zlib
+
 // Dispatch cost comparison of JIT'ed functions:
 //
 //   - RawPointer / FunctionHolder: jit.h's returned handle; the floor every cache shape is measured against.
