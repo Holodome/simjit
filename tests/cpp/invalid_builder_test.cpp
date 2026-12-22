@@ -96,7 +96,7 @@ static void add_exception_metadata_tests(std::vector<Test> &tests) {
             CompilationContext ctx{arena};
             ctx.arch = Arch::Amd64_AVX512;
             FunctionBuilder local{ctx};
-            Value x = local.input_arg(I32);
+            Value x = local.add(local.input_arg(I32), local.i32(1));
             for (size_t i = 0; i < 17; ++i) {
                 local.store(x, local.arg(I32));
             }

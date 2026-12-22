@@ -18,7 +18,7 @@ __int128 __modti3(__int128, __int128);
 unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
 }
 
-extern "C" void memset_i1(uint8_t *dst, uint64_t value, uint64_t rows) {
+extern "C" void memset_i1(uint8_t *dst, uint32_t value, uint64_t rows) {
     uint8_t fill = value ? 0xFF : 0x00;
     size_t full = size_t(rows / 8);
     __builtin_memset(dst, fill, full);

@@ -781,9 +781,9 @@ std::string CppEmitterBase::store1_arg_expr(const Step *step) {
 std::string CppEmitterBase::store_all_bitmask(const Step *step) {
     auto &data = step->step_data<StepKind::StoreAll>();
     return format(
-        "uint8_t store_all_fill = uint8_t(0u - static_cast<uint8_t>(%s));\n"
-        "memset((void *)arg%zu, store_all_fill, nelems / 8);\n"
         "{\n"
+        "    uint8_t store_all_fill = uint8_t(0u - static_cast<uint8_t>(%s));\n"
+        "    __builtin_memset((void *)arg%zu, store_all_fill, nelems / 8);\n"
         "    uint8_t store_all_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
         "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(store_all_fill | ~store_all_mask)) |\n"
         "                                 uint8_t(store_all_fill & store_all_mask));\n"

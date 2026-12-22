@@ -4234,7 +4234,18 @@ struct MirConstructState {
                 epilogue_roots.push_back(sm.store_copy({load.idx, data.dst}, dt));
                 continue;
             }
-            Step *value = _lower_hir_non_root(data.what, step_map);
+            Step *value;
+            if (data.what->is(hir::StepKind::Const)) {
+                // Lower const by hand.
+                // Otherwise it can get deduped into remainder step, which does not make sense.
+                // This might break in future again - we need to call lowering more carefully not to do CSE here.
+                auto x = data.what->step_data<hir::StepKind::Const>();
+                auto stdt = dt == ScalarDataType::I1 ? ScalarDataType::I8 : dt;
+                x = x.retag(stdt);
+                value = sm.con(x, stdt);
+            } else {
+                value = _lower_hir_non_root(data.what, step_map);
+            }
             if (data.all_rows) {
                 epilogue_roots.push_back(sm.store_all({value, data.dst}, dt));
                 continue;

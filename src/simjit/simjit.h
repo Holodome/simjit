@@ -452,11 +452,13 @@ enum class CodeTransformations : uint32_t {
     // Use the approximate leading-zero-sum vectorized multiplication overflow check. Without this, vector checked mul
     // computes wider products and the overflow flag is exact.
     FastMulOverflow = 0x20000,
+    // Replace per-row stores of loop-invariant values with broadcast StoreLI roots (fill or copy).
+    StoreLiRewrite = 0x40000,
 
     Default = MuldqInst | MulConstPeephole | LogicalPeephole | BetweenPeephole | Unroll | AccSplit | MaskCombine |
         TernarylogicInst | FmaInst | CastPeephole | ProactiveUnroll | CastDecomposition | BinaryIdentityPeephole |
-        ConstantConditionPeephole | I128Rewrite |
-        SumAutoSext
+        ConstantConditionPeephole | I128Rewrite | SumAutoSext |
+        StoreLiRewrite
 #if SIMJIT_USE_LIBDIVIDE
         // Actually we can just set it always, but I want to make it clear that libdivide is required.
         | ConstDiv

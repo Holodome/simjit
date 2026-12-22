@@ -87,7 +87,7 @@ static void api_rt_build_scaled_sum_i64(FunctionBuilder &b) {
 static void api_rt_build_many_outputs(FunctionBuilder &b) {
     Value src = b.input_arg(I32);
     for (size_t i = 0; i < BuildLimits{}.max_vector_roots + 1; ++i) {
-        b.output_arg(src);
+        b.output_arg(b.add(src, b.i32(1)));
     }
 }
 
@@ -781,7 +781,7 @@ static void api_rt_operator_overloads() {
     builder.store(a >> 2, builder.arg(I32));
     builder.store(1 << a, builder.arg(I32));
     hir::Function *fn = builder.build();
-    require_api_rt(fn->step_roots.size() == 11, "operator-built expression roots");
+    require_api_rt(fn->step_roots.size() == 10 && fn->li_roots.size() == 1, "operator-built expression roots");
 
     {
         MemoryArena error_arena{};
@@ -828,7 +828,8 @@ static void api_rt_strict_empty() {
         b.cond_store(b.add(x, x), b.false_(), dst1);
         b.store(x, dst2);
         hir::Function *fn = b.build();
-        require_api_rt(fn->step_roots.size() == 1, "constant false condition store drops regardless of creation order");
+        require_api_rt(fn->step_roots.empty() && fn->li_roots.size() == 1,
+                       "constant false condition store drops regardless of creation order");
     }
     {
         MemoryArena arena{};
@@ -841,7 +842,9 @@ static void api_rt_strict_empty() {
         b.store(x, dst1);
         b.cond_store(b.add_checked(x, b.i32(1)), b.false_(), dst2);
         hir::Function *fn = b.build();
-        require_api_rt(fn->step_roots.size() == 2, "checked values are not dropped");
+        require_api_rt(fn->step_roots.size() == 1 && fn->step_roots[0]->is(hir::StepKind::Store) &&
+                           fn->step_roots[0]->step_data<hir::StepKind::Store>().cond != nullptr,
+                       "checked values are not dropped");
     }
     {
         MemoryArena arena{};
@@ -878,7 +881,8 @@ static void api_rt_strict_empty() {
         b.store(x, dst1);
         b.cond_store(b.add(x, x), b.false_(), dst2);
         hir::Function *fn = b.build();
-        require_api_rt(fn->step_roots.size() == 1, "strict_empty keeps dropping when a real root remains");
+        require_api_rt(fn->step_roots.empty() && fn->li_roots.size() == 1,
+                       "strict_empty keeps dropping when a real root remains");
     }
 }
 

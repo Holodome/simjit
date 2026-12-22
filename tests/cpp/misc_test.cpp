@@ -108,16 +108,28 @@ static void add_memory_offset_falsification_tests(std::vector<Test> &tests) {
 }
 
 static void add_cross_expression_alias_tests(std::vector<Test> &tests) {
-    add_valid(tests, [](FunctionBuilder &b) {
-        Argument dst = b.arg(I32);
-        b.store(b.input_arg(I32), dst);
-        b.output_arg(b.add(b.load(dst), b.i32(1)));
-    });
-    add_valid(tests, [](FunctionBuilder &b) {
-        Argument dst = b.arg(I1);
-        b.store(b.input_predicate_arg(), dst);
-        b.output_arg(b.select(b.input_predicate_arg(), b.load_predicate(dst), b.false_()));
-    });
+    add_valid(
+        tests,
+        [](FunctionBuilder &b) {
+            Argument dst = b.arg(I32);
+            b.store(b.input_arg(I32), dst);
+            b.output_arg(b.add(b.load(dst), b.i32(1)));
+        },
+        test_meta()
+            .limitation(TestVariant::All)
+            .structured_error(TestVariant::All, ErrorModule::HIR, ErrorKind::InvalidInput,
+                              ErrorSubKind::InvalidArgumentAccess));
+    add_valid(
+        tests,
+        [](FunctionBuilder &b) {
+            Argument dst = b.arg(I1);
+            b.store(b.input_predicate_arg(), dst);
+            b.output_arg(b.select(b.input_predicate_arg(), b.load_predicate(dst), b.false_()));
+        },
+        test_meta()
+            .limitation(TestVariant::All)
+            .structured_error(TestVariant::All, ErrorModule::HIR, ErrorKind::InvalidInput,
+                              ErrorSubKind::InvalidArgumentAccess));
 }
 
 static void add_grouped_table_alias_tests(std::vector<Test> &tests) {
@@ -294,6 +306,11 @@ static void add_store_li_tests(std::vector<Test> &tests) {
         Argument src = b.arg(I1);
         b.store_li(b.load_predicate(src), b.arg(I1), true);
     });
+    add_valid(tests, [](FunctionBuilder &b) { b.store(b.i64(0x1122334455667788), b.arg(I64)); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store(b.i32(7), b.arg(I32)); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store(b.true_(), b.arg(I1)); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store(b.false_(), b.arg(I1)); });
+    add_valid(tests, [](FunctionBuilder &b) { b.store(b.load(b.arg(I32)), b.arg(I32)); });
 }
 
 static void add_empty_function_tests(std::vector<Test> &tests) {

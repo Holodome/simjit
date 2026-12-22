@@ -2095,6 +2095,31 @@ struct I128RewriteState {
     }
 };
 
+static void rewrite_stores_to_store_li(FunctionBuilderImpl *impl) {
+    size_t out = 0;
+    for (Step *root : impl->step_roots) {
+        if (root->kind == StepKind::Store) {
+            const auto &store = root->step_data<StepKind::Store>();
+            if (store.cond == nullptr) {
+                Step *what = store.what;
+                StepKind kind = what->kind;
+                bool supported =
+                    kind == StepKind::Const || kind == StepKind::LoadSplat || kind == StepKind::Load ||
+                    (kind == StepKind::Numeral && what->step_data<StepKind::Numeral>().kind != NumeralKind::Index);
+                if (kind == StepKind::Load && what->step_data<StepKind::Load>().idx == store.addr) {
+                    supported = false;
+                }
+                if (supported && what->dtype != ScalarDataType::I128) {
+                    impl->li_roots.push_back(impl->sm.store_li({what, store.addr, true}, what->dtype));
+                    continue;
+                }
+            }
+        }
+        impl->step_roots[out++] = root;
+    }
+    impl->step_roots.resize(out);
+}
+
 // i128 is a public transfer type. Keep its desugaring here, at the boundary
 // between builder expressions and finalized HIR, so all later stages only see
 // the existing i64 interleaved-pair representation.
@@ -2201,11 +2226,6 @@ void FunctionBuilder::store_li(Value value, Argument dst, bool all_rows) {
     }
     if (kind == StepKind::Load && !all_rows) { invalid_type("StoreLI load value requires broadcast"); }
     if (value.step_->dtype == ScalarDataType::I128) { invalid_type("StoreLI does not support i128"); }
-    if (all_rows) {
-        if (kind != StepKind::Const && kind != StepKind::LoadSplat && kind != StepKind::Load) {
-            invalid_type("StoreLI broadcast requires a constant value, load or load splat");
-        }
-    }
 
     const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
     check_store_dst(func_arg, value.step_, StepKind::StoreLI);
@@ -3231,6 +3251,8 @@ Value FunctionBuilder::permute_i8_bits(Value value, uint8_t a1, uint8_t a2, uint
 
 Function *FunctionBuilder::build() {
     MemoryArena *arena = impl_->ctx->arena;
+
+    if (bool(impl_->ctx->transformations & CodeTransformations::StoreLiRewrite)) { rewrite_stores_to_store_li(impl_); }
 
     if (impl_->step_roots.empty() && impl_->li_roots.empty() && impl_->ctx->strict_empty) {
         simjit_exception(ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::EmptyFunction,

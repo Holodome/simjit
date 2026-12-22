@@ -2039,12 +2039,12 @@ struct CompileState {
     AnyR scalar_store_all_bitmask(const Step *step, SuggestedReg *) {
         auto &data = step->step_data<StepKind::StoreAll>();
         const ArgInfo &info = args[data.dst];
-        AnyR val = subexpr(data.what);
+        GpR val = int_subexpr(data.what);
         GpR target = call_target(RuntimeSymbol::MemsetI1);
         aj::InvokeNode *invoke = nullptr;
-        cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uintptr_t, uint64_t, uint64_t>());
+        cc.invoke(aj::Out(invoke), target, aj::FuncSignature::build<void, uintptr_t, uint32_t, uint64_t>());
         invoke->set_arg(0, info.gp);
-        invoke->set_arg(1, val.as<GpR>());
+        invoke->set_arg(1, val);
         invoke->set_arg(2, row_count);
         return {};
     }
@@ -4644,6 +4644,7 @@ struct CompileState {
         }
     }
 
+    // XXX: This function also collects refcounts. Should rename it.
     void prepare_special_constants(nonstd::span<Step *const> steps, bool collect_special_constants = true) {
         uint64_t need_special_constants = 0;
         auto add_refcount = [&](Step *s) { bump_refcount(refcounts[s->id]); };

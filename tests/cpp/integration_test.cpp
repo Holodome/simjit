@@ -1365,7 +1365,14 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
         Value x = local.load(local.arg(I32));
         local.store(local.add(x, local.i32(0)), local.arg(I32));
 
-        SIMJIT_ASSERT(single_stored_step(local.build()) == x.step_);
+        hir::Function *fn = local.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        hir::Step *root = fn->li_roots[0];
+        SIMJIT_ASSERT(root->is(hir::StepKind::StoreLI));
+        const auto &data = root->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(data.what == x.step_);
+        SIMJIT_ASSERT(data.all_rows);
     });
 
     tests.emplace_back([] {
@@ -1449,7 +1456,12 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
         Predicate cond = local.and_(local.cmp_uge(cond_input, local.i32(0)), local.true_());
         local.store(local.select(cond, chosen, dead), local.arg(I32));
 
-        SIMJIT_ASSERT(single_stored_step(local.build()) == chosen.step_);
+        hir::Function *fn = local.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &data = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(data.what == chosen.step_);
+        SIMJIT_ASSERT(data.all_rows);
     });
 
     tests.emplace_back([] {
@@ -1480,9 +1492,12 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
         Predicate cond = local.cmp_eq(dead_cond_input, dead_cond_input);
         local.cond_store(x, cond, local.arg(I32));
 
-        hir::Step *root = local.build()->step_roots[0];
-        SIMJIT_ASSERT(root->is(hir::StepKind::Store));
-        SIMJIT_ASSERT(root->step_data<hir::StepKind::Store>().cond == nullptr);
+        hir::Function *fn = local.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &data = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(data.what == x.step_);
+        SIMJIT_ASSERT(data.all_rows);
     });
 
     tests.emplace_back([] {
@@ -1542,10 +1557,12 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
         Predicate cond = local.or_(local.cmp_ult(left_input, local.i32(0)), local.cmp_eq(right_input, right_input));
         local.cond_store(local.select(cond, chosen, dead), cond, local.arg(I32));
 
-        hir::Step *root = local.build()->step_roots[0];
-        SIMJIT_ASSERT(root->is(hir::StepKind::Store));
-        SIMJIT_ASSERT(root->step_data<hir::StepKind::Store>().cond == nullptr);
-        SIMJIT_ASSERT(root->step_data<hir::StepKind::Store>().what == chosen.step_);
+        hir::Function *fn = local.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &data = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(data.what == chosen.step_);
+        SIMJIT_ASSERT(data.all_rows);
     });
 }
 
@@ -1681,8 +1698,8 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
         ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll;
         FunctionBuilder local{ctx};
 
-        local.store(local.load(local.arg(F64)), local.arg(F64));
-        local.store(local.load(local.arg(I32)), local.arg(I32));
+        local.store(local.add(local.load(local.arg(F64)), local.f64(1.0)), local.arg(F64));
+        local.store(local.add(local.load(local.arg(I32)), local.i32(1)), local.arg(I32));
 
         auto result = vect::try_hir_to_vect(local.build());
         SIMJIT_ASSERT(result);
@@ -1697,7 +1714,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
         FunctionBuilder local{ctx};
 
         local.store(local.sext(local.input_arg(I8), I32), local.arg(I32));
-        local.store(local.load(local.arg(I16)), local.arg(I16));
+        local.store(local.add(local.load(local.arg(I16)), local.i16(1)), local.arg(I16));
 
         auto result = vect::try_hir_to_vect(local.build());
         SIMJIT_ASSERT(result);
@@ -1724,8 +1741,8 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
             CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll & ~CodeTransformations::Unroll;
         FunctionBuilder local{ctx};
 
-        local.store(local.load(local.arg(F64)), local.arg(F64));
-        local.store(local.load(local.arg(I32)), local.arg(I32));
+        local.store(local.add(local.load(local.arg(F64)), local.f64(1.0)), local.arg(F64));
+        local.store(local.add(local.load(local.arg(I32)), local.i32(1)), local.arg(I32));
 
         auto result = vect::try_hir_to_vect(local.build());
         SIMJIT_ASSERT(!result);
@@ -3242,9 +3259,12 @@ static void interleave_and_i128_shapes() {
         builder.store(raw, raw_dst);
         builder.store_interleave(pair_dst, pair.even, pair.odd);
         hir::Function *fn = builder.build();
-        SIMJIT_ASSERT(fn->step_roots.size() == 2);
-        SIMJIT_ASSERT(fn->step_roots[0]->is(hir::StepKind::Store));
-        SIMJIT_ASSERT(fn->step_roots[1]->is(hir::StepKind::StoreInterleave));
+        SIMJIT_ASSERT(fn->step_roots.size() == 1);
+        SIMJIT_ASSERT(fn->step_roots[0]->is(hir::StepKind::StoreInterleave));
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &copy = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(copy.what == raw.step_);
+        SIMJIT_ASSERT(copy.all_rows);
     }
     {
         MemoryArena arena{};
@@ -3545,14 +3565,101 @@ static void row_count_shapes() {
         Argument dst = b.arg(I64);
         b.store(b.row_count(I64), dst);
         hir::Function *hir = b.build();
+        SIMJIT_ASSERT(hir->step_roots.empty());
+        SIMJIT_ASSERT(hir->li_roots.size() == 1);
+        const auto &li = hir->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows);
+        SIMJIT_ASSERT(li.what->is(hir::StepKind::Numeral));
         mir::Function *mir = mir::hir_to_mir(hir);
-        SIMJIT_ASSERT(mir->prologue_roots.empty());
-        bool in_remainder = false;
-        traverse_steps_postorder_unique(mir->step_id_count, nonstd::span<mir::Step *const>{mir->remainder_roots},
-                                        [&](mir::Step *step) {
-                                            if (step->is(mir::StepKind::RowCount)) { in_remainder = true; }
-                                        });
-        SIMJIT_ASSERT(in_remainder);
+        SIMJIT_ASSERT(mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        const auto &all = mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>();
+        SIMJIT_ASSERT(all.what->is(mir::StepKind::RowCount));
+        SIMJIT_ASSERT(all.dst == dst.idx_);
+    }
+}
+
+static void store_to_store_li_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I32);
+        b.store(b.i32(7), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows);
+        SIMJIT_ASSERT(li.dst == dst.idx_);
+        SIMJIT_ASSERT(li.what->is(hir::StepKind::Const));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::Const));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument src = b.arg(I64);
+        Argument dst = b.arg(I64);
+        b.store(b.load_splat(src), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::LoadSplat));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument src = b.arg(I32);
+        Argument dst = b.arg(I32);
+        b.store(b.load(src), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::Load));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I64);
+        b.store(b.row_count(I64), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::Numeral));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::RowCount));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I32);
+        b.store(b.input_arg(I32), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::Load));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Value x = b.input_arg(I32);
+        b.store(b.add(x, b.i32(1)), b.arg(I32));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.size() == 1 && fn->step_roots[0]->is(hir::StepKind::Store));
+        SIMJIT_ASSERT(fn->li_roots.empty());
     }
 }
 
@@ -3562,7 +3669,7 @@ static void store_li_shapes() {
         CompilationContext ctx{arena};
         FunctionBuilder b{ctx};
         b.store_li(b.con(42, I32), b.arg(I32));
-        b.store(b.input_arg(I32), b.arg(I32));
+        b.store(b.add(b.input_arg(I32), b.i32(1)), b.arg(I32));
         hir::Function *fn = b.build();
         SIMJIT_ASSERT(fn->li_roots.size() == 1);
         SIMJIT_ASSERT(fn->step_roots.size() == 1);
@@ -3829,7 +3936,8 @@ static void const_cast_shapes() {
         FunctionBuilder b{ctx};
         b.store(b.sext(b.i8(-1), I64), b.arg(I64));
         hir::Function *fn = b.build();
-        const auto &store = fn->step_roots[0]->step_data<hir::StepKind::Store>();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &store = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
         SIMJIT_ASSERT(store.what->is(hir::StepKind::Const));
         SIMJIT_ASSERT(store.what->step_data<hir::StepKind::Const>().as_signed() == -1);
     }
@@ -3839,7 +3947,8 @@ static void const_cast_shapes() {
         FunctionBuilder b{ctx};
         b.store(b.zext(b.i8(-1), I64), b.arg(I64));
         hir::Function *fn = b.build();
-        const auto &store = fn->step_roots[0]->step_data<hir::StepKind::Store>();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &store = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
         SIMJIT_ASSERT(store.what->is(hir::StepKind::Const));
         SIMJIT_ASSERT(store.what->step_data<hir::StepKind::Const>().as_unsigned() == 255);
     }
@@ -3849,7 +3958,8 @@ static void const_cast_shapes() {
         FunctionBuilder b{ctx};
         b.store(b.trunc(b.i64(0x123456789abcdef0), I8), b.arg(I8));
         hir::Function *fn = b.build();
-        const auto &store = fn->step_roots[0]->step_data<hir::StepKind::Store>();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &store = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
         SIMJIT_ASSERT(store.what->is(hir::StepKind::Const));
         SIMJIT_ASSERT(store.what->step_data<hir::StepKind::Const>().as_unsigned() == 0xf0);
     }
@@ -4018,6 +4128,7 @@ static std::vector<IntegrationTest> make_integration_tests() {
     tests.emplace_back(interleave_and_i128_shapes);
     tests.emplace_back(row_count_shapes);
     tests.emplace_back(store_li_shapes);
+    tests.emplace_back(store_to_store_li_shapes);
     tests.emplace_back(const_bool_rewrite_shapes);
     tests.emplace_back(const_arith_rewrite_shapes);
     tests.emplace_back(const_cast_shapes);
