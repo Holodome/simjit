@@ -2193,16 +2193,17 @@ void FunctionBuilder::store_li(Value value, Argument dst, bool all_rows) {
     check_value(value);
 
     StepKind kind = value.step_->kind;
-    if (kind != StepKind::Const && kind != StepKind::LoadSplat && kind != StepKind::Numeral) {
-        invalid_type("StoreLI value must be constant, load splat or numeral, got %s", show_step_kind(kind));
+    if (kind != StepKind::Const && kind != StepKind::LoadSplat && kind != StepKind::Numeral && kind != StepKind::Load) {
+        invalid_type("StoreLI value must be constant, load, load splat or numeral, got %s", show_step_kind(kind));
     }
     if (kind == StepKind::Numeral && value.step_->step_data<StepKind::Numeral>().kind == NumeralKind::Index) {
         invalid_type("StoreLI value cannot be index numeral");
     }
+    if (kind == StepKind::Load && !all_rows) { invalid_type("StoreLI load value requires broadcast"); }
     if (value.step_->dtype == ScalarDataType::I128) { invalid_type("StoreLI does not support i128"); }
     if (all_rows) {
-        if (kind != StepKind::Const && kind != StepKind::LoadSplat) {
-            invalid_type("StoreLI broadcast requires a constant value or load splat");
+        if (kind != StepKind::Const && kind != StepKind::LoadSplat && kind != StepKind::Load) {
+            invalid_type("StoreLI broadcast requires a constant value, load or load splat");
         }
     }
 
@@ -2215,9 +2216,10 @@ void FunctionBuilder::store_li(Predicate value, Argument dst, bool all_rows) {
     check_predicate(value);
 
     StepKind kind = value.step_->kind;
-    if (kind != StepKind::Const && kind != StepKind::LoadSplat) {
-        invalid_type("StoreLI predicate must be constant or load splat, got %s", show_step_kind(kind));
+    if (kind != StepKind::Const && kind != StepKind::LoadSplat && kind != StepKind::Load) {
+        invalid_type("StoreLI predicate must be constant, load or load splat, got %s", show_step_kind(kind));
     }
+    if (kind == StepKind::Load && !all_rows) { invalid_type("StoreLI load value requires broadcast"); }
 
     const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
     check_store_dst(func_arg, value.step_, StepKind::StoreLI);

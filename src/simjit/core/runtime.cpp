@@ -77,6 +77,7 @@ extern "C" void my_memset_pattern16(void *dst, unsigned __int128 pattern, size_t
 const char *runtime_symbol_name(RuntimeSymbol symbol) {
     switch (symbol) {
     case RuntimeSymbol::Memset: return "memset";
+    case RuntimeSymbol::Memcpy: return "memcpy";
     case RuntimeSymbol::MemsetI1: return "memset_i1";
     case RuntimeSymbol::I128Div: return "i128_div";
     case RuntimeSymbol::I128UDiv: return "i128_udiv";
@@ -101,6 +102,7 @@ std::optional<RuntimeSymbol> runtime_symbol_from_name(std::string_view name) {
 uintptr_t runtime_symbol_address(RuntimeSymbol symbol) {
     switch (symbol) {
     case RuntimeSymbol::Memset: return reinterpret_cast<uintptr_t>(&memset);
+    case RuntimeSymbol::Memcpy: return reinterpret_cast<uintptr_t>(&memcpy);
     case RuntimeSymbol::MemsetI1: return reinterpret_cast<uintptr_t>(&memset_i1);
     case RuntimeSymbol::I128Div: return reinterpret_cast<uintptr_t>(&__divti3);
     case RuntimeSymbol::I128UDiv: return reinterpret_cast<uintptr_t>(&__udivti3);

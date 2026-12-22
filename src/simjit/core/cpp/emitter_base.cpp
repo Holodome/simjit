@@ -427,6 +427,7 @@ CppEmitterBase::StepNameKind CppEmitterBase::classify_step_name(const Step *step
     case StepKind::AccStore:
     case StepKind::Store1:
     case StepKind::StoreAll: return StepNameKind::None;
+    case StepKind::StoreCopy: return StepNameKind::None;
     default: return StepNameKind::Temp;
     }
 }
@@ -1087,6 +1088,21 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                           cpp_dtype(step->dtype.as_scalar()), data.dst, show_scalar_operand(data.what));
         }
 
+        SIMJIT_MATCH (StepKind::StoreCopy) {
+            bool bitmask = step->dtype == ScalarDataType::I1;
+            if (bitmask) {
+                return format(
+                    "memcpy((void *)arg%zu, (const void *)arg%zu, nelems / 8);\n"
+                    "{\n"
+                    "    uint8_t store_copy_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
+                    "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(~store_copy_mask)) |\n"
+                    "                                 (((const uint8_t *)arg%zu)[nelems / 8] & store_copy_mask));\n"
+                    "}\n",
+                    data.dst, data.src, data.dst, data.dst, data.src);
+            }
+            return format("memcpy((void *)arg%zu, (const void *)arg%zu, nelems * %zu)", data.dst, data.src,
+                          scalar_dtype_size(step->dtype.as_scalar()));
+        }
         SIMJIT_MATCH (StepKind::PredicateNot) { return cpp_var_decl(step) + format("!%s", show_scalar_operand(data)); }
         SIMJIT_MATCH (StepKind::Select) {
             if (auto expr = scalar_select_bool_expr(data)) { return cpp_var_decl(step) + *expr; }

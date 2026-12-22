@@ -272,6 +272,7 @@ const char *show_step_kind(StepKind kind) noexcept {
     case StepKind::Compare: return "cmp";
     case StepKind::Store1: return "store1";
     case StepKind::StoreAll: return "store-all";
+    case StepKind::StoreCopy: return "store-copy";
     case StepKind::AccLoad: return "accload";
     case StepKind::AccStore: return "accstore";
     case StepKind::VecWidenHighHalf: return "widen-high";
@@ -318,6 +319,7 @@ constexpr bool is_root_step(StepKind kind) noexcept {
     case StepKind::Store:
     case StepKind::Store1:
     case StepKind::StoreAll:
+    case StepKind::StoreCopy:
     case StepKind::AccStore:
     case StepKind::Scatter:
     case StepKind::Pack:
@@ -436,6 +438,7 @@ struct ExprShowState {
             SIMJIT_MATCH (StepKind::Store1)
                 wr("dst=%zu offset=%zu arg=%%%u", data.dst, data.byte_offset, ref(data.arg));
             SIMJIT_MATCH (StepKind::StoreAll) wr("dst=%zu src=%%%u", data.dst, ref(data.what));
+            SIMJIT_MATCH (StepKind::StoreCopy) wr("src=@%zu dst=%zu", data.src, data.dst);
             SIMJIT_MATCH (StepKind::AccLoad)
                 wr("acc=$%lld:%llu", (long long)data.group, (unsigned long long)data.local);
             SIMJIT_MATCH (StepKind::AccStore)
@@ -4226,6 +4229,11 @@ struct MirConstructState {
         for (const hir::Step *hir_root : hir->li_roots) {
             const auto &data = hir_root->step_data<hir::StepKind::StoreLI>();
             ScalarDataType dt = hir_root->dtype;
+            if (data.all_rows && data.what->kind == hir::StepKind::Load) {
+                const auto &load = data.what->step_data<hir::StepKind::Load>();
+                epilogue_roots.push_back(sm.store_copy({load.idx, data.dst}, dt));
+                continue;
+            }
             Step *value = _lower_hir_non_root(data.what, step_map);
             if (data.all_rows) {
                 epilogue_roots.push_back(sm.store_all({value, data.dst}, dt));

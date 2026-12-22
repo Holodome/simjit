@@ -1047,6 +1047,7 @@ struct X86CppEmitter : CppEmitterBase {
         switch (step->kind) {
         case StepKind::Store1:
         case StepKind::StoreAll:
+        case StepKind::StoreCopy:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:

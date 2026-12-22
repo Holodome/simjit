@@ -817,6 +817,27 @@ struct LLVMBuilder {
                 b->SetInsertPoint(done);
                 return nullptr;
             }
+            SIMJIT_MATCH (StepKind::StoreCopy) {
+                ArgInfo &src = func_args[data.src];
+                ArgInfo &dst = func_args[data.dst];
+                bool bitmask = step->dtype == ScalarDataType::I1;
+                V *len = bitmask
+                             ? b->CreateLShr(rows_count_arg, b->getInt64(3))
+                             : b->CreateMul(rows_count_arg, b->getInt64(scalar_dtype_size(step->dtype.as_scalar())));
+                b->CreateMemCpy(dst.data_ptr, llvm::MaybeAlign(), src.data_ptr, llvm::MaybeAlign(), len);
+                if (bitmask) {
+                    V *m = b->CreateAnd(rows_count_arg, b->getInt64(7));
+                    V *ones = b->CreateSub(b->CreateShl(b->getInt64(1), m), b->getInt64(1));
+                    V *mask8 = b->CreateTrunc(ones, b->getInt8Ty());
+                    V *src_tail_ptr = b->CreateInBoundsGEP(b->getInt8Ty(), src.data_ptr, len);
+                    V *dst_tail_ptr = b->CreateInBoundsGEP(b->getInt8Ty(), dst.data_ptr, len);
+                    V *src_byte = b->CreateLoad(b->getInt8Ty(), src_tail_ptr);
+                    V *old = b->CreateLoad(b->getInt8Ty(), dst_tail_ptr);
+                    V *blended = b->CreateOr(b->CreateAnd(old, b->CreateNot(mask8)), b->CreateAnd(src_byte, mask8));
+                    b->CreateStore(blended, dst_tail_ptr);
+                }
+                return nullptr;
+            }
             SIMJIT_MATCH (StepKind::VecExtract) {
                 return b->CreateExtractElement(step_to_llvm(data.arg), b->getInt64(data.lane));
             }
@@ -963,6 +984,7 @@ struct LLVMBuilder {
         switch (step->kind) {
         case StepKind::Store1:
         case StepKind::StoreAll:
+        case StepKind::StoreCopy:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:

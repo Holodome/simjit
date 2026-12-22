@@ -3645,6 +3645,35 @@ static void store_li_shapes() {
         MemoryArena arena{};
         CompilationContext ctx{arena};
         FunctionBuilder b{ctx};
+        b.store_li(b.load(b.arg(I32)), b.arg(I32), true);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        SIMJIT_ASSERT(fn->li_roots[0]->step_data<hir::StepKind::StoreLI>().all_rows);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreCopy>().src == 0);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreCopy>().dst == 1);
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.load_predicate(b.arg(I1)), b.arg(I1), true);
+        hir::Function *fn = b.build();
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->dtype.as_scalar() == I1);
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+        SIMJIT_ASSERT(scalar->epilogue_roots[0]->dtype.as_scalar() == I1);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
         b.store_li(b.load_predicate_splat(b.arg(I1)), b.arg(I1), true);
         hir::Function *fn = b.build();
         SIMJIT_ASSERT(fn->li_roots.size() == 1);
