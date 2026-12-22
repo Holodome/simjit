@@ -27,19 +27,6 @@ __int128 __modti3(__int128, __int128);
 unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
 }
 
-extern "C" __int128 my_divti3(__int128 a, __int128 b) {
-    return __divti3(a, b);
-}
-extern "C" unsigned __int128 my_udivti3(unsigned __int128 a, unsigned __int128 b) {
-    return __udivti3(a, b);
-}
-extern "C" __int128 my_modti3(__int128 a, __int128 b) {
-    return __modti3(a, b);
-}
-extern "C" unsigned __int128 my_umodti3(unsigned __int128 a, unsigned __int128 b) {
-    return __umodti3(a, b);
-}
-
 extern "C" void memset_i1(uint8_t *dst, uint64_t value, uint64_t rows) {
     uint8_t fill = value ? 0xFF : 0x00;
     size_t full = size_t(rows / 8);
@@ -124,10 +111,10 @@ uintptr_t runtime_symbol_address(RuntimeSymbol symbol) {
     switch (symbol) {
     case RuntimeSymbol::Memset: return reinterpret_cast<uintptr_t>(&memset);
     case RuntimeSymbol::MemsetI1: return reinterpret_cast<uintptr_t>(&memset_i1);
-    case RuntimeSymbol::I128Div: return reinterpret_cast<uintptr_t>(&my_divti3);
-    case RuntimeSymbol::I128UDiv: return reinterpret_cast<uintptr_t>(&my_udivti3);
-    case RuntimeSymbol::I128Mod: return reinterpret_cast<uintptr_t>(&my_modti3);
-    case RuntimeSymbol::I128UMod: return reinterpret_cast<uintptr_t>(&my_umodti3);
+    case RuntimeSymbol::I128Div: return reinterpret_cast<uintptr_t>(&__divti3);
+    case RuntimeSymbol::I128UDiv: return reinterpret_cast<uintptr_t>(&__udivti3);
+    case RuntimeSymbol::I128Mod: return reinterpret_cast<uintptr_t>(&__modti3);
+    case RuntimeSymbol::I128UMod: return reinterpret_cast<uintptr_t>(&__umodti3);
     case RuntimeSymbol::MemsetPattern2: return reinterpret_cast<uintptr_t>(&my_memset_pattern2);
     case RuntimeSymbol::MemsetPattern4: return reinterpret_cast<uintptr_t>(&my_memset_pattern4);
     case RuntimeSymbol::MemsetPattern8: return reinterpret_cast<uintptr_t>(&my_memset_pattern8);
