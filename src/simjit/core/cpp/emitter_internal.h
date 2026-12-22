@@ -142,7 +142,7 @@ protected:
     bool suppress_inlined_store_args(const Step *step, ArenaBitmap &suppressed) const;
     std::string store1_arg_expr(const Step *step);
     std::string store_arg_expr(const Step *step);
-    std::string store_all_bitmask(const Step *step);
+    std::string store_broadcast_bitmask(const Step *step);
 
     std::string scalar_step_to_cpp(const Step *step);
     std::string step_to_cpp(const Step *step, const MaskPushdownInfo *mask_pushdown = nullptr);

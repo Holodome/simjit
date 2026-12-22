@@ -426,7 +426,7 @@ CppEmitterBase::StepNameKind CppEmitterBase::classify_step_name(const Step *step
     case StepKind::Pack128:
     case StepKind::AccStore:
     case StepKind::Store1:
-    case StepKind::StoreAll: return StepNameKind::None;
+    case StepKind::StoreBroadcast: return StepNameKind::None;
     case StepKind::StoreCopy: return StepNameKind::None;
     default: return StepNameKind::Temp;
     }
@@ -778,17 +778,17 @@ bool CppEmitterBase::suppress_inlined_store_args(const Step *step, ArenaBitmap &
 std::string CppEmitterBase::store1_arg_expr(const Step *step) {
     return scalar_output_arg_expr(step, false);
 }
-std::string CppEmitterBase::store_all_bitmask(const Step *step) {
-    auto &data = step->step_data<StepKind::StoreAll>();
-    return format(
-        "{\n"
-        "    uint8_t store_all_fill = uint8_t(0u - static_cast<uint8_t>(%s));\n"
-        "    __builtin_memset((void *)arg%zu, store_all_fill, nelems / 8);\n"
-        "    uint8_t store_all_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
-        "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(store_all_fill | ~store_all_mask)) |\n"
-        "                                 uint8_t(store_all_fill & store_all_mask));\n"
-        "}\n",
-        show_scalar_operand(data.what), data.dst, data.dst, data.dst);
+std::string CppEmitterBase::store_broadcast_bitmask(const Step *step) {
+    auto &data = step->step_data<StepKind::StoreBroadcast>();
+    return format("{\n"
+                  "    uint8_t store_broadcast_fill = uint8_t(0u - static_cast<uint8_t>(%s));\n"
+                  "    __builtin_memset((void *)arg%zu, store_broadcast_fill, nelems / 8);\n"
+                  "    uint8_t store_broadcast_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
+                  "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(store_broadcast_fill | "
+                  "~store_broadcast_mask)) |\n"
+                  "                                 uint8_t(store_broadcast_fill & store_broadcast_mask));\n"
+                  "}\n",
+                  show_scalar_operand(data.what), data.dst, data.dst, data.dst);
 }
 std::string CppEmitterBase::store_arg_expr(const Step *step) {
     if (!can_inline_store_arg(step)) { return show_scalar_operand(step->step_data<StepKind::Store>().what); }
@@ -1080,8 +1080,8 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
             return format("*(%s *)((char *)arg%zu + %zu) = %s", cpp_dtype(step->dtype), data.dst, data.byte_offset,
                           arg.c_str());
         }
-        SIMJIT_MATCH (StepKind::StoreAll) {
-            if (step->dtype == ScalarDataType::I1) { return store_all_bitmask(step); }
+        SIMJIT_MATCH (StepKind::StoreBroadcast) {
+            if (step->dtype == ScalarDataType::I1) { return store_broadcast_bitmask(step); }
             return format("for (size_t i = 0; i < nelems; ++i) {\n"
                           "    ((%s *)arg%zu)[i] = %s;\n"
                           "}\n",

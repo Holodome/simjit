@@ -457,8 +457,8 @@ struct LLVMBuilder {
         return b->CreateInBoundsGEP(b->getInt8Ty(), info.data_ptr, byte_off);
     }
 
-    void store_all_bitmask(const Step *step) {
-        auto &data = step->step_data<StepKind::StoreAll>();
+    void store_broadcast_bitmask(const Step *step) {
+        auto &data = step->step_data<StepKind::StoreBroadcast>();
         ArgInfo &info = func_args[data.dst];
         V *len = b->CreateLShr(rows_count_arg, b->getInt64(3));
         V *pred = step_to_llvm(data.what);
@@ -795,16 +795,16 @@ struct LLVMBuilder {
                 b->CreateStore(arg, ptr);
                 return nullptr;
             }
-            SIMJIT_MATCH (StepKind::StoreAll) {
+            SIMJIT_MATCH (StepKind::StoreBroadcast) {
                 if (step->dtype == ScalarDataType::I1) {
-                    store_all_bitmask(step);
+                    store_broadcast_bitmask(step);
                     return nullptr;
                 }
                 ArgInfo &info = func_args[data.dst];
                 V *val = step_to_llvm(data.what);
                 llvm::BasicBlock *before = b->GetInsertBlock();
-                llvm::BasicBlock *loop = llvm::BasicBlock::Create(*context, "store_all_loop", function);
-                llvm::BasicBlock *done = llvm::BasicBlock::Create(*context, "store_all_done", function);
+                llvm::BasicBlock *loop = llvm::BasicBlock::Create(*context, "store_broadcast_loop", function);
+                llvm::BasicBlock *done = llvm::BasicBlock::Create(*context, "store_broadcast_done", function);
                 b->CreateBr(loop);
                 b->SetInsertPoint(loop);
                 llvm::PHINode *idx = b->CreatePHI(b->getInt64Ty(), 2);
@@ -983,7 +983,7 @@ struct LLVMBuilder {
         if (step->dtype.is_scalar() && is_scalar_step(step->kind)) { return scalar_step_to_llvm_internal(step); }
         switch (step->kind) {
         case StepKind::Store1:
-        case StepKind::StoreAll:
+        case StepKind::StoreBroadcast:
         case StepKind::StoreCopy:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:

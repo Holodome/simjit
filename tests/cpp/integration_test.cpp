@@ -3572,8 +3572,8 @@ static void row_count_shapes() {
         SIMJIT_ASSERT(li.what->is(hir::StepKind::Numeral));
         mir::Function *mir = mir::hir_to_mir(hir);
         SIMJIT_ASSERT(mir->remainder_roots.empty());
-        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
-        const auto &all = mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>();
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        const auto &all = mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>();
         SIMJIT_ASSERT(all.what->is(mir::StepKind::RowCount));
         SIMJIT_ASSERT(all.dst == dst.idx_);
     }
@@ -3595,8 +3595,9 @@ static void store_to_store_li_shapes() {
         SIMJIT_ASSERT(li.what->is(hir::StepKind::Const));
         mir::Function *mir = lower_vectorized(fn);
         SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
-        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::Const));
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::Const));
     }
     {
         MemoryArena arena{};
@@ -3610,7 +3611,7 @@ static void store_to_store_li_shapes() {
         const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
         SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::LoadSplat));
         mir::Function *mir = lower_vectorized(fn);
-        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
     }
     {
         MemoryArena arena{};
@@ -3637,8 +3638,9 @@ static void store_to_store_li_shapes() {
         const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
         SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::Numeral));
         mir::Function *mir = lower_vectorized(fn);
-        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::RowCount));
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::RowCount));
     }
     {
         MemoryArena arena{};
@@ -3710,12 +3712,14 @@ static void store_li_shapes() {
         mir::Function *mir = lower_vectorized(fn);
         SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
         SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().dst == 0);
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::Const));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().dst == 0);
+        SIMJIT_ASSERT(
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::Const));
         SIMJIT_ASSERT(mir->epilogue_roots[0]->dtype.as_scalar() == I32);
         mir::Function *scalar = mir::hir_to_mir(fn);
-        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 &&
+                      scalar->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
     }
     {
         MemoryArena arena{};
@@ -3724,9 +3728,9 @@ static void store_li_shapes() {
         b.store_li(b.i64(-1), b.arg(I64), true);
         hir::Function *fn = b.build();
         mir::Function *mir = lower_vectorized(fn);
-        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
         SIMJIT_ASSERT(mir->epilogue_roots[0]
-                          ->step_data<mir::StepKind::StoreAll>()
+                          ->step_data<mir::StepKind::StoreBroadcast>()
                           .what->step_data<mir::StepKind::Const>()
                           .as_unsigned() == uint64_t(-1));
     }
@@ -3740,13 +3744,15 @@ static void store_li_shapes() {
         SIMJIT_ASSERT(fn->li_roots[0]->step_data<hir::StepKind::StoreLI>().all_rows);
         mir::Function *mir = lower_vectorized(fn);
         SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
-        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().dst == 1);
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::LoadSplat));
-        mir::Function *scalar = mir::hir_to_mir(fn);
-        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().dst == 1);
         SIMJIT_ASSERT(
-            scalar->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::LoadSplat));
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::LoadSplat));
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 &&
+                      scalar->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(
+            scalar->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::LoadSplat));
     }
     {
         MemoryArena arena{};
@@ -3787,11 +3793,13 @@ static void store_li_shapes() {
         SIMJIT_ASSERT(fn->li_roots[0]->step_data<hir::StepKind::StoreLI>().all_rows);
         mir::Function *mir = lower_vectorized(fn);
         SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
-        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
         SIMJIT_ASSERT(mir->epilogue_roots[0]->dtype.as_scalar() == I1);
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::LoadSplat));
+        SIMJIT_ASSERT(
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::LoadSplat));
         mir::Function *scalar = mir::hir_to_mir(fn);
-        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 &&
+                      scalar->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
     }
     {
         MemoryArena arena{};
@@ -3802,7 +3810,7 @@ static void store_li_shapes() {
         hir::Function *fn = b.build();
         mir::Function *mir = lower_vectorized(fn);
         SIMJIT_ASSERT(mir->epilogue_roots.size() == 2);
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
         SIMJIT_ASSERT(mir->epilogue_roots[1]->is(mir::StepKind::Store1));
     }
 }

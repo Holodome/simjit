@@ -2615,9 +2615,9 @@ struct CompileState {
         return {};
     }
 
-    AnyR scalar_store_all(const Step *step) {
-        if (step->dtype == ScalarDataType::I1) { SIMJIT_MUSTTAIL return scalar_store_all_bitmask(step); }
-        auto &data = step->step_data<StepKind::StoreAll>();
+    AnyR scalar_store_broadcast(const Step *step) {
+        if (step->dtype == ScalarDataType::I1) { SIMJIT_MUSTTAIL return scalar_store_broadcast_bitmask(step); }
+        auto &data = step->step_data<StepKind::StoreBroadcast>();
         const ArgInfo &info = args[data.dst];
         GpR val;
         ScalarDataType sdtype = step->dtype.as_scalar();
@@ -2648,8 +2648,8 @@ struct CompileState {
         return {};
     }
 
-    AnyR scalar_store_all_bitmask(const Step *step) {
-        auto &data = step->step_data<StepKind::StoreAll>();
+    AnyR scalar_store_broadcast_bitmask(const Step *step) {
+        auto &data = step->step_data<StepKind::StoreBroadcast>();
         const ArgInfo &info = args[data.dst];
         GpR raw = int_subexpr(data.what);
         cc.neg(raw);
@@ -3029,7 +3029,7 @@ struct CompileState {
         case StepKind::BitCast: SIMJIT_MUSTTAIL return scalar_bit_cast(step);
         case StepKind::Compare: SIMJIT_MUSTTAIL return scalar_compare(step);
         case StepKind::Store1: SIMJIT_MUSTTAIL return scalar_store1(step);
-        case StepKind::StoreAll: SIMJIT_MUSTTAIL return scalar_store_all(step);
+        case StepKind::StoreBroadcast: SIMJIT_MUSTTAIL return scalar_store_broadcast(step);
         case StepKind::StoreCopy: SIMJIT_MUSTTAIL return scalar_store_copy(step);
         case StepKind::VecExtract: SIMJIT_MUSTTAIL return scalar_vec_extract(step);
         case StepKind::AccLoad: SIMJIT_MUSTTAIL return scalar_acc_load(step);
@@ -4687,7 +4687,7 @@ struct CompileState {
         case StepKind::VecExtract:
         case StepKind::ConstDiv:
         case StepKind::I128Div:
-        case StepKind::StoreAll:
+        case StepKind::StoreBroadcast:
         case StepKind::StoreCopy: messed_up("this is scalar instruction");
         case StepKind::Const: SIMJIT_MUSTTAIL return vec_const(step, mask_pushdown);
         case StepKind::VecConst: SIMJIT_MUSTTAIL return vec_vec_const(step, mask_pushdown);

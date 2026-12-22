@@ -2082,7 +2082,7 @@ return vreinterpretq_s64_s32(vbslq_s32(high_zero, vaddq_s32(high32, clz32), high
 
         switch (step->kind) {
         case StepKind::Store1:
-        case StepKind::StoreAll:
+        case StepKind::StoreBroadcast:
         case StepKind::StoreCopy:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:

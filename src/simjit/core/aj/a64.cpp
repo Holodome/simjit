@@ -1975,9 +1975,11 @@ struct CompileState {
         return {};
     }
 
-    AnyR scalar_store_all(const Step *step, SuggestedReg *suggested_dst) {
-        if (step->dtype == ScalarDataType::I1) { SIMJIT_MUSTTAIL return scalar_store_all_bitmask(step, suggested_dst); }
-        auto &data = step->step_data<StepKind::StoreAll>();
+    AnyR scalar_store_broadcast(const Step *step, SuggestedReg *suggested_dst) {
+        if (step->dtype == ScalarDataType::I1) {
+            SIMJIT_MUSTTAIL return scalar_store_broadcast_bitmask(step, suggested_dst);
+        }
+        auto &data = step->step_data<StepKind::StoreBroadcast>();
         const ArgInfo &info = args[data.dst];
         ScalarDataType sdtype = step->dtype.as_scalar();
 
@@ -2029,8 +2031,8 @@ struct CompileState {
         return {};
     }
 
-    AnyR scalar_store_all_bitmask(const Step *step, SuggestedReg *) {
-        auto &data = step->step_data<StepKind::StoreAll>();
+    AnyR scalar_store_broadcast_bitmask(const Step *step, SuggestedReg *) {
+        auto &data = step->step_data<StepKind::StoreBroadcast>();
         const ArgInfo &info = args[data.dst];
         GpR val = int_subexpr(data.what);
         GpR target = call_target(RuntimeSymbol::MemsetI1);
@@ -2539,7 +2541,7 @@ struct CompileState {
         case StepKind::BitCast: SIMJIT_MUSTTAIL return scalar_bit_cast(step, suggested_dst);
         case StepKind::Compare: SIMJIT_MUSTTAIL return scalar_compare(step, suggested_dst);
         case StepKind::Store1: SIMJIT_MUSTTAIL return scalar_store1(step, suggested_dst);
-        case StepKind::StoreAll: SIMJIT_MUSTTAIL return scalar_store_all(step, suggested_dst);
+        case StepKind::StoreBroadcast: SIMJIT_MUSTTAIL return scalar_store_broadcast(step, suggested_dst);
         case StepKind::StoreCopy: SIMJIT_MUSTTAIL return scalar_store_copy(step, suggested_dst);
         case StepKind::VecExtract: SIMJIT_MUSTTAIL return scalar_vec_extract(step, suggested_dst);
         case StepKind::AccLoad: SIMJIT_MUSTTAIL return scalar_acc_load(step, suggested_dst);
@@ -4205,7 +4207,7 @@ struct CompileState {
         }
         switch (step->kind) {
         case StepKind::Store1:
-        case StepKind::StoreAll:
+        case StepKind::StoreBroadcast:
         case StepKind::StoreCopy:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
