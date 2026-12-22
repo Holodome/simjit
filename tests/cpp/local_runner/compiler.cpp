@@ -336,6 +336,13 @@ void CompilerPipeline::materialize_asmjit_group(const std::vector<CompileRef> &g
             if (auto error = llvm::decodeBase64(impl.code, bytes)) {
                 throw std::runtime_error(error_string(std::move(error)));
             }
+            for (const auto &entry : impl.runtime_symbols) {
+                if (entry.offset % 8 != 0 || entry.offset + sizeof(void *) > bytes.size()) {
+                    throw std::runtime_error(std::format("runtime symbol offset {} out of bounds", entry.offset));
+                }
+                uintptr_t address = runtime_symbol_address(entry.symbol);
+                std::memcpy(bytes.data() + entry.offset, &address, sizeof(address));
+            }
             impl.function = FunctionHandle{runtime->add(bytes), runtime};
         } catch (const std::exception &error) { fail_compilation(ref, error.what()); }
     }

@@ -241,6 +241,27 @@ BundleCasePtr parse_bundle_line(std::string_view line, size_t line_number, size_
         impl.bundle_name = std::move(name);
         impl.code = required_string(*code, "code", line_number);
         impl.comparison_unstable = code->getBoolean("comparison_unstable").value_or(false);
+        if (auto *symbols = code->getArray("symbols")) {
+            for (const auto &symbol_value : *symbols) {
+                auto *entry_obj = symbol_value.getAsObject();
+                if (!entry_obj) {
+                    throw std::runtime_error(
+                        std::format("bundle line {} has a non-object runtime symbol entry", line_number));
+                }
+                std::string symbol_name = required_string(*entry_obj, "symbol", line_number);
+                auto symbol = runtime_symbol_from_name(symbol_name);
+                if (!symbol) {
+                    throw std::runtime_error(
+                        std::format("bundle line {} has unknown runtime symbol '{}'", line_number, symbol_name));
+                }
+                auto offset = entry_obj->getInteger("offset");
+                if (!offset || *offset < 0 || *offset > UINT32_MAX) {
+                    throw std::runtime_error(
+                        std::format("bundle line {} has invalid runtime symbol offset", line_number));
+                }
+                impl.runtime_symbols.push_back(RuntimeSymbolEntry{*symbol, static_cast<uint32_t>(*offset)});
+            }
+        }
         item->implementations.push_back(std::move(impl));
     }
     for (size_t i = 0; i < item->implementations.size(); ++i) {

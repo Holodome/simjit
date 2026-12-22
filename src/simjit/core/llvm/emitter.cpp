@@ -469,8 +469,7 @@ struct LLVMBuilder {
         V *ones8 = b->CreateTrunc(ones, b->getInt8Ty());
         V *tail_ptr = b->CreateInBoundsGEP(b->getInt8Ty(), info.data_ptr, len);
         V *old = b->CreateLoad(b->getInt8Ty(), tail_ptr);
-        V *blended =
-            b->CreateOr(b->CreateAnd(old, b->CreateOr(fill, b->CreateNot(ones8))), b->CreateAnd(fill, ones8));
+        V *blended = b->CreateOr(b->CreateAnd(old, b->CreateOr(fill, b->CreateNot(ones8))), b->CreateAnd(fill, ones8));
         b->CreateStore(blended, tail_ptr);
     }
 

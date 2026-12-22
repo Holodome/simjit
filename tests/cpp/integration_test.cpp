@@ -3618,8 +3618,10 @@ static void store_li_shapes() {
         hir::Function *fn = b.build();
         mir::Function *mir = lower_vectorized(fn);
         SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreAll));
-        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->step_data<mir::StepKind::Const>().as_unsigned() ==
-                      uint64_t(-1));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]
+                          ->step_data<mir::StepKind::StoreAll>()
+                          .what->step_data<mir::StepKind::Const>()
+                          .as_unsigned() == uint64_t(-1));
     }
     {
         MemoryArena arena{};
@@ -3636,7 +3638,8 @@ static void store_li_shapes() {
         SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::LoadSplat));
         mir::Function *scalar = mir::hir_to_mir(fn);
         SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreAll));
-        SIMJIT_ASSERT(scalar->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::LoadSplat));
+        SIMJIT_ASSERT(
+            scalar->epilogue_roots[0]->step_data<mir::StepKind::StoreAll>().what->is(mir::StepKind::LoadSplat));
     }
     {
         MemoryArena arena{};
@@ -3850,9 +3853,9 @@ static void runtime_symbol_offsets() {
         SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::I128Div);
         uint32_t offset = result.runtime_symbols[0].offset;
         SIMJIT_ASSERT(offset + sizeof(void *) <= result.machine_code.size());
-        void *baked = nullptr;
-        std::memcpy((void *)&baked, result.machine_code.data() + offset, sizeof(baked));
-        SIMJIT_ASSERT(baked == mir::i128_div_helper_address(ArithBinaryOp::Div));
+        uintptr_t baked = 0;
+        std::memcpy(&baked, result.machine_code.data() + offset, sizeof(baked));
+        SIMJIT_ASSERT(baked == runtime_symbol_address(RuntimeSymbol::I128Div));
     }
 #if SIMJIT_ASMJIT_BACKEND_ARM
     {
@@ -3869,9 +3872,9 @@ static void runtime_symbol_offsets() {
         SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::I128Div);
         uint32_t offset = result.runtime_symbols[0].offset;
         SIMJIT_ASSERT(offset + sizeof(void *) <= result.machine_code.size());
-        void *baked = nullptr;
-        std::memcpy((void *)&baked, result.machine_code.data() + offset, sizeof(baked));
-        SIMJIT_ASSERT(baked == mir::i128_div_helper_address(ArithBinaryOp::Div));
+        uintptr_t baked = 0;
+        std::memcpy(&baked, result.machine_code.data() + offset, sizeof(baked));
+        SIMJIT_ASSERT(baked == runtime_symbol_address(RuntimeSymbol::I128Div));
     }
 #endif
 }

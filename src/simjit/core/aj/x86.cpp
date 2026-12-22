@@ -2284,7 +2284,8 @@ struct CompileState {
         return remainder;
     }
 
-    GpR call_target(RuntimeSymbol symbol, void *address) {
+    GpR call_target(RuntimeSymbol symbol) {
+        uint64_t value = runtime_symbol_address(symbol);
         if (!runtime_symbols.label.is_valid()) { runtime_symbols.label = cc.new_label(); }
         if (auto slot = runtime_symbols.slots.find(symbol); slot != runtime_symbols.slots.end()) {
             GpR target = cc.new_gp64();
@@ -2292,7 +2293,6 @@ struct CompileState {
             return target;
         }
         size_t offset = runtime_symbols.data.size();
-        uint64_t value = uintptr_t(address);
         runtime_symbols.data.insert(runtime_symbols.data.end(), reinterpret_cast<const uint8_t *>(&value),
                                     reinterpret_cast<const uint8_t *>(&value + 1));
         runtime_symbols.slots.emplace(symbol, offset);
@@ -2321,7 +2321,7 @@ struct CompileState {
         case ArithBinaryOp::UMod: symbol = RuntimeSymbol::I128UMod; break;
         default: SIMJIT_UNREACHABLE();
         }
-        GpR target = call_target(symbol, i128_div_helper_address(data.op));
+        GpR target = call_target(symbol);
         aj::InvokeNode *invoke = nullptr;
         cc.invoke(aj::Out(invoke), target,
                   aj::FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>());

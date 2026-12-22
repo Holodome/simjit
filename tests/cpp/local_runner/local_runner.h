@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "simjit/compiler.h"
 #include "simjit/simjit.h"
 
 namespace simjit::local_runner {
@@ -55,6 +56,7 @@ struct Implementation {
     std::string symbol;
     bool comparison_unstable = false;
     unsigned optimization_level = 1;
+    std::vector<RuntimeSymbolEntry> runtime_symbols{};
     FunctionHandle function{};
 };
 

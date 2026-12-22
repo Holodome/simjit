@@ -366,11 +366,25 @@ static std::string schema_json(const hir::Function *func) {
     return result;
 }
 
-static std::string make_code_obj(std::string_view name, std::string_view code, bool comparison_unstable = false) {
-    if (comparison_unstable) {
-        return std::format("{{\"name\": \"{}\", \"code\": \"{}\", \"comparison_unstable\": true}}", name, code);
+static std::string make_code_obj(std::string_view name, std::string_view code, bool comparison_unstable = false,
+                                 std::string_view symbols = {}) {
+    std::string result = std::format("{{\"name\": \"{}\", \"code\": \"{}\"", name, code);
+    if (!symbols.empty()) { result += std::format(", \"symbols\": {}", symbols); }
+    if (comparison_unstable) { result += ", \"comparison_unstable\": true"; }
+    result += "}";
+    return result;
+}
+
+static std::string make_symbols_json(const std::vector<RuntimeSymbolEntry> &symbols) {
+    if (symbols.empty()) { return {}; }
+    std::string result = "[";
+    for (size_t i = 0; i < symbols.size(); ++i) {
+        if (i != 0) { result += ", "; }
+        result += std::format("{{\"symbol\": \"{}\", \"offset\": {}}}", runtime_symbol_name(symbols[i].symbol),
+                              symbols[i].offset);
     }
-    return std::format("{{\"name\": \"{}\", \"code\": \"{}\"}}", name, code);
+    result += "]";
+    return result;
 }
 
 enum class EmittedCodeKind : uint8_t {
@@ -1227,7 +1241,8 @@ static void append_codes_json(const mir::Function *func, std::vector<std::string
         assert(!asmjit_res.asm_code.empty());
 
         objs.push_back(make_code_obj(std::format("asmjit{}", suffix), make_base64(asmjit_res.machine_code),
-                                     code_comparison_is_unstable(meta, EmittedCodeKind::Asmjit, variant)));
+                                     code_comparison_is_unstable(meta, EmittedCodeKind::Asmjit, variant),
+                                     make_symbols_json(asmjit_res.runtime_symbols)));
         objs.push_back(make_code_obj(std::format("asmjit_asm{}", suffix), escape_json(asmjit_res.asm_code)));
     }
 #endif

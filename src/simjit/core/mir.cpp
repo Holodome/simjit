@@ -118,37 +118,6 @@ template <> struct std::hash<simjit::ContextualMirCacheKey> {
 namespace simjit {
 namespace mir {
 
-extern "C" {
-// NOLINTNEXTLINE(bugprone-reserved-identifier): compiler-runtime ABI symbol.
-__int128 __divti3(__int128, __int128);
-// NOLINTNEXTLINE(bugprone-reserved-identifier): compiler-runtime ABI symbol.
-unsigned __int128 __udivti3(unsigned __int128, unsigned __int128);
-// NOLINTNEXTLINE(bugprone-reserved-identifier): compiler-runtime ABI symbol.
-__int128 __modti3(__int128, __int128);
-// NOLINTNEXTLINE(bugprone-reserved-identifier): compiler-runtime ABI symbol.
-unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
-}
-
-const char *i128_div_helper_symbol(ArithBinaryOp op) {
-    switch (op) {
-    case ArithBinaryOp::Div: return "__divti3";
-    case ArithBinaryOp::UDiv: return "__udivti3";
-    case ArithBinaryOp::Mod: return "__modti3";
-    case ArithBinaryOp::UMod: return "__umodti3";
-    default: messed_up("invalid i128 division op %s", show_arith_binary_op(op));
-    }
-}
-
-void *i128_div_helper_address(ArithBinaryOp op) {
-    switch (op) {
-    case ArithBinaryOp::Div: return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(&__divti3));
-    case ArithBinaryOp::UDiv: return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(&__udivti3));
-    case ArithBinaryOp::Mod: return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(&__modti3));
-    case ArithBinaryOp::UMod: return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(&__umodti3));
-    default: messed_up("invalid i128 division op %s", show_arith_binary_op(op));
-    }
-}
-
 namespace {
 template <AllowedDataTypes Allowed> struct AllowedMap;
 

@@ -16,6 +16,60 @@
 
 namespace simjit {
 
+extern "C" {
+// NOLINTNEXTLINE(bugprone-reserved-identifier): compiler-runtime ABI symbol.
+__int128 __divti3(__int128, __int128);
+// NOLINTNEXTLINE(bugprone-reserved-identifier): compiler-runtime ABI symbol.
+unsigned __int128 __udivti3(unsigned __int128, unsigned __int128);
+// NOLINTNEXTLINE(bugprone-reserved-identifier): compiler-runtime ABI symbol.
+__int128 __modti3(__int128, __int128);
+// NOLINTNEXTLINE(bugprone-reserved-identifier): compiler-runtime ABI symbol.
+unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
+}
+
+extern "C" __int128 my_divti3(__int128 a, __int128 b) {
+    return __divti3(a, b);
+}
+extern "C" unsigned __int128 my_udivti3(unsigned __int128 a, unsigned __int128 b) {
+    return __udivti3(a, b);
+}
+extern "C" __int128 my_modti3(__int128 a, __int128 b) {
+    return __modti3(a, b);
+}
+extern "C" unsigned __int128 my_umodti3(unsigned __int128 a, unsigned __int128 b) {
+    return __umodti3(a, b);
+}
+
+const char *runtime_symbol_name(RuntimeSymbol symbol) {
+    switch (symbol) {
+    case RuntimeSymbol::Memset: return "memset";
+    case RuntimeSymbol::I128Div: return "i128_div";
+    case RuntimeSymbol::I128UDiv: return "i128_udiv";
+    case RuntimeSymbol::I128Mod: return "i128_mod";
+    case RuntimeSymbol::I128UMod: return "i128_umod";
+    }
+    SIMJIT_UNREACHABLE();
+}
+
+std::optional<RuntimeSymbol> runtime_symbol_from_name(std::string_view name) {
+    for (uint32_t i = 0; i <= uint32_t(RuntimeSymbol::I128UMod); ++i) {
+        RuntimeSymbol symbol{static_cast<RuntimeSymbol>(i)};
+        if (name == runtime_symbol_name(symbol)) { return symbol; }
+    }
+    return std::nullopt;
+}
+
+uintptr_t runtime_symbol_address(RuntimeSymbol symbol) {
+    switch (symbol) {
+    case RuntimeSymbol::Memset: return reinterpret_cast<uintptr_t>(&memset);
+    case RuntimeSymbol::I128Div: return reinterpret_cast<uintptr_t>(&my_divti3);
+    case RuntimeSymbol::I128UDiv: return reinterpret_cast<uintptr_t>(&my_udivti3);
+    case RuntimeSymbol::I128Mod: return reinterpret_cast<uintptr_t>(&my_modti3);
+    case RuntimeSymbol::I128UMod: return reinterpret_cast<uintptr_t>(&my_umodti3);
+    }
+    SIMJIT_UNREACHABLE();
+}
+
 namespace {
 
 #define aj_messed_up(...) simjit_exception(ErrorModule::AsmJit, {}, {}, __VA_ARGS__)

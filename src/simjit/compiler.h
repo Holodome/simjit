@@ -147,6 +147,10 @@ struct AsmjitCompileResult {
     std::vector<RuntimeSymbolEntry> runtime_symbols{};
 };
 
+const char *runtime_symbol_name(RuntimeSymbol symbol);
+std::optional<RuntimeSymbol> runtime_symbol_from_name(std::string_view name);
+uintptr_t runtime_symbol_address(RuntimeSymbol symbol);
+
 void compile_asmjit(const mir::Function *function, const AsmjitCompileOptions &opts, AsmjitCompileResult &result);
 
 #if SIMJIT_ASMJIT_BACKEND_ARM
