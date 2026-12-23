@@ -14,7 +14,7 @@ namespace nullable {
 #define nullable_invalid_config(...) \
     simjit_exception(ErrorModule::Nullable, ErrorKind::InvalidInput, ErrorSubKind::InvalidConfiguration, __VA_ARGS__)
 
-template <typename T, typename F> static T fold_bin_op(NullableBuilder *builder, nonstd::span<const T> exprs, F fn) {
+template <typename T, typename F> static T fold_bin_op(NullableBuilder *builder, std::span<const T> exprs, F fn) {
     SIMJIT_ASSERT(!exprs.empty());
     if (exprs.size() == 1) { return exprs[0]; }
     size_t middle = exprs.size() / 2;
@@ -224,7 +224,7 @@ NullableValue NullableBuilder::greatest(NullableValue left, NullableValue right)
     return arith_binary(left, right, ArithBinaryOp::Max);
 }
 
-NullableValue NullableBuilder::greatest(nonstd::span<const NullableValue> args) {
+NullableValue NullableBuilder::greatest(std::span<const NullableValue> args) {
     if (args.empty()) { nullable_invalid_config("greatest argument list can't be empty"); }
     return fold_bin_op(this, args, [&](Value l, Value r) { return base_->max(l, r); });
 }
@@ -233,7 +233,7 @@ NullableValue NullableBuilder::least(NullableValue left, NullableValue right) {
     return arith_binary(left, right, ArithBinaryOp::Min);
 }
 
-NullableValue NullableBuilder::least(nonstd::span<const NullableValue> args) {
+NullableValue NullableBuilder::least(std::span<const NullableValue> args) {
     if (args.empty()) { nullable_invalid_config("least argument list can't be empty"); }
     return fold_bin_op(this, args, [&](Value l, Value r) { return base_->min(l, r); });
 }
@@ -371,7 +371,7 @@ NullablePredicate NullableBuilder::and_(NullablePredicate left, NullablePredicat
     return predicate_binary(left, right, PredicateBinaryOp::And);
 }
 
-NullablePredicate NullableBuilder::and_(nonstd::span<const NullablePredicate> args) {
+NullablePredicate NullableBuilder::and_(std::span<const NullablePredicate> args) {
     if (args.empty()) { nullable_invalid_config("and argument list can't be empty"); }
     return fold_bin_op(this, args, [&](Predicate l, Predicate r) { return base_->and_(l, r); });
 }
@@ -380,7 +380,7 @@ NullablePredicate NullableBuilder::or_(NullablePredicate left, NullablePredicate
     return predicate_binary(left, right, PredicateBinaryOp::Or);
 }
 
-NullablePredicate NullableBuilder::or_(nonstd::span<const NullablePredicate> args) {
+NullablePredicate NullableBuilder::or_(std::span<const NullablePredicate> args) {
     if (args.empty()) { nullable_invalid_config("or argument list can't be empty"); }
     return fold_bin_op(this, args, [&](Predicate l, Predicate r) { return base_->or_(l, r); });
 }
@@ -463,7 +463,7 @@ NullableValue NullableBuilder::if_else(NullablePredicate cond, NullableValue tru
     return {selected};
 }
 
-NullableValue NullableBuilder::coalesce(nonstd::span<const NullableValue> args) {
+NullableValue NullableBuilder::coalesce(std::span<const NullableValue> args) {
     if (args.empty()) { nullable_invalid_config("coalesce can't have less than 1 argument"); }
 
     NullableValue result = args[0];
@@ -484,7 +484,7 @@ NullableValue NullableBuilder::coalesce(nonstd::span<const NullableValue> args) 
 }
 
 static NullableValue first_case_x_when(NullableBuilder &nb, NullableValue arg,
-                                       nonstd::span<const std::pair<NullableValue, NullableValue>> cases,
+                                       std::span<const std::pair<NullableValue, NullableValue>> cases,
                                        std::optional<NullableValue> default_case) {
     size_t idx = cases.size();
     if (default_case.has_value()) {
@@ -494,7 +494,7 @@ static NullableValue first_case_x_when(NullableBuilder &nb, NullableValue arg,
 }
 
 NullableValue NullableBuilder::case_x_when(NullableValue arg,
-                                           nonstd::span<const std::pair<NullableValue, NullableValue>> cases,
+                                           std::span<const std::pair<NullableValue, NullableValue>> cases,
                                            std::optional<NullableValue> default_case) {
     if (cases.empty()) { nullable_invalid_config("case can't be empty"); }
     size_t idx = cases.size();
@@ -507,14 +507,14 @@ NullableValue NullableBuilder::case_x_when(NullableValue arg,
 }
 
 static NullableValue first_case_when(NullableBuilder &nb,
-                                     nonstd::span<const std::pair<NullablePredicate, NullableValue>> cases,
+                                     std::span<const std::pair<NullablePredicate, NullableValue>> cases,
                                      std::optional<NullableValue> default_case) {
     size_t idx = cases.size();
     if (default_case.has_value()) { return nb.if_else(cases[idx - 1].first, cases[idx - 1].second, *default_case); }
     return nb.if_else_null(cases[idx - 1].first, cases[idx - 1].second);
 }
 
-NullableValue NullableBuilder::case_when(nonstd::span<const std::pair<NullablePredicate, NullableValue>> cases,
+NullableValue NullableBuilder::case_when(std::span<const std::pair<NullablePredicate, NullableValue>> cases,
                                          std::optional<NullableValue> default_case) {
     if (cases.empty()) { nullable_invalid_config("case can't be empty"); }
     size_t idx = cases.size();

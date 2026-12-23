@@ -1685,7 +1685,7 @@ py::dict inspect_serialized_function(std::string_view serialized, std::string_vi
 namespace {
 
 static void execute_function(void *fn, size_t n, const std::vector<void *> &ptrs) {
-    sj::jit::call_fn_ptr(fn, n, sj::nonstd::span<void *>{const_cast<void **>(ptrs.data()), ptrs.size()});
+    sj::jit::call_fn_ptr(fn, n, std::span<void *>{const_cast<void **>(ptrs.data()), ptrs.size()});
 }
 
 struct NativeRuntimeOutput {

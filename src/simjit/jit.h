@@ -7,8 +7,8 @@
 
 #include "simjit/detail/expected.h"
 #include "simjit/detail/function_ref.h"
-#include "simjit/detail/span.h"
 #include "simjit/simjit.h"
+#include <span>
 
 #include <cstddef>
 #include <cstdint>
@@ -275,7 +275,7 @@ template <typename... Args> struct KernelSignature<void(size_t, Args...)> {
     }
 };
 
-void call_fn_ptr(void *fn, size_t n, nonstd::span<void *> args);
+void call_fn_ptr(void *fn, size_t n, std::span<void *> args);
 
 template <typename Sig> struct FunctionHolder {
     static_assert(sizeof(Sig *) == 0, "kernel signature must be a void function type starting with size_t, followed by "

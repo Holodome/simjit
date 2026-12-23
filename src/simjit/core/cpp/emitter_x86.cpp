@@ -103,7 +103,7 @@ struct ArgumentRef {
     ArgumentRef(std::string v) : var(std::move(v)) {}
     ArgumentRef(const Step *s) : var(s) {}
 
-    const char *to_str(nonstd::span<std::string const> map) const {
+    const char *to_str(std::span<std::string const> map) const {
         if (std::holds_alternative<const char *>(var)) { return std::get<const char *>(var); }
         if (std::holds_alternative<std::string>(var)) { return std::get<std::string>(var).c_str(); }
         const Step *step = std::get<const Step *>(var);
@@ -123,7 +123,7 @@ struct IntrinsicCaller {
     IntrinsicCaller(IntrinsicCaller &&) = delete;
     IntrinsicCaller &operator=(const IntrinsicCaller &) = delete;
     IntrinsicCaller &operator=(IntrinsicCaller &&) = delete;
-    IntrinsicCaller(const x86::Intrinsic &x, nonstd::span<std::string const> m) : i(x), map(m) {}
+    IntrinsicCaller(const x86::Intrinsic &x, std::span<std::string const> m) : i(x), map(m) {}
 
     std::string call() const { return format("%s()", i.name()); }
     std::string call(const ArgumentRef &a) const { return format("%s(%s)", i.name(), a.to_str(map)); }
@@ -143,7 +143,7 @@ struct IntrinsicCaller {
     }
 
     const x86::Intrinsic &i;
-    nonstd::span<std::string const> map;
+    std::span<std::string const> map;
 };
 
 struct X86CppEmitter : CppEmitterBase {

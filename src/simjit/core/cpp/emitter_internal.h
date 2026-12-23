@@ -113,7 +113,7 @@ protected:
     void mark_main_loop_acc_use(AccId acc);
     void record_main_loop_acc_uses();
     bool prologue_root_is_delayed(const Step *root) const;
-    bool has_delayed_prologue_steps(nonstd::span<Step *const> steps) const;
+    bool has_delayed_prologue_steps(std::span<Step *const> steps) const;
     void init_inline_scalar_exprs();
 
     std::string show_inline_operand(const Step *step, const Step *acc_load, AccId acc);
@@ -146,7 +146,7 @@ protected:
 
     std::string scalar_step_to_cpp(const Step *step);
     std::string step_to_cpp(const Step *step, const MaskPushdownInfo *mask_pushdown = nullptr);
-    std::string compile_steps(nonstd::span<Step *const> step_roots, size_t indent_level, EmitPhase phase,
+    std::string compile_steps(std::span<Step *const> step_roots, size_t indent_level, EmitPhase phase,
                               PrologueRootFilter prologue_filter = PrologueRootFilter::All);
 };
 

@@ -750,7 +750,7 @@ template <typename Fn> void traverse_steps_postorder_unique(Step *step, std::vec
     traverse_steps_postorder_unique_impl(step, fn, state);
 }
 
-template <typename Fn> void traverse_steps_postorder_unique(size_t step_count, nonstd::span<Step *const> roots, Fn fn) {
+template <typename Fn> void traverse_steps_postorder_unique(size_t step_count, std::span<Step *const> roots, Fn fn) {
     std::vector<uint8_t> state(step_count, 0);
     for (Step *s : roots) {
         traverse_steps_postorder_unique(s, state, fn);

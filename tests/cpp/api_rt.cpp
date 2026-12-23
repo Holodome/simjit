@@ -254,7 +254,7 @@ static void api_rt_vectorized_function_types() {
 
     int64_t scaled = 0;
     hybrid(1000, input, &scaled);
-    require_api_rt(scaled == 499500 * 123, "hybrid scaled result");
+    require_api_rt(scaled == 499500ll * 123, "hybrid scaled result");
 
     auto wrong_count =
         try_vectorized_function<void(size_t, const int32_t *)>(ctx, "api-rt-typed-wrong-count", api_rt_build_sum_i32);
@@ -456,12 +456,12 @@ static void api_rt_best_effort_records_vectorization_error() {
 }
 
 static void api_rt_raw_call_errors() {
-    expect_api_rt_simjit_error([&]() { call_fn_ptr(nullptr, 0, nonstd::span<void *>{nullptr, 0}); }, ErrorModule::JIT,
+    expect_api_rt_simjit_error([&]() { call_fn_ptr(nullptr, 0, std::span<void *>{}); }, ErrorModule::JIT,
                                ErrorKind::JitFailure, ErrorSubKind::LimitExceeded, "empty raw call args");
 
     std::array<void *, MaxFunctionArgumentCount + 1> too_many_args{};
     expect_api_rt_simjit_error(
-        [&]() { call_fn_ptr(nullptr, 0, nonstd::span<void *>{too_many_args.data(), too_many_args.size()}); },
+        [&]() { call_fn_ptr(nullptr, 0, std::span<void *>{too_many_args.data(), too_many_args.size()}); },
         ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::LimitExceeded, "too many raw call args");
 }
 
@@ -731,7 +731,7 @@ static void api_rt_builder_context() {
     Argument dst = builder.arg(I32);
     builder.sum(src, dst);
     hir::Function *fn = builder.build();
-    require_api_rt(fn->step_roots.size() >= 1, "builder produced step roots");
+    require_api_rt(!fn->step_roots.empty(), "builder produced step roots");
     require_api_rt(MemoryArena::context_of(fn->step_roots[0]) == &builder, "step lookup finds builder");
 
     FunctionBuilder moved{std::move(builder)};

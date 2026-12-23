@@ -368,7 +368,7 @@ void CppEmitterBase::init_use_counts() {
     peephole_const_use_counts.assign(func->step_id_count, 0);
     peephole_step_use_counts.assign(func->step_id_count, 0);
     peephole_named_use_counts.assign(func->step_id_count, 0);
-    auto visit_roots = [&](nonstd::span<Step *const> roots) {
+    auto visit_roots = [&](std::span<Step *const> roots) {
         traverse_steps_postorder_unique(func->step_id_count, roots, [&](Step *step) {
             step_recurse(step, [&](Step *child) { ++use_counts[child->id]; });
             record_backend_peephole_uses(step);
@@ -505,7 +505,7 @@ bool CppEmitterBase::prologue_root_is_delayed(const Step *root) const {
     if (idx >= main_loop_acc_uses.size()) { messed_up("accumulator %zu is out of range", idx); }
     return !main_loop_acc_uses.get(idx);
 }
-bool CppEmitterBase::has_delayed_prologue_steps(nonstd::span<Step *const> steps) const {
+bool CppEmitterBase::has_delayed_prologue_steps(std::span<Step *const> steps) const {
     for (Step *root : steps) {
         if (prologue_root_is_delayed(root)) { return true; }
     }
@@ -1217,20 +1217,20 @@ std::string CppEmitterBase::step_to_cpp(const Step *step, const MaskPushdownInfo
     return backend_step_to_cpp(step, nullptr);
 }
 
-std::string CppEmitterBase::compile_steps(nonstd::span<Step *const> step_roots, size_t indent_level, EmitPhase phase,
+std::string CppEmitterBase::compile_steps(std::span<Step *const> step_roots, size_t indent_level, EmitPhase phase,
                                           PrologueRootFilter prologue_filter) {
     std::string body{};
     const char *indent = indent_str(indent_level);
     std::vector<Step *> ordered{};
     std::vector<Step *> filtered_roots{};
-    nonstd::span<Step *const> roots = step_roots;
+    std::span<Step *const> roots = step_roots;
     if (phase == EmitPhase::Prologue && prologue_filter != PrologueRootFilter::All) {
         for (Step *root : step_roots) {
             bool delayed = prologue_root_is_delayed(root);
             if ((prologue_filter == PrologueRootFilter::Delayed) == delayed) { filtered_roots.push_back(root); }
         }
-        roots = filtered_roots.empty() ? nonstd::span<Step *const>(nullptr, 0)
-                                       : nonstd::span<Step *const>(filtered_roots.data(), filtered_roots.size());
+        roots = filtered_roots.empty() ? std::span<Step *const>()
+                                       : std::span<Step *const>(filtered_roots.data(), filtered_roots.size());
     }
     traverse_steps_postorder_unique(func->step_id_count, roots, [&](Step *x) {
         if (!seen[x->id].empty()) { return; }

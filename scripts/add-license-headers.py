@@ -52,8 +52,7 @@ SKIP_DIRS = {
 SKIP_PATHS = {
     "explorer/app/static/vendor",
     # Copied third-party support headers retain their own upstream notices.
-    "src/simjit/detail/expected.h",
-    "src/simjit/detail/span.h",
+    "src/simjit/detail/expected.h"
 }
 
 HEADER_LINES = (

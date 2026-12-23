@@ -581,7 +581,7 @@ struct AlgebraicVectorizer {
         return false;
     }
 
-    void graph_seed_carrier_dtypes(nonstd::span<Node *const> nodes) {
+    void graph_seed_carrier_dtypes(std::span<Node *const> nodes) {
         for (Node *node : nodes) {
             if (is_synthetic_cast_node(node)) {
                 assign_carrier(node, node->synthetic_dtype);
@@ -597,7 +597,7 @@ struct AlgebraicVectorizer {
         }
     }
 
-    void graph_propagate_carrier_dtypes_once(nonstd::span<Node *> nodes) {
+    void graph_propagate_carrier_dtypes_once(std::span<Node *> nodes) {
         bool changed = true;
         auto accumulate = [&](bool x) { changed = changed || x; };
         while (changed) {
@@ -675,7 +675,7 @@ struct AlgebraicVectorizer {
         }
     }
 
-    void graph_propagate_carrier_dtypes(nonstd::span<Node *> nodes) {
+    void graph_propagate_carrier_dtypes(std::span<Node *> nodes) {
         bool defaulted_predicate_carrier = false;
         do {
             defaulted_predicate_carrier = false;
@@ -1070,7 +1070,7 @@ struct AlgebraicVectorizer {
         return vec_dtype_from_coef(node->step->dtype, assignment.coefs[node->id]).mask();
     }
 
-    std::vector<ComponentCoefRange> graph_component_coef_ranges(nonstd::span<Node *const> nodes) const {
+    std::vector<ComponentCoefRange> graph_component_coef_ranges(std::span<Node *const> nodes) const {
         int component_count = 0;
         for (const Node *node : nodes) {
             SIMJIT_ASSERT(assignment.component_ids[node->id] >= 0);

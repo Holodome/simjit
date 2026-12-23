@@ -1550,7 +1550,7 @@ struct LLVMBuilder {
         SIMJIT_UNREACHABLE();
     }
 
-    void steps_to_llvm(nonstd::span<Step *const> steps) {
+    void steps_to_llvm(std::span<Step *const> steps) {
         for (Step *root : steps) {
             step_to_llvm(root);
         }

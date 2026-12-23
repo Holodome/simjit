@@ -3551,7 +3551,7 @@ static void row_count_shapes() {
         }
         bool scalar_row_count_in_remainder = false;
         traverse_steps_postorder_unique(
-            mir->step_id_count, nonstd::span<mir::Step *const>{mir->remainder_roots}, [&](mir::Step *step) {
+            mir->step_id_count, std::span<mir::Step *const>{mir->remainder_roots}, [&](mir::Step *step) {
                 if (step->is(mir::StepKind::RowCount)) {
                     scalar_row_count_in_remainder = step->dtype.is_scalar() && step->dtype.as_scalar() == I64;
                 }

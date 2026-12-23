@@ -4260,7 +4260,7 @@ struct CompileState {
         SIMJIT_UNREACHABLE();
     }
 
-    void prepare_ldp(nonstd::span<Step *const> steps) {
+    void prepare_ldp(std::span<Step *const> steps) {
         if (!SIMJIT_A64_ASMJIT_LDP) return;
 
         std::vector<std::vector<Step *>> loads;
@@ -4307,7 +4307,7 @@ struct CompileState {
         }
     }
 
-    void disable_index_regs_for_loop_overreads(nonstd::span<Step *const> steps, size_t loop_width) {
+    void disable_index_regs_for_loop_overreads(std::span<Step *const> steps, size_t loop_width) {
         if (!SIMJIT_A64_ASMJIT_INDEX_REGS) { return; }
 
         traverse_steps_postorder_unique(step_map.size(), steps, [&](Step *step) {
@@ -4388,7 +4388,7 @@ struct CompileState {
         return {};
     }
 
-    void disable_index_regs_for_forward_gaps(nonstd::span<Step *const> roots) {
+    void disable_index_regs_for_forward_gaps(std::span<Step *const> roots) {
         if (!SIMJIT_A64_ASMJIT_INDEX_REGS) { return; }
 
         std::vector<size_t> cursors(index_regs.size(), 0);
@@ -4613,7 +4613,7 @@ struct CompileState {
         }
     }
 
-    void compile_steps(nonstd::span<Step *const> steps) {
+    void compile_steps(std::span<Step *const> steps) {
         clear_shifted_counters();
         for (size_t i = 0; i < steps.size(); ++i) {
             Step *left = steps[i];
@@ -4632,7 +4632,7 @@ struct CompileState {
         }
     }
 
-    void compile_prologue_steps(nonstd::span<Step *const> steps) {
+    void compile_prologue_steps(std::span<Step *const> steps) {
         clear_shifted_counters();
         auto add_refcount = [&](Step *s) { bump_refcount(refcounts[s->id]); };
         for (Step *root : steps) {
@@ -4645,7 +4645,7 @@ struct CompileState {
     }
 
     // XXX: This function also collects refcounts. Should rename it.
-    void prepare_special_constants(nonstd::span<Step *const> steps, bool collect_special_constants = true) {
+    void prepare_special_constants(std::span<Step *const> steps, bool collect_special_constants = true) {
         uint64_t need_special_constants = 0;
         auto add_refcount = [&](Step *s) { bump_refcount(refcounts[s->id]); };
         traverse_steps_postorder_unique(step_map.size(), steps, [&](Step *s) {
@@ -4914,7 +4914,7 @@ struct CompileState {
         }
     }
 
-    void init_args(nonstd::span<ArgumentDecl const> func_args, nonstd::span<const hir::ArgumentUsage> usages,
+    void init_args(std::span<ArgumentDecl const> func_args, std::span<const hir::ArgumentUsage> usages,
                    aj::FuncNode *func_node) {
         func_node->set_arg(0, row_count);
 
@@ -4938,7 +4938,7 @@ struct CompileState {
         }
     }
 
-    void init_accs(nonstd::span<Step *const> prologue_roots) {
+    void init_accs(std::span<Step *const> prologue_roots) {
         for (const Step *step : prologue_roots) {
             if (!step->is(StepKind::AccStore)) continue;
             const auto &store_data = step->step_data<StepKind::AccStore>();

@@ -9,7 +9,7 @@ Simjit is a low-latency JIT compiler for column expressions.
 Required for the C++ library:
 
 - CMake 3.20 or newer
-- C++17 compiler
+- C++20 compiler
 - make (optional; used by the project build wrappers)
 - git submodules checked out
 

@@ -4735,7 +4735,7 @@ struct CompileState {
         SIMJIT_UNREACHABLE();
     }
 
-    void compile_steps(nonstd::span<Step *const> steps) {
+    void compile_steps(std::span<Step *const> steps) {
         clear_shifted_counters();
         for (const Step *root : steps) {
             subexpr(root);
@@ -4753,14 +4753,14 @@ struct CompileState {
         return true;
     }
 
-    bool has_delayed_prologue_steps(nonstd::span<Step *const> steps) const {
+    bool has_delayed_prologue_steps(std::span<Step *const> steps) const {
         for (Step *root : steps) {
             if (prologue_root_is_delayed(root)) { return true; }
         }
         return false;
     }
 
-    void compile_prologue_steps(nonstd::span<Step *const> steps, bool delayed = false) {
+    void compile_prologue_steps(std::span<Step *const> steps, bool delayed = false) {
         if (delayed) { SIMJIT_ASSERT(SIMJIT_X64_ASMJIT_DELAY_SCALAR_ACC_INIT); }
         clear_shifted_counters();
         for (Step *root : steps) {
@@ -4779,7 +4779,7 @@ struct CompileState {
         }
     }
 
-    void record_refcounts(nonstd::span<Step *const> steps, bool count_folded_consts = false,
+    void record_refcounts(std::span<Step *const> steps, bool count_folded_consts = false,
                           bool count_main_loop_acc_uses = false) {
         auto add_refcounts = [&](Step *s) { bump_refcount(refcounts[s->id]); };
         traverse_steps_postorder_unique(refcounts.size(), steps, [&](Step *x) {
@@ -4832,7 +4832,7 @@ struct CompileState {
         spill_epilogue_args = !func->main_loop_roots.empty();
     }
 
-    void init_args(nonstd::span<ArgumentDecl const> func_args, nonstd::span<const hir::ArgumentUsage> usages,
+    void init_args(std::span<ArgumentDecl const> func_args, std::span<const hir::ArgumentUsage> usages,
                    aj::FuncNode *func_node) {
         func_node->set_arg(0, row_count);
 
@@ -4859,7 +4859,7 @@ struct CompileState {
         }
     }
 
-    void init_accs(nonstd::span<Step *const> prologue_roots) {
+    void init_accs(std::span<Step *const> prologue_roots) {
         for (const Step *step : prologue_roots) {
             if (!step->is(StepKind::AccStore)) continue;
             const auto &store = step->step_data<StepKind::AccStore>();
@@ -4884,7 +4884,7 @@ struct CompileState {
         }
     }
 
-    void reload_spilled_arguments(nonstd::span<ArgumentDecl const> func_args) {
+    void reload_spilled_arguments(std::span<ArgumentDecl const> func_args) {
         if (!spill_epilogue_args) return;
 
         for (auto it = func_args.rbegin(); it < func_args.rend(); ++it) {

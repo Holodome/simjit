@@ -101,7 +101,6 @@ function(target_enable_static_analysis TARGET_NAME)
                 "--suppress=noExplicitConstructor"
                 "--suppress=preprocessorErrorDirective:*/llvm-c/DataTypes.h"
                 "--suppress=*:*/src/simjit/detail/expected.h"
-                "--suppress=*:*/src/simjit/detail/span.h"
                 "--suppress=useStlAlgorithm"
                 "--suppress=functionStatic"
                 "--suppress=constVariablePointer"
@@ -418,6 +417,7 @@ function(simjit_query_llvm_config prefix)
   separate_arguments(ldflags_list NATIVE_COMMAND "${ldflags}")
   separate_arguments(libs_list NATIVE_COMMAND "${libs}")
   list(FILTER cxxflags_list EXCLUDE REGEX "^-fno-exceptions$")
+  list(FILTER cxxflags_list EXCLUDE REGEX "^-std\=c\\+\\+17$")
 
   set(${prefix}_VERSION "${version}" PARENT_SCOPE)
   set(${prefix}_BINDIR "${bindir}" PARENT_SCOPE)
@@ -499,7 +499,7 @@ set_target_properties(simjit PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
-target_compile_features(simjit PUBLIC cxx_std_17)
+target_compile_features(simjit PUBLIC cxx_std_20)
 
 target_include_directories(simjit
   PUBLIC
@@ -620,7 +620,6 @@ set(simjit_jit_install_headers
   nullable.h
   dynamic_value.h
   detail/arena.h
-  detail/span.h
   detail/expected.h
   detail/function_ref.h
 )

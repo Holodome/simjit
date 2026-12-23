@@ -17,11 +17,6 @@ Python builds have one place to audit.
 - License files:
   - `thirdparty/asmjit/LICENSE.md`
   - `thirdparty/asmjit/db/LICENSE.md`
-- Version note: Simjit intentionally remains on the pre-C++20 AsmJit line
-  (`0bd5787`, March 2026), using the `Holodome/asmjit` `simjit` branch to
-  carry [upstream PR #528](https://github.com/asmjit/asmjit/pull/528). Later
-  2026 AsmJit revisions require C++20; Simjit currently supports C++17 and
-  cannot adopt those revisions wholesale.
 
 ### libdivide
 
@@ -36,16 +31,6 @@ Python builds have one place to audit.
 
 - Project: expected-lite
 - Location: `src/simjit/detail/expected.h`
-- Installed in C++ package: public support header in both `jit` and `toolkit`
-  install profiles
-- Local modification: wrapped into the `simjit::nonstd` namespace
-- License: Boost Software License 1.0
-- License file: `thirdparty/LICENSES/Boost-1.0.txt`
-
-### span-lite
-
-- Project: span-lite
-- Location: `src/simjit/detail/span.h`
 - Installed in C++ package: public support header in both `jit` and `toolkit`
   install profiles
 - Local modification: wrapped into the `simjit::nonstd` namespace

@@ -43,14 +43,14 @@ struct Node {
     constexpr bool is(NodeKind k) const noexcept { return kind == k; }
     constexpr bool is_step(hir::StepKind step_kind) const noexcept { return is(NodeKind::Step) && step->is(step_kind); }
 
-    nonstd::span<Node *> children_span() noexcept {
+    std::span<Node *> children_span() noexcept {
         SIMJIT_ASSERT(child_count <= sizeof(children) / sizeof(children[0]));
-        return nonstd::span{children, child_count};
+        return std::span{children, child_count};
     }
 
-    nonstd::span<const Node *const> children_span() const noexcept {
+    std::span<const Node *const> children_span() const noexcept {
         SIMJIT_ASSERT(child_count <= sizeof(children) / sizeof(children[0]));
-        return nonstd::span{children, child_count};
+        return std::span{children, child_count};
     }
 
     Node *arg() noexcept {

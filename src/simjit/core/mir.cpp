@@ -1226,7 +1226,7 @@ struct MirConstructState {
                 prologue_roots.push_back(x);
             }
         };
-        traverse_steps_postorder_unique(sm.max_id(), nonstd::span<mir::Step *const>{main_loop_roots}, move_const);
+        traverse_steps_postorder_unique(sm.max_id(), std::span<mir::Step *const>{main_loop_roots}, move_const);
     }
 
     // In the end of aggregation we might have several accumulators that we still need to reduce into one. For this we
@@ -3222,7 +3222,7 @@ struct MirConstructState {
         return sm.float_cast({arg, is_unsigned}, to);
     }
 
-    Step *scalar_binary_op_fma_peephole(const hir::Step *step, nonstd::span<Step *const> step_map) {
+    Step *scalar_binary_op_fma_peephole(const hir::Step *step, std::span<Step *const> step_map) {
         const auto &data = step->step_data<hir::StepKind::ArithBinary>();
         ScalarDataType dtype = step->dtype;
         auto lower = [&](const hir::Step *arg) { return step_map[arg->id]; };
@@ -3308,7 +3308,7 @@ struct MirConstructState {
         return nullptr;
     }
 
-    void _lower_hir_root(const hir::Step *step, nonstd::span<Step *const> step_map) {
+    void _lower_hir_root(const hir::Step *step, std::span<Step *const> step_map) {
         SIMJIT_ASSERT(hir::is_root_step(step->kind));
 
 #define ref(_step) step_map[(_step)->id]
@@ -3427,7 +3427,7 @@ struct MirConstructState {
     }
 
     Step *lower_i128_div(const hir::Step *step, const hir::I128DivData &data, Step *left_low, Step *left_high,
-                         Step *right_low, Step *right_high, nonstd::span<Step *> step_map) {
+                         Step *right_low, Step *right_high, std::span<Step *> step_map) {
         if (step->dtype != ScalarDataType::I64 || data.partner == nullptr ||
             data.partner->dtype != ScalarDataType::I64 || data.partner->kind != hir::StepKind::I128Div) {
             messed_up("malformed paired i128 division");
@@ -3451,7 +3451,7 @@ struct MirConstructState {
         return data.high_word ? high : low;
     }
 
-    Step *lower_checked_i128_div(const hir::Step *wrapper, nonstd::span<Step *> step_map) {
+    Step *lower_checked_i128_div(const hir::Step *wrapper, std::span<Step *> step_map) {
         const auto &checked = wrapper->step_data<hir::StepKind::CheckedOp>();
         const hir::Step *step = checked.op;
         if (checked.kind != hir::CheckedOpKind::I128Div || !step->is(hir::StepKind::I128Div) ||
@@ -3536,7 +3536,7 @@ struct MirConstructState {
         return sm.cmp({sum, make_const(128, ScalarDataType::I64), CmpOp::LessEqual, true}, ScalarDataType::I1);
     }
 
-    Step *lower_checked_i128_pair(const hir::Step *wrapper, nonstd::span<Step *> step_map) {
+    Step *lower_checked_i128_pair(const hir::Step *wrapper, std::span<Step *> step_map) {
         const auto &initial = wrapper->step_data<hir::StepKind::CheckedOp>();
         if (initial.partner == nullptr) { messed_up("malformed paired checked i128 operation"); }
         const hir::Step *low_wrapper = nullptr;
@@ -3764,7 +3764,7 @@ struct MirConstructState {
         return step_map[wrapper->id];
     }
 
-    Step *lower_checked_i128_trunc(const hir::Step *wrapper, nonstd::span<Step *> step_map) {
+    Step *lower_checked_i128_trunc(const hir::Step *wrapper, std::span<Step *> step_map) {
         const auto &checked = wrapper->step_data<hir::StepKind::CheckedOp>();
         if (checked.kind != hir::CheckedOpKind::I128Trunc || checked.partner != nullptr ||
             checked.left_low == nullptr || checked.left_high == nullptr || checked.right_low != nullptr ||
@@ -3797,7 +3797,7 @@ struct MirConstructState {
         return result;
     }
 
-    Step *_lower_hir_non_root(const hir::Step *step, nonstd::span<Step *> step_map) {
+    Step *_lower_hir_non_root(const hir::Step *step, std::span<Step *> step_map) {
 #define ref(_step) step_map[(_step)->id]
 
         ScalarDataType sdtype = step->dtype;
@@ -4158,7 +4158,7 @@ struct MirConstructState {
         SIMJIT_UNREACHABLE();
     }
 
-    Step *lower_hir(const hir::Step *hir_step, nonstd::span<Step *> step_map) {
+    Step *lower_hir(const hir::Step *hir_step, std::span<Step *> step_map) {
         if (auto *found = step_map[hir_step->id]) { return found; }
         if (hir_step->is(hir::StepKind::CheckedOp)) {
             const auto &checked = hir_step->step_data<hir::StepKind::CheckedOp>();
@@ -4254,7 +4254,7 @@ struct MirConstructState {
             epilogue_roots.push_back(sm.store1({value, data.dst}, dt));
         }
     }
-    Step *fold_mask_combine_subtrees(nonstd::span<Step *> steps) {
+    Step *fold_mask_combine_subtrees(std::span<Step *> steps) {
         SIMJIT_ASSERT(!steps.empty());
         if (steps.size() == 1) { return steps[0]; }
         SIMJIT_ASSERT(steps.size() % 2 == 0);

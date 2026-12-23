@@ -5,10 +5,10 @@
 
 #pragma once
 
-#include "simjit/detail/span.h"
 #include "simjit/simjit.h"
 
 #include <optional>
+#include <span>
 
 namespace simjit {
 namespace nullable {
@@ -77,9 +77,9 @@ public:
     NullableValue mul_checked(NullableValue left, NullableValue right);
 
     NullableValue greatest(NullableValue left, NullableValue right);
-    NullableValue greatest(nonstd::span<const NullableValue> args);
+    NullableValue greatest(std::span<const NullableValue> args);
     NullableValue least(NullableValue left, NullableValue right);
-    NullableValue least(nonstd::span<const NullableValue> args);
+    NullableValue least(std::span<const NullableValue> args);
 
     NullableValue int_cast(NullableValue arg, ScalarDataType to, IntCastKind kind);
     NullableValue cast(NullableValue arg, ScalarDataType to);
@@ -111,9 +111,9 @@ public:
 
     NullablePredicate predicate_binary(NullablePredicate left, NullablePredicate right, PredicateBinaryOp op);
     NullablePredicate and_(NullablePredicate left, NullablePredicate right);
-    NullablePredicate and_(nonstd::span<const NullablePredicate> args);
+    NullablePredicate and_(std::span<const NullablePredicate> args);
     NullablePredicate or_(NullablePredicate left, NullablePredicate right);
-    NullablePredicate or_(nonstd::span<const NullablePredicate> args);
+    NullablePredicate or_(std::span<const NullablePredicate> args);
 
     Predicate is_null(NullableValue arg);
     Predicate is_not_null(NullableValue arg);
@@ -129,10 +129,10 @@ public:
 
     NullableValue if_else_null(NullablePredicate cond, NullableValue truthy);
     NullableValue if_else(NullablePredicate cond, NullableValue truthy, NullableValue falsy);
-    NullableValue coalesce(nonstd::span<const NullableValue> args);
-    NullableValue case_x_when(NullableValue arg, nonstd::span<const std::pair<NullableValue, NullableValue>> cases,
+    NullableValue coalesce(std::span<const NullableValue> args);
+    NullableValue case_x_when(NullableValue arg, std::span<const std::pair<NullableValue, NullableValue>> cases,
                               std::optional<NullableValue> default_case = {});
-    NullableValue case_when(nonstd::span<const std::pair<NullablePredicate, NullableValue>> cases,
+    NullableValue case_when(std::span<const std::pair<NullablePredicate, NullableValue>> cases,
                             std::optional<NullableValue> default_case = {});
 
     void nbit_store(NullableValue arg, Argument dst, Argument dst_null);

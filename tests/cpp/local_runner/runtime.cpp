@@ -313,7 +313,7 @@ public:
         for (auto _ : state) {
             (void)_;
             simjit::jit::call_fn_ptr(function_.address, rows_,
-                                     nonstd::span<void *>{argument_ptrs.data(), argument_ptrs.size()});
+                                     std::span<void *>{argument_ptrs.data(), argument_ptrs.size()});
             benchmark::ClobberMemory();
         }
         state.SetItemsProcessed(state.iterations() * static_cast<int64_t>(rows_));
@@ -403,7 +403,7 @@ CaseResult execute_case(const BundleCase &item, const RunnerOptions &options) {
                 if (is_output(item.args[i].kind)) arguments[i].zero();
             }
             simjit::jit::call_fn_ptr(impl.function.address, options.rows,
-                                     nonstd::span<void *>{argument_ptrs.data(), argument_ptrs.size()});
+                                     std::span<void *>{argument_ptrs.data(), argument_ptrs.size()});
             for (size_t i = 0; i < item.args.size(); ++i) {
                 if (!is_output(item.args[i].kind)) continue;
                 auto *begin = static_cast<std::byte *>(arguments[i].data());

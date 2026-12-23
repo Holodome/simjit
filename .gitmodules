@@ -1,6 +1,6 @@
 [submodule "thirdparty/asmjit"]
 	path = thirdparty/asmjit
-	url = https://github.com/Holodome/asmjit.git
+	url = git@github.com:asmjit/asmjit.git
 	branch = simjit
 [submodule "thirdparty/pybind11"]
 	path = thirdparty/pybind11

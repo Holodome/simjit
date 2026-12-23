@@ -81,7 +81,7 @@ reject_include() {
   local object="$base_dir/negative-${include_name//\//_}.o"
 
   printf '#include <%s>\nint main() { return 0; }\n' "$include_name" > "$source"
-  if "$cxx_bin" -std=c++17 -I "$install_dir/include" -c "$source" -o "$object" >/dev/null 2>&1; then
+  if "$cxx_bin" -std=c++20 -I "$install_dir/include" -c "$source" -o "$object" >/dev/null 2>&1; then
     printf 'unexpectedly compiled forbidden include: %s\n' "$include_name" >&2
     exit 1
   fi
@@ -281,7 +281,6 @@ require_file "$jit_install/include/simjit/jit.h"
 require_file "$jit_install/include/simjit/nullable.h"
 require_file "$jit_install/include/simjit/dynamic_value.h"
 require_file "$jit_install/include/simjit/detail/arena.h"
-require_file "$jit_install/include/simjit/detail/span.h"
 require_file "$jit_install/include/simjit/detail/expected.h"
 check_cmake_package_metadata "$jit_install"
 require_file "$jit_install/share/doc/simjit/LICENSE"

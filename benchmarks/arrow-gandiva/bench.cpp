@@ -881,7 +881,7 @@ Prepared prepare_simjit(const std::shared_ptr<Data> &d, Workload w, simjit::jit:
             for (size_t n = 0; n < 7; ++n)
                 add_scalar(n);
         }
-        simjit::jit::call_fn_ptr(compiled, size_t(d->rows), simjit::nonstd::span<void *>(args.data(), args.size()));
+        simjit::jit::call_fn_ptr(compiled, size_t(d->rows), std::span<void *>(args.data(), args.size()));
         if (is_selection(w)) next->indices.resize(size_t(count));
         *out = std::move(next);
     };

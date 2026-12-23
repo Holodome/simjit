@@ -435,7 +435,7 @@ struct ArmNeonCppEmitter : CppEmitterBase {
         return data.addr.arg < mask_shift_writers.size() && mask_shift_writers[data.addr.arg].active;
     }
 
-    void collect_arm_special_constants(nonstd::span<Step *const> step_roots, EmitPhase phase) {
+    void collect_arm_special_constants(std::span<Step *const> step_roots, EmitPhase phase) {
         traverse_steps_postorder_unique(func->step_id_count, step_roots, [&](Step *step) {
             if (step->is(StepKind::Load) && step->dtype.is_mask()) {
                 switch (step->dtype.as_mask()) {
@@ -463,7 +463,7 @@ struct ArmNeonCppEmitter : CppEmitterBase {
         });
     }
 
-    void collect_arm_helpers(nonstd::span<Step *const> step_roots) {
+    void collect_arm_helpers(std::span<Step *const> step_roots) {
         traverse_steps_postorder_unique(func->step_id_count, step_roots, [&](Step *step) {
             if (!step->is(StepKind::Fpclass)) { return; }
             const auto &data = step->step_data<StepKind::Fpclass>();

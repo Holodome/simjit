@@ -34,7 +34,7 @@ if(NOT TARGET simjit::simjit)
   set_target_properties(simjit::simjit PROPERTIES
     IMPORTED_LOCATION "${_simjit_lib_dir}/@SIMJIT_CONFIG_SIMJIT_LIBRARY_NAME@"
     INTERFACE_INCLUDE_DIRECTORIES "${_simjit_include_dir}"
-    INTERFACE_COMPILE_FEATURES cxx_std_17
+    INTERFACE_COMPILE_FEATURES cxx_std_20
     INTERFACE_COMPILE_DEFINITIONS "${_simjit_compile_definitions}")
 
   if(@SIMJIT_CONFIG_ENABLE_ASMJIT@)

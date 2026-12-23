@@ -6,20 +6,19 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <new>
+#include <span>
 #include <type_traits>
 #include <utility>
 
-#include "simjit/detail/span.h"
 #include "simjit/simjit.h"
-
-#include <cstdint>
 
 namespace simjit {
 
-template <typename T> using ArenaArray = nonstd::span<T>;
+template <typename T> using ArenaArray = std::span<T>;
 
 // This arena does not track destructors and simply frees whole blocks in clear()/destructor.
 // It should only be used for types with trivial destructors.
@@ -116,7 +115,7 @@ public:
         return ArenaArray<T>{start, end};
     }
 
-    template <typename T> ArenaArray<T> copy_array(nonstd::span<const T> other) {
+    template <typename T> ArenaArray<T> copy_array(std::span<const T> other) {
         static_assert(alignof(T) <= alignment);
         static_assert(std::is_trivially_destructible_v<T>);
         size_t count = other.size();

@@ -279,7 +279,7 @@ void analyze_argument_usage(Function *func) {
     func->argument_usage = func->ctx->arena->copy_array<ArgumentUsage>(usages);
 }
 
-static void show_step(const Step *step, nonstd::span<uint32_t const> show_cache, std::string &buf) {
+static void show_step(const Step *step, std::span<uint32_t const> show_cache, std::string &buf) {
 #define wr_(...) simjit::format_to(buf, __VA_ARGS__)
 #define wr(...)           \
     do {                  \
