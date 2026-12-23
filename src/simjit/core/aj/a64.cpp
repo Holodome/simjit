@@ -4998,6 +4998,8 @@ static void compile_asmjit(const mir::Function *func, aja64::Compiler &cc, aj::C
     // We only use them in SIMD code.
     if (!func->main_loop_roots.empty()) { state.prepare_special_constants(func->main_loop_roots); }
     if (!func->remainder_roots.empty()) { state.prepare_special_constants(func->remainder_roots, false); }
+    // Just collect refcounts here
+    if (!func->epilogue_roots.empty()) { state.prepare_special_constants(func->epilogue_roots, false); }
 
     // Prologue
 

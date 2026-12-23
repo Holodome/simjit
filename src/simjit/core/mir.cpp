@@ -1410,20 +1410,23 @@ struct MirConstructState {
         } else {
             hi = tmp;
         }
-        Step *zero = make_const(0, ScalarDataType::I64);
         std::vector<I128AggState> low_values;
         for (uint32_t copy = 0; copy < group.main_count(); ++copy) {
             Step *low = sm.acc_load(group.main(copy, 0), vect_result->acc_dtypes[group.hir_idx]);
             VecDataType vdtype = low->dtype.as_vec();
             for (size_t lane = 0; lane < vdtype.nelems(); ++lane) {
                 Step *lane_low = sm.vec_extract({low, static_cast<uint8_t>(lane)}, ScalarDataType::I64);
-                low_values.push_back({lane_low, zero});
+                low_values.push_back({lane_low, nullptr});
             }
         }
         Step *remainder_low = sm.acc_load(group.remainder(0), ScalarDataType::I64);
-        low_values.push_back({remainder_low, zero});
+        low_values.push_back({remainder_low, nullptr});
         I128AggState result = i128_agg_fold_values(ArithBinaryOp::Add, std::move(low_values));
-        result.high = sm.arith_bin({result.high, hi, ArithBinaryOp::Add}, ScalarDataType::I64);
+        if (result.high) {
+            result.high = sm.arith_bin({result.high, hi, ArithBinaryOp::Add}, ScalarDataType::I64);
+        } else {
+            result.high = hi;
+        }
         epilogue_roots.push_back(sm.store1({result.low, group.dst_arg, 0}, ScalarDataType::I64));
         epilogue_roots.push_back(sm.store1({result.high, group.dst_arg, 8}, ScalarDataType::I64));
     }
@@ -1642,8 +1645,24 @@ struct MirConstructState {
     I128AggState i128_agg_combine(ArithBinaryOp op, I128AggState acc, I128AggState arg, DataType dtype) {
         switch (op) {
         case ArithBinaryOp::Add: {
+            if (arg.high == nullptr && acc.high == nullptr) {
+                Step *low = sm.arith_bin({arg.low, acc.low, ArithBinaryOp::Add}, dtype);
+                Step *overflow = dtype.is_vec() ? sm.cmp({low, acc.low, CmpOp::Less, true}, dtype.as_vec().mask())
+                                                : sm.cmp({low, acc.low, CmpOp::Less, true}, ScalarDataType::I1);
+                Step *hi = sm.select({overflow, make_const(1, dtype), make_const(0, dtype)}, dtype);
+                return {low, hi};
+            }
             Step *low = sm.arith_bin({arg.low, acc.low, ArithBinaryOp::Add}, dtype);
-            Step *hi = sm.arith_bin({arg.high, acc.high, ArithBinaryOp::Add}, dtype);
+            Step *hi = nullptr;
+            if (arg.high && acc.high) {
+                hi = sm.arith_bin({arg.high, acc.high, ArithBinaryOp::Add}, dtype);
+            } else if (arg.high) {
+                hi = arg.high;
+            } else {
+                SIMJIT_ASSERT(acc.high);
+                hi = acc.high;
+            }
+            SIMJIT_ASSERT(hi);
             Step *overflow = dtype.is_vec() ? sm.cmp({low, acc.low, CmpOp::Less, true}, dtype.as_vec().mask())
                                             : sm.cmp({low, acc.low, CmpOp::Less, true}, ScalarDataType::I1);
             Step *added = sm.arith_bin({hi, make_const(1, dtype), ArithBinaryOp::Add}, dtype);

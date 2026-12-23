@@ -4828,6 +4828,7 @@ struct CompileState {
         has_main_loop = !func->main_loop_roots.empty();
         if (!func->main_loop_roots.empty()) record_refcounts(func->main_loop_roots, true, true);
         if (!func->remainder_roots.empty()) record_refcounts(func->remainder_roots, true);
+        if (!func->epilogue_roots.empty()) record_refcounts(func->epilogue_roots);
 
         spill_epilogue_args = !func->main_loop_roots.empty();
     }
