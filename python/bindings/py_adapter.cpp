@@ -1480,23 +1480,23 @@ static const PyBufferHandle &require_bound_buffer(const NameMap<PyBufferHandle> 
     throw py::value_error(sj::format("buffer %.*s is missing", SV(name)));
 }
 
-static std::vector<void *> materialize_pointer_table(const NameMap<PyBufferHandle> &buffers,
-                                                     const std::vector<NativePointerBinding> &plan) {
+static std::vector<uintptr_t> materialize_pointer_table(const NameMap<PyBufferHandle> &buffers,
+                                                        const std::vector<NativePointerBinding> &plan) {
     size_t slot_count = 0;
     for (const NativePointerBinding &binding : plan) {
         slot_count = std::max(slot_count, binding.slot + 1);
     }
 
-    std::vector<void *> ptrs(slot_count, nullptr);
+    std::vector<uintptr_t> ptrs(slot_count, 0);
     for (const NativePointerBinding &binding : plan) {
-        if (ptrs[binding.slot] != nullptr) {
+        if (ptrs[binding.slot] != 0) {
             const char *kind = binding.null_buffer ? "null argument" : "argument";
             throw py::value_error(sj::format("conflicting %s name %.*s", kind, SV(binding.name)));
         }
 
         const PyBufferHandle &handle = require_bound_buffer(buffers, binding.name);
         py::buffer buf = binding.null_buffer ? handle.null_buf.cast<py::buffer>() : handle.buf;
-        ptrs[binding.slot] = binding.writable ? buf.request(true).ptr : buf.request().ptr;
+        ptrs[binding.slot] = uintptr_t(binding.writable ? buf.request(true).ptr : buf.request().ptr);
     }
     return ptrs;
 }
@@ -1507,7 +1507,7 @@ lower_resolved_native_and_collect_pointer_plan(const NameMap<BufferDesc> &buffer
     return run_native_builder_call([&]() { return build_native_pointer_plan(builder, buffers, program, n); });
 }
 
-static std::vector<void *>
+static std::vector<uintptr_t>
 build_resolved_native_pointer_table(const py::dict &buffers, const DslProgram &program, size_t n,
                                     std::vector<NativePointerBinding> *pointer_plan_out = nullptr) {
     NameMap<PyBufferHandle> parsed_buffers = parse_buffers(buffers);
@@ -1517,7 +1517,7 @@ build_resolved_native_pointer_table(const py::dict &buffers, const DslProgram &p
     sj::FunctionBuilder builder(ctx);
     std::vector<NativePointerBinding> plan =
         lower_resolved_native_and_collect_pointer_plan(buffer_descs, program, n, builder);
-    std::vector<void *> ptrs = materialize_pointer_table(parsed_buffers, plan);
+    std::vector<uintptr_t> ptrs = materialize_pointer_table(parsed_buffers, plan);
     if (pointer_plan_out != nullptr) { *pointer_plan_out = std::move(plan); }
     return ptrs;
 }
@@ -1684,8 +1684,8 @@ py::dict inspect_serialized_function(std::string_view serialized, std::string_vi
 
 namespace {
 
-static void execute_function(void *fn, size_t n, const std::vector<void *> &ptrs) {
-    sj::jit::call_fn_ptr(fn, n, std::span<void *>{const_cast<void **>(ptrs.data()), ptrs.size()});
+static void execute_function(void *fn, size_t n, std::span<uintptr_t const> ptrs) {
+    sj::jit::call_fn_ptr(fn, n, ptrs);
 }
 
 struct NativeRuntimeOutput {
@@ -2125,8 +2125,8 @@ struct PreparedProgramState {
     std::shared_ptr<SessionState> session_state;
     void *fn = nullptr;
     size_t n = 0;
-    std::vector<void *> ptrs{};
-    std::vector<void *> pointer_template{};
+    std::vector<uintptr_t> ptrs{};
+    std::vector<uintptr_t> pointer_template{};
     std::vector<NativePointerBinding> pointer_plan{};
     std::vector<NativeRuntimeOutputSpec> output_specs{};
     size_t generation = 0;
@@ -2157,7 +2157,7 @@ prepare_native_runtime_program_state(std::shared_ptr<SessionState> session_state
     sj::FunctionBuilder pointer_builder(pointer_context);
     std::vector<NativePointerBinding> pointer_plan =
         lower_resolved_native_and_collect_pointer_plan(buffer_descs, plan.program, plan.n, pointer_builder);
-    std::vector<void *> ptrs = materialize_pointer_table(parsed_buffers, pointer_plan);
+    std::vector<uintptr_t> ptrs = materialize_pointer_table(parsed_buffers, pointer_plan);
     sj::jit::CompilePolicy compile_policy = session_state->jit.policy();
     sj::CodeTransformations transformations = session_state->jit.transformations();
     std::string identifier = make_resolved_native_function_identifier(
@@ -2311,7 +2311,7 @@ void run_explicit_native(SessionState &state, const py::dict &buffers, py::handl
             make_buffer_handle(LogicalType(sj::ScalarDataType::I8), safety_check_buffer, 1, false, false);
     }
     std::vector<NativePointerBinding> pointer_plan;
-    std::vector<void *> ptrs = build_resolved_native_pointer_table(bound_buffers, program, n, &pointer_plan);
+    std::vector<uintptr_t> ptrs = build_resolved_native_pointer_table(bound_buffers, program, n, &pointer_plan);
     std::string identifier = make_resolved_native_function_identifier(program, bound_buffers, pointer_plan,
                                                                       NativeRuntimeOutputKind::Explicit,
                                                                       state.jit.policy(), state.jit.transformations());
@@ -2342,7 +2342,8 @@ void run_prepared_program_state(PreparedProgramState &state, py::handle inputs) 
     check_prepared_program_valid(state);
     if (!inputs.is_none()) {
         py::dict rebound_buffers = rebind_prepared_program_buffers(state, inputs);
-        std::vector<void *> rebound_ptrs = build_resolved_native_pointer_table(rebound_buffers, state.program, state.n);
+        std::vector<uintptr_t> rebound_ptrs =
+            build_resolved_native_pointer_table(rebound_buffers, state.program, state.n);
         state.buffers = std::move(rebound_buffers);
         state.ptrs = std::move(rebound_ptrs);
     }
@@ -2364,7 +2365,8 @@ void release_prepared_program_outputs(PreparedProgramState &state) {
     state.ptrs.clear();
 }
 
-static void patch_prepared_output_pointers(std::vector<void *> &ptrs, const std::vector<NativeRuntimeOutput> &outputs,
+static void patch_prepared_output_pointers(std::vector<uintptr_t> &ptrs,
+                                           const std::vector<NativeRuntimeOutput> &outputs,
                                            const std::vector<NativePointerBinding> &pointer_plan) {
     for (const NativePointerBinding &binding : pointer_plan) {
         auto output = std::find_if(outputs.begin(), outputs.end(), [&](const NativeRuntimeOutput &candidate) {
@@ -2372,11 +2374,11 @@ static void patch_prepared_output_pointers(std::vector<void *> &ptrs, const std:
         });
         if (output == outputs.end()) { continue; }
         if (!binding.null_buffer && output->raw_data != nullptr) {
-            ptrs[binding.slot] = output->raw_data;
+            ptrs[binding.slot] = (uintptr_t)output->raw_data;
             continue;
         }
         py::buffer buffer = binding.null_buffer ? output->validity.cast<py::buffer>() : output->data.cast<py::buffer>();
-        ptrs[binding.slot] = buffer.request(true).ptr;
+        ptrs[binding.slot] = (uintptr_t)buffer.request(true).ptr;
     }
 }
 
@@ -2404,7 +2406,7 @@ static auto run_prepared_program_fresh_impl(PreparedProgramState &state, bool na
             outputs.push_back(allocate_pyarrow_output(state.buffers, spec, state.output_module, false));
         }
     }
-    std::vector<void *> ptrs = state.pointer_template;
+    std::vector<uintptr_t> ptrs = state.pointer_template;
     patch_prepared_output_pointers(ptrs, outputs, state.pointer_plan);
 
     state.outputs = std::move(outputs);

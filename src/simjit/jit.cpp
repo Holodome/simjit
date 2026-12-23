@@ -694,27 +694,27 @@ void JitContext::clear() {
     impl_->ctx_.build_limits = saved_build_limits;
 }
 
-template <size_t... Idxs> using RawFunctionPtr = void (*)(size_t, decltype((void)Idxs, (void *)nullptr)...);
+template <size_t... Idxs> using RawFunctionPtr = void (*)(size_t, decltype((void)Idxs, uintptr_t(0))...);
 
 template <size_t... Idxs>
-static void call_fn_ptr_impl(void *fn, size_t n, std::span<void *> args, std::index_sequence<Idxs...>) {
+static void call_fn_ptr_impl(void *fn, size_t n, std::span<uintptr_t const> args, std::index_sequence<Idxs...>) {
     (void)args;
     using FnPtr = RawFunctionPtr<Idxs...>;
     ((FnPtr)(fn))(n, args[Idxs]...);
 }
 
-template <size_t N> static void call_fn_ptr_n(void *fn, size_t n, std::span<void *> args) {
+template <size_t N> static void call_fn_ptr_n(void *fn, size_t n, std::span<uintptr_t const> args) {
     SIMJIT_ASSERT(args.size() == N);
     call_fn_ptr_impl(fn, n, args, std::make_index_sequence<N>{});
 }
 
-using CallFnPtrThunk = void (*)(void *, size_t, std::span<void *>);
+using CallFnPtrThunk = void (*)(void *, size_t, std::span<uintptr_t const>);
 
 template <size_t... Idxs> static constexpr auto make_call_fn_ptr_table(std::index_sequence<Idxs...>) {
     return std::array<CallFnPtrThunk, sizeof...(Idxs)>{&call_fn_ptr_n<Idxs>...};
 }
 
-void call_fn_ptr(void *fn, size_t n, std::span<void *> args) {
+void call_fn_ptr(void *fn, size_t n, std::span<uintptr_t const> args) {
     static constexpr auto dispatch_table =
         make_call_fn_ptr_table(std::make_index_sequence<MaxFunctionArgumentCount + 1>{});
     if (args.size() >= dispatch_table.size() || args.empty()) {

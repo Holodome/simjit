@@ -41,7 +41,7 @@ struct PreparedKernel {
     std::shared_ptr<SessionState> state;
     void *fn = nullptr;
     size_t n = 0;
-    std::vector<void *> ptrs{};
+    std::vector<uintptr_t> ptrs{};
     size_t generation = 0;
     py::object buffers;
     py::object resolved;

@@ -456,13 +456,12 @@ static void api_rt_best_effort_records_vectorization_error() {
 }
 
 static void api_rt_raw_call_errors() {
-    expect_api_rt_simjit_error([&]() { call_fn_ptr(nullptr, 0, std::span<void *>{}); }, ErrorModule::JIT,
+    expect_api_rt_simjit_error([&]() { call_fn_ptr(nullptr, 0, std::span<uintptr_t>{}); }, ErrorModule::JIT,
                                ErrorKind::JitFailure, ErrorSubKind::LimitExceeded, "empty raw call args");
 
-    std::array<void *, MaxFunctionArgumentCount + 1> too_many_args{};
-    expect_api_rt_simjit_error(
-        [&]() { call_fn_ptr(nullptr, 0, std::span<void *>{too_many_args.data(), too_many_args.size()}); },
-        ErrorModule::JIT, ErrorKind::JitFailure, ErrorSubKind::LimitExceeded, "too many raw call args");
+    std::array<uintptr_t, MaxFunctionArgumentCount + 1> too_many_args{};
+    expect_api_rt_simjit_error([&]() { call_fn_ptr(nullptr, 0, too_many_args); }, ErrorModule::JIT,
+                               ErrorKind::JitFailure, ErrorSubKind::LimitExceeded, "too many raw call args");
 }
 
 static void api_rt_bug_report() {

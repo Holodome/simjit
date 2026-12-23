@@ -794,11 +794,11 @@ Prepared prepare_simjit(const std::shared_ptr<Data> &d, Workload w, simjit::jit:
             next->scalars.back() = std::numeric_limits<int64_t>::min();
         }
 
-        std::vector<void *> args;
-        auto addq = [&](QCol c) { args.push_back(const_cast<int64_t *>(d->q[size_t(c)]->raw_values())); };
-        auto addi = [&](ICol c) { args.push_back(const_cast<int32_t *>(d->i[size_t(c)]->raw_values())); };
-        auto add_array = [&](size_t n) { args.push_back(next->arrays[n].data()); };
-        auto add_scalar = [&](size_t n) { args.push_back(&next->scalars[n]); };
+        std::vector<uintptr_t> args;
+        auto addq = [&](QCol c) { args.push_back(uintptr_t(d->q[size_t(c)]->raw_values())); };
+        auto addi = [&](ICol c) { args.push_back(uintptr_t(d->i[size_t(c)]->raw_values())); };
+        auto add_array = [&](size_t n) { args.push_back((uintptr_t)next->arrays[n].data()); };
+        auto add_scalar = [&](size_t n) { args.push_back((uintptr_t)&next->scalars[n]); };
         int64_t count = 0;
         if (w == Workload::PricingProjection) {
             addq(Price);
@@ -848,8 +848,8 @@ Prepared prepare_simjit(const std::shared_ptr<Data> &d, Workload w, simjit::jit:
             addq(Cost);
             addi(Quantity);
             addi(Shipdate);
-            args.push_back(next->indices.data());
-            args.push_back(&count);
+            args.push_back((uintptr_t)next->indices.data());
+            args.push_back((uintptr_t)&count);
         } else if (w == Workload::TpchQ6Revenue) {
             addq(Price);
             addi(Discount);
@@ -881,7 +881,7 @@ Prepared prepare_simjit(const std::shared_ptr<Data> &d, Workload w, simjit::jit:
             for (size_t n = 0; n < 7; ++n)
                 add_scalar(n);
         }
-        simjit::jit::call_fn_ptr(compiled, size_t(d->rows), std::span<void *>(args.data(), args.size()));
+        simjit::jit::call_fn_ptr(compiled, size_t(d->rows), args);
         if (is_selection(w)) next->indices.resize(size_t(count));
         *out = std::move(next);
     };

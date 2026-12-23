@@ -275,7 +275,10 @@ template <typename... Args> struct KernelSignature<void(size_t, Args...)> {
     }
 };
 
-void call_fn_ptr(void *fn, size_t n, std::span<void *> args);
+void call_fn_ptr(void *fn, size_t n, std::span<uintptr_t const> args);
+inline void call_fn_ptr(void *fn, size_t n, std::span<void *const> args) {
+    call_fn_ptr(fn, n, std::span<uintptr_t const>((uintptr_t *)args.data(), args.size()));
+}
 
 template <typename Sig> struct FunctionHolder {
     static_assert(sizeof(Sig *) == 0, "kernel signature must be a void function type starting with size_t, followed by "
