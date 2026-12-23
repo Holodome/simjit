@@ -9,7 +9,7 @@
 #include "simjit/detail/arena.h"
 #include "simjit/simjit.h"
 
-#include <optional>
+#include <type_traits>
 
 namespace simjit {
 
@@ -24,39 +24,39 @@ struct Constant {
 };
 
 namespace detail {
-constexpr bool arith_constant(int) noexcept {
+consteval bool arith_constant(int) noexcept {
     return true;
 }
-constexpr bool arith_constant(long) noexcept {
+consteval bool arith_constant(long) noexcept {
     return true;
 }
-constexpr bool arith_constant(long long) noexcept {
+consteval bool arith_constant(long long) noexcept {
     return true;
 }
-constexpr bool arith_constant(double) noexcept {
+consteval bool arith_constant(double) noexcept {
     return true;
 }
-template <typename T> constexpr bool arith_constant(T) noexcept {
+template <typename T> consteval bool arith_constant(T) noexcept {
     return false;
 }
 
-constexpr bool bit_constant(int) noexcept {
+consteval bool bit_constant(int) noexcept {
     return true;
 }
-constexpr bool bit_constant(long) noexcept {
+consteval bool bit_constant(long) noexcept {
     return true;
 }
-constexpr bool bit_constant(long long) noexcept {
+consteval bool bit_constant(long long) noexcept {
     return true;
 }
-template <typename T> constexpr bool bit_constant(T) noexcept {
+template <typename T> consteval bool bit_constant(T) noexcept {
     return false;
 }
 
-constexpr bool predicate_constant(bool) noexcept {
+consteval bool predicate_constant(bool) noexcept {
     return true;
 }
-template <typename T> constexpr bool predicate_constant(T) noexcept {
+template <typename T> consteval bool predicate_constant(T) noexcept {
     return false;
 }
 } // namespace detail
@@ -137,43 +137,49 @@ inline Predicate operator>=(Value x, Value y) {
     return builder_of(x.step_)->cmp(x, y, CmpOp::GreaterEqual);
 }
 
-#define SIMJIT_ARITH_CONST_OP(op, arith_op)                                                                \
-    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
-    inline Value operator op(Value x, T c) {                                                               \
-        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double");       \
-        FunctionBuilder *builder = builder_of(x.step_);                                                    \
-        return builder->arith_binary(x, constant_value(builder, Constant(c), x.dtype()), arith_op);        \
-    }                                                                                                      \
-    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
-    inline Value operator op(T c, Value x) {                                                               \
-        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double");       \
-        FunctionBuilder *builder = builder_of(x.step_);                                                    \
-        return builder->arith_binary(constant_value(builder, Constant(c), x.dtype()), x, arith_op);        \
+#define SIMJIT_ARITH_CONST_OP(op, arith_op)                                                          \
+    template <typename T>                                                                            \
+        requires std::is_arithmetic_v<T>                                                             \
+    inline Value operator op(Value x, T c) {                                                         \
+        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double"); \
+        FunctionBuilder *builder = builder_of(x.step_);                                              \
+        return builder->arith_binary(x, constant_value(builder, Constant(c), x.dtype()), arith_op);  \
+    }                                                                                                \
+    template <typename T>                                                                            \
+        requires std::is_arithmetic_v<T>                                                             \
+    inline Value operator op(T c, Value x) {                                                         \
+        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double"); \
+        FunctionBuilder *builder = builder_of(x.step_);                                              \
+        return builder->arith_binary(constant_value(builder, Constant(c), x.dtype()), x, arith_op);  \
     }
 
-#define SIMJIT_CMP_CONST_OP(op, cmp_op)                                                                    \
-    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
-    inline Predicate operator op(Value x, T c) {                                                           \
-        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double");       \
-        FunctionBuilder *builder = builder_of(x.step_);                                                    \
-        return builder->cmp(x, constant_value(builder, Constant(c), x.dtype()), cmp_op);                   \
-    }                                                                                                      \
-    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
-    inline Predicate operator op(T c, Value x) {                                                           \
-        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double");       \
-        FunctionBuilder *builder = builder_of(x.step_);                                                    \
-        return builder->cmp(constant_value(builder, Constant(c), x.dtype()), x, cmp_op);                   \
+#define SIMJIT_CMP_CONST_OP(op, cmp_op)                                                              \
+    template <typename T>                                                                            \
+        requires std::is_arithmetic_v<T>                                                             \
+    inline Predicate operator op(Value x, T c) {                                                     \
+        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double"); \
+        FunctionBuilder *builder = builder_of(x.step_);                                              \
+        return builder->cmp(x, constant_value(builder, Constant(c), x.dtype()), cmp_op);             \
+    }                                                                                                \
+    template <typename T>                                                                            \
+        requires std::is_arithmetic_v<T>                                                             \
+    inline Predicate operator op(T c, Value x) {                                                     \
+        static_assert(detail::arith_constant(T{}), "constant operand must be an integer or double"); \
+        FunctionBuilder *builder = builder_of(x.step_);                                              \
+        return builder->cmp(constant_value(builder, Constant(c), x.dtype()), x, cmp_op);             \
     }
 
 #define SIMJIT_PRED_CONST_OP(op, pred_op)                                                                              \
-    template <typename T, std::enable_if_t<std::is_same_v<T, bool>, int> = 0>                                          \
+    template <typename T>                                                                                              \
+        requires std::is_same_v<T, bool>                                                                               \
     inline Predicate operator op(Predicate x, T c) {                                                                   \
         static_assert(detail::predicate_constant(T{}), "predicate constant must be bool");                             \
         FunctionBuilder *builder = builder_of(x.step_);                                                                \
         return builder->predicate_binary(x, Predicate{constant_value(builder, Constant(c), ScalarDataType::I1).step_}, \
                                          pred_op);                                                                     \
     }                                                                                                                  \
-    template <typename T, std::enable_if_t<std::is_same_v<T, bool>, int> = 0>                                          \
+    template <typename T>                                                                                              \
+        requires std::is_same_v<T, bool>                                                                               \
     inline Predicate operator op(T c, Predicate x) {                                                                   \
         static_assert(detail::predicate_constant(T{}), "predicate constant must be bool");                             \
         FunctionBuilder *builder = builder_of(x.step_);                                                                \
@@ -181,18 +187,20 @@ inline Predicate operator>=(Value x, Value y) {
                                          pred_op);                                                                     \
     }
 
-#define SIMJIT_BIT_CONST_OP(op, bit_op, flags)                                                             \
-    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
-    inline Value operator op(Value x, T c) {                                                               \
-        static_assert(detail::bit_constant(T{}), "bitwise constant must be an integer");                   \
-        FunctionBuilder *builder = builder_of(x.step_);                                                    \
-        return builder->arith_binary(x, constant_value(builder, Constant(c), x.dtype()), bit_op, flags);   \
-    }                                                                                                      \
-    template <typename T, std::enable_if_t<std::is_integral_v<T> || std::is_floating_point_v<T>, int> = 0> \
-    inline Value operator op(T c, Value x) {                                                               \
-        static_assert(detail::bit_constant(T{}), "bitwise constant must be an integer");                   \
-        FunctionBuilder *builder = builder_of(x.step_);                                                    \
-        return builder->arith_binary(constant_value(builder, Constant(c), x.dtype()), x, bit_op, flags);   \
+#define SIMJIT_BIT_CONST_OP(op, bit_op, flags)                                                           \
+    template <typename T>                                                                                \
+        requires std::is_arithmetic_v<T>                                                                 \
+    inline Value operator op(Value x, T c) {                                                             \
+        static_assert(detail::bit_constant(T{}), "bitwise constant must be an integer");                 \
+        FunctionBuilder *builder = builder_of(x.step_);                                                  \
+        return builder->arith_binary(x, constant_value(builder, Constant(c), x.dtype()), bit_op, flags); \
+    }                                                                                                    \
+    template <typename T>                                                                                \
+        requires std::is_arithmetic_v<T>                                                                 \
+    inline Value operator op(T c, Value x) {                                                             \
+        static_assert(detail::bit_constant(T{}), "bitwise constant must be an integer");                 \
+        FunctionBuilder *builder = builder_of(x.step_);                                                  \
+        return builder->arith_binary(constant_value(builder, Constant(c), x.dtype()), x, bit_op, flags); \
     }
 
 SIMJIT_ARITH_CONST_OP(+, ArithBinaryOp::Add)
