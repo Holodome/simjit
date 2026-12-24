@@ -1272,7 +1272,7 @@ struct CompileState {
             uint8_t lo_idx[64] = {};
             uint8_t hi_idx[64] = {};
             for (size_t k = 0; k < width; ++k) {
-                size_t lo_value = (k % 2 == 0) ? k / 2 : half_width + (k - 1) / 2;
+                size_t lo_value = (k % 2 == 0) ? k / 2 : width + (k - 1) / 2;
                 size_t hi_value = (k % 2 == 0) ? half_width + k / 2 : width + half_width + (k - 1) / 2;
                 for (size_t byte = 0; byte < esz; ++byte) {
                     lo_idx[k * esz + byte] = uint8_t(lo_value >> (8 * byte));

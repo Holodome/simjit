@@ -1235,7 +1235,7 @@ struct X86CppEmitter : CppEmitterBase {
                         for (size_t byte = 0; byte < 8; ++byte) {
                             size_t pos = q * 8 + byte;
                             size_t k = pos / esz;
-                            size_t value = (k % 2 == 0) ? parity_base + k / 2 : half_width + parity_base + (k - 1) / 2;
+                            size_t value = (k % 2 == 0) ? parity_base + k / 2 : width + parity_base + (k - 1) / 2;
                             chunk |= uint64_t((value >> (8 * (pos % esz))) & 0xff) << (8 * byte);
                         }
                         if (qi != 0) { idx += ", "; }
