@@ -4671,10 +4671,12 @@ struct CompileState {
         cc.lea(expanded, ax86::ptr(expanded, expanded, 1));
         MaskR hi_cond = create_mask_reg(mdtype);
         gp_to_mask(mdtype, hi_cond, expanded);
+        auto lo_mem = vec_pair_mem(data.dst, vdtype, 0);
+        auto hi_mem = vec_pair_mem(data.dst, vdtype, 1);
         cc.k(lo_cond);
-        vec_mov(cc, vec_pair_mem(data.dst, vdtype, 0), lo, data.kind, vdtype);
+        vec_mov(cc, lo_mem, lo, data.kind, vdtype);
         cc.k(hi_cond);
-        vec_mov(cc, vec_pair_mem(data.dst, vdtype, 1), hi, data.kind, vdtype);
+        vec_mov(cc, hi_mem, hi, data.kind, vdtype);
         return {};
     }
 
