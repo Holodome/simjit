@@ -4427,8 +4427,8 @@ struct CompileState {
         cc.vmovdqu64(packed_high, low);
         vec_permute2(cc, packed_low, table->lo, high, dtype);
         vec_permute2(cc, packed_high, table->hi, high, dtype);
-        cc.k(low_mask).vpcompressq(packed_low, packed_low);
-        cc.k(high_mask).vpcompressq(packed_high, packed_high);
+        cc.k(low_mask).z().vpcompressq(packed_low, packed_low);
+        cc.k(high_mask).z().vpcompressq(packed_high, packed_high);
 
         GpR addr = cc.new_gp64();
         cc.lea(addr, ax86::ptr(acc.r64(), acc.r64(), 0));
