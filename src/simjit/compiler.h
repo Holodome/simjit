@@ -10,6 +10,7 @@
 #include "simjit/simjit.h"
 
 #include <vector>
+#include <optional>
 
 namespace simjit {
 

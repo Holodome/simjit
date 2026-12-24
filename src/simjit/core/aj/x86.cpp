@@ -4811,14 +4811,8 @@ struct CompileState {
         args = arena->alloc_array<ArgInfo>(func->args.size());
         accs = arena->alloc_array<AnyR>(func->accs.count);
         folded_const_refcounts = arena->alloc_array<uint16_t>(func->step_id_count);
-        main_loop_acc_uses = arena->alloc_array<uint8_t>(func->accs.count);
-        acc_initialized = arena->alloc_array<uint8_t>(func->accs.count);
-        for (uint8_t &x : main_loop_acc_uses) {
-            x = 0;
-        }
-        for (uint8_t &x : acc_initialized) {
-            x = 0;
-        }
+        main_loop_acc_uses = arena->alloc_array<uint8_t>(func->accs.count, 0);
+        acc_initialized = arena->alloc_array<uint8_t>(func->accs.count, 0);
 
         row_count = cc.new_gp64("n");
         counter = cc.new_gp64("i");
