@@ -1065,10 +1065,13 @@ static TestRunConfig parse_config(int argc, char **argv) {
             apply_log_csv(config, require_value("--log"));
         } else if (arg == "--test-id") {
             config.selected_test_ids.insert(parse_test_id(require_value("--test-id")));
+            apply_suite_csv(config, "all");
         } else if (arg == "--test-num") {
             config.selected_test_numbers.insert(parse_test_number(require_value("--test-num")));
+            apply_suite_csv(config, "all");
         } else if (arg == "--test-at") {
             config.selected_locations.insert(parse_test_location(require_value("--test-at")));
+            apply_suite_csv(config, "all");
         } else if (arg == "--iterations") {
             config.iterations = parse_positive_int(require_value("--iterations"), "--iterations");
         } else {
@@ -1076,7 +1079,10 @@ static TestRunConfig parse_config(int argc, char **argv) {
         }
     }
 
-    if (config.selected_suites.empty()) { throw UsageError("no suites selected"); }
+    if (config.selected_suites.empty() && config.selected_test_ids.empty() && config.selected_locations.empty() &&
+        config.selected_test_numbers.empty()) {
+        throw UsageError("no suites or tests selected");
+    }
 
     return config;
 }
