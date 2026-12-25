@@ -31,6 +31,7 @@ struct I128DivData {
     Step *right_high{};
     Step *partner{};
     bool high_word = false;
+    bool safe = false;
 };
 
 enum class CheckedOpKind : uint8_t {

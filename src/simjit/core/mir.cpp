@@ -1903,10 +1903,9 @@ struct MirConstructState {
     Step *scalar_i128_division_invalid_condition(Step *left_low, Step *left_high, Step *right_low, Step *right_high,
                                                  ArithBinaryOp op) {
         Step *zero = make_const(0, ScalarDataType::I64);
-        Step *rhs_low_zero = sm.cmp({right_low, zero, CmpOp::Equal}, ScalarDataType::I1);
-        Step *rhs_high_zero = sm.cmp({right_high, zero, CmpOp::Equal}, ScalarDataType::I1);
-        Step *invalid = sm.arith_bin({rhs_low_zero, rhs_high_zero, ArithBinaryOp::And}, ScalarDataType::I8);
-        if (!is_signed_division_op(op)) { return invalid; }
+        Step *rhs_ored = sm.arith_bin({right_low, right_high, ArithBinaryOp::Or}, ScalarDataType::I64);
+        Step *rhs_zero = sm.cmp({rhs_ored, make_const(0, ScalarDataType::I64), CmpOp::Equal}, ScalarDataType::I1);
+        if (!is_signed_division_op(op)) { return rhs_zero; }
 
         Step *lhs_low_zero = sm.cmp({left_low, zero, CmpOp::Equal}, ScalarDataType::I1);
         Step *lhs_high_min =
@@ -1918,7 +1917,7 @@ struct MirConstructState {
         Step *lhs_min = sm.arith_bin({lhs_low_zero, lhs_high_min, ArithBinaryOp::And}, ScalarDataType::I8);
         Step *rhs_minus_one = sm.arith_bin({rhs_low_ones, rhs_high_ones, ArithBinaryOp::And}, ScalarDataType::I8);
         Step *overflow = sm.arith_bin({lhs_min, rhs_minus_one, ArithBinaryOp::And}, ScalarDataType::I8);
-        return sm.arith_bin({invalid, overflow, ArithBinaryOp::Or}, ScalarDataType::I8);
+        return sm.arith_bin({rhs_zero, overflow, ArithBinaryOp::Or}, ScalarDataType::I8);
     }
 
     Step *vec_division_invalid_condition(Step *left, Step *right, ArithBinaryOp op) {
@@ -3447,19 +3446,18 @@ struct MirConstructState {
 
     Step *lower_i128_div(const hir::Step *step, const hir::I128DivData &data, Step *left_low, Step *left_high,
                          Step *right_low, Step *right_high, std::span<Step *> step_map) {
-        if (step->dtype != ScalarDataType::I64 || data.partner == nullptr ||
-            data.partner->dtype != ScalarDataType::I64 || data.partner->kind != hir::StepKind::I128Div) {
-            messed_up("malformed paired i128 division");
-        }
+        invariant(!(step->dtype != ScalarDataType::I64 || data.partner == nullptr ||
+                    data.partner->dtype != ScalarDataType::I64 || data.partner->kind != hir::StepKind::I128Div));
         const auto &partner = data.partner->step_data<hir::StepKind::I128Div>();
-        if (partner.partner != step || partner.high_word == data.high_word || partner.op != data.op ||
-            partner.left_low != data.left_low || partner.left_high != data.left_high ||
-            partner.right_low != data.right_low || partner.right_high != data.right_high) {
-            messed_up("malformed paired i128 division");
-        }
-        if (left_low->dtype != ScalarDataType::I64 || left_high->dtype != ScalarDataType::I64 ||
-            right_low->dtype != ScalarDataType::I64 || right_high->dtype != ScalarDataType::I64) {
-            messed_up("i128 division requires i64 words");
+        invariant(!(partner.partner != step || partner.high_word == data.high_word || partner.op != data.op ||
+                    partner.left_low != data.left_low || partner.left_high != data.left_high ||
+                    partner.right_low != data.right_low || partner.right_high != data.right_high));
+        invariant(left_low->dtype == ScalarDataType::I64 && left_high->dtype == ScalarDataType::I64 &&
+                  right_low->dtype == ScalarDataType::I64 && right_high->dtype == ScalarDataType::I64);
+        if (data.safe) {
+            Step *invalid = scalar_i128_division_invalid_condition(left_low, left_high, right_low, right_high, data.op);
+            right_low = sm.select({invalid, make_const(1, ScalarDataType::I64), right_low}, ScalarDataType::I64);
+            right_high = sm.select({invalid, make_const(1, ScalarDataType::I64), right_high}, ScalarDataType::I64);
         }
         Step *low =
             sm.i128_div({data.op, left_low, left_high, right_low, right_high, nullptr, false}, ScalarDataType::I64);

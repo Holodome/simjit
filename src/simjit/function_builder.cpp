@@ -1401,27 +1401,9 @@ struct I128RewriteState {
         return {low, high};
     }
 
-    I128Pair safe_i128_divisor(I128Pair left, I128Pair right, ArithBinaryOp op) {
-        Step *low_zero = sm.cmp({CmpOp::Equal, right.low, get_i64_zero()}, I1);
-        Step *high_zero = sm.cmp({CmpOp::Equal, right.high, get_i64_zero()}, I1);
-        Step *invalid = sm.predicate_bin({low_zero, high_zero, PredicateBinaryOp::And}, I1);
-        if (op == ArithBinaryOp::Div || op == ArithBinaryOp::Mod) {
-            Step *left_low_zero = sm.cmp({CmpOp::Equal, left.low, get_i64_zero()}, I1);
-            Step *left_high_min =
-                sm.cmp({CmpOp::Equal, left.high, sm.con(ConstData::i64(std::numeric_limits<int64_t>::min()), I64)}, I1);
-            Step *right_low_ones = sm.cmp({CmpOp::Equal, right.low, get_i64_ones()}, I1);
-            Step *right_high_ones = sm.cmp({CmpOp::Equal, right.high, get_i64_ones()}, I1);
-            Step *left_is_min = sm.predicate_bin({left_low_zero, left_high_min, PredicateBinaryOp::And}, I1);
-            Step *right_is_minus_one = sm.predicate_bin({right_low_ones, right_high_ones, PredicateBinaryOp::And}, I1);
-            Step *overflow = sm.predicate_bin({left_is_min, right_is_minus_one, PredicateBinaryOp::And}, I1);
-            invalid = sm.predicate_bin({invalid, overflow, PredicateBinaryOp::Or}, I1);
-        }
-        return select_i128(invalid, {get_i64_one(), get_i64_zero()}, right);
-    }
-
-    I128Pair i128_div(I128Pair left, I128Pair right, ArithBinaryOp op) {
-        Step *low = sm.i128_div({op, left.low, left.high, right.low, right.high, nullptr, false}, I64);
-        Step *high = sm.i128_div({op, left.low, left.high, right.low, right.high, low, true}, I64);
+    I128Pair i128_div(I128Pair left, I128Pair right, ArithBinaryOp op, bool safe) {
+        Step *low = sm.i128_div({op, left.low, left.high, right.low, right.high, nullptr, false, safe}, I64);
+        Step *high = sm.i128_div({op, left.low, left.high, right.low, right.high, low, true, safe}, I64);
         low->step_data<StepKind::I128Div>().partner = high;
         return {low, high};
     }
@@ -1799,10 +1781,8 @@ struct I128RewriteState {
                 case ArithBinaryOp::UDiv:
                 case ArithBinaryOp::Mod:
                 case ArithBinaryOp::UMod:
-                    if (data.flags == ArithBinaryOpFlags::SafeDivision) {
-                        right = safe_i128_divisor(left, right, data.op);
-                    }
-                    return RewrittenStep::make_pair(i128_div(left, right, data.op));
+                    return RewrittenStep::make_pair(
+                        i128_div(left, right, data.op, bool(data.flags & ArithBinaryOpFlags::SafeDivision)));
                 case ArithBinaryOp::ShiftRightArith:
                 case ArithBinaryOp::ShiftRightLogical:
                 case ArithBinaryOp::ShiftLeftLogical:
@@ -1894,7 +1874,7 @@ struct I128RewriteState {
                 case ArithBinaryOp::UDiv:
                 case ArithBinaryOp::Mod:
                 case ArithBinaryOp::UMod:
-                    result = i128_div(left, right, op.op);
+                    result = i128_div(left, right, op.op, false);
                     return RewrittenStep::make_pair(
                         checked_i128_pair(CheckedOpKind::I128Div, CheckedOpKind::I128Div, result, mask, left, right));
                 case ArithBinaryOp::ShiftLeftLogical:

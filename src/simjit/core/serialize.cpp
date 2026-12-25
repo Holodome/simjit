@@ -523,7 +523,7 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
         }
         SIMJIT_MATCH (StepKind::I128Div) {
             payload = hl::list(data.op, ref(data.left_low), ref(data.left_high), ref(data.right_low),
-                               ref(data.right_high), data.high_word);
+                               ref(data.right_high), data.high_word, data.safe);
             break;
         }
         SIMJIT_MATCH (StepKind::CheckedOp) {
@@ -764,14 +764,15 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
         return builder.arith_binary(ref_value(l), ref_value(r), op, flags);
     }
     case StepKind::I128Div: {
-        auto [op, left_low, left_high, right_low, right_high, high_word] =
-            bind_step(hl::cap_as<ArithBinaryOp>, hl::cap, hl::cap, hl::cap, hl::cap, hl::cap_as<bool>);
+        auto [op, left_low, left_high, right_low, right_high, high_word, safe] =
+            bind_step(hl::cap_as<ArithBinaryOp>, hl::cap, hl::cap, hl::cap, hl::cap, hl::cap_as<bool>, hl::cap_as<bool>);
         auto join_i128 = [&](hl::value low_word, hl::value high_word_value) {
             Value low = builder.zext(ref_value(low_word), ScalarDataType::I128);
             Value high = builder.zext(ref_value(high_word_value), ScalarDataType::I128);
             return builder.or_(low, builder.sll(high, builder.con(64, ScalarDataType::I128)));
         };
-        Value quotient = builder.arith_binary(join_i128(left_low, left_high), join_i128(right_low, right_high), op);
+        ArithBinaryOpFlags flags = safe ? ArithBinaryOpFlags::SafeDivision : ArithBinaryOpFlags::No;
+        Value quotient = builder.arith_binary(join_i128(left_low, left_high), join_i128(right_low, right_high), op, flags);
         Value selected = high_word ? builder.srl(quotient, builder.con(64, ScalarDataType::I128)) : quotient;
         return builder.trunc(selected, ScalarDataType::I64);
     }
@@ -855,9 +856,9 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
             hl::require_match(hl::print(op).c_str(), serialized_step_map.at(parse_step_ref(op)),
                               hl::cap_as<hir::StepKind>, hl::cap_as<ScalarDataType>, hl::rest);
         if (op_kind == StepKind::I128Div) {
-            auto [div_op, left_low, left_high, right_low, right_high, high_word] =
+            auto [div_op, left_low, left_high, right_low, right_high, high_word, _safe] =
                 hl::require_match(hl::print(op).c_str(), op_payload, hl::cap_as<ArithBinaryOp>, hl::cap, hl::cap,
-                                  hl::cap, hl::cap, hl::cap_as<bool>);
+                                  hl::cap, hl::cap, hl::cap_as<bool>, hl::cap_as<bool>);
             if (op_dtype != ScalarDataType::I64) { serialization_error("Invalid i128 division word dtype"); }
             auto join_i128 = [&](hl::value low_word, hl::value high_word_value) {
                 Value low = builder.zext(ref_value(low_word), ScalarDataType::I128);
