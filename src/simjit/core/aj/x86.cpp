@@ -1166,6 +1166,8 @@ struct CompileState {
 
     // This is only used for small shift amounts (until shift=6, dividing by 64)
     GpR shifted_counter[7]{};
+    // for 16-byte stride memory operands
+    GpR doubled_counter{};
 
     std::unordered_map<uint64_t, aj::Label> bit_permute_luts{};
     std::unordered_map<uint32_t, ax86::Mem> vec_extract_spills{};
@@ -1213,6 +1215,15 @@ struct CompileState {
         return idx;
     }
 
+    void clear_doubled_counter() { doubled_counter = {}; }
+
+    GpR get_or_insert_doubled_counter() {
+        if (doubled_counter.is_valid()) return doubled_counter;
+        doubled_counter = cc.new_gp64();
+        cc.lea(doubled_counter, ax86::ptr(counter, counter, 0));
+        return doubled_counter;
+    }
+
     ax86::Mem scalar_load_mem(const ArgInfo &arg, ScalarDataType dtype) const {
         return mem_offset(arg.gp, counter, dtype);
     }
@@ -1226,11 +1237,11 @@ struct CompileState {
         size_t stride = scalar_dtype_size(arg.dtype);
         int32_t displacement = (int32_t)(addr.offset * stride + lane_offset);
         // x86 addressing modes only encode scales through 8. For an i128
-        // carrier, materialize 2 * row and retain the normal base+index*8 form.
-        if (stride_log2 >= 4) {
-            GpR doubled_counter = cc.new_gp64();
-            cc.lea(doubled_counter, ax86::ptr(counter, counter, 0));
-            return ax86::Mem(args[addr.arg].gp, doubled_counter, 3, displacement, access_size);
+        // carrier, materialize 2 * row and use the base+index*8 form.
+        SIMJIT_ASSERT(stride_log2 <= 4);
+        if (stride_log2 == 4) {
+            GpR c = get_or_insert_doubled_counter();
+            return ax86::Mem(args[addr.arg].gp, c, 3, displacement, access_size);
         }
         return ax86::Mem(args[addr.arg].gp, counter, stride_log2, displacement, access_size);
     }
@@ -4744,6 +4755,7 @@ struct CompileState {
 
     void compile_steps(std::span<Step *const> steps) {
         clear_shifted_counters();
+        clear_doubled_counter();
         for (const Step *root : steps) {
             subexpr(root);
         }
