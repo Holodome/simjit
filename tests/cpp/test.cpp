@@ -1358,6 +1358,11 @@ static RunResult run_test(const RegisteredTest &descriptor, const TestRunConfig 
     simjit::MemoryArena arena{};
     simjit::CompilationContext opts{arena, "expr"};
     opts.arch = resolve_arch(config.arch);
+#if SIMJIT_ASMJIT_BACKEND
+    if (config.arch == RunnerArch::Native) {
+        opts.host_supported_vector_special_ops = state.host_supported_vector_special_ops();
+    }
+#endif
 
     simjit::FunctionBuilder builder{opts};
     try {
