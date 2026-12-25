@@ -3114,14 +3114,14 @@ struct MirConstructState {
                 }
                 case NumeralKind::IterationWidth: return make_const(loop_width, dtype);
                 case NumeralKind::ElemCount: return make_const(dtype.nelems(), dtype);
-                case NumeralKind::BitCount:
+                case NumeralKind::BitCount: {
                     if (!dtype.is_float()) { return make_const(dtype.nelems() * dtype.element_size_bits(), dtype); }
-                    {
-                        VecDataType count_ty = dtype;
-                        count_ty.elem = dtype.elem == VecElemType::F32 ? VecElemType::I32 : VecElemType::I64;
-                        return sm.float_cast({make_const(dtype.nelems() * dtype.element_size_bits(), count_ty), true},
-                                             dtype);
-                    }
+
+                    VecDataType count_ty = dtype;
+                    count_ty.elem = dtype.elem == VecElemType::F32 ? VecElemType::I32 : VecElemType::I64;
+                    return sm.float_cast({make_const(dtype.nelems() * dtype.element_size_bits(), count_ty), true},
+                                         dtype);
+                }
                 case NumeralKind::Index: {
                     switch (dtype.elem) {
                     case VecElemType::I8:
@@ -3455,9 +3455,10 @@ struct MirConstructState {
         invariant(left_low->dtype == ScalarDataType::I64 && left_high->dtype == ScalarDataType::I64 &&
                   right_low->dtype == ScalarDataType::I64 && right_high->dtype == ScalarDataType::I64);
         if (data.safe) {
+            auto one = make_const(1, ScalarDataType::I64);
             Step *invalid = scalar_i128_division_invalid_condition(left_low, left_high, right_low, right_high, data.op);
-            right_low = sm.select({invalid, make_const(1, ScalarDataType::I64), right_low}, ScalarDataType::I64);
-            right_high = sm.select({invalid, make_const(1, ScalarDataType::I64), right_high}, ScalarDataType::I64);
+            right_low = sm.select({invalid, one, right_low}, ScalarDataType::I64);
+            right_high = sm.select({invalid, one, right_high}, ScalarDataType::I64);
         }
         Step *low =
             sm.i128_div({data.op, left_low, left_high, right_low, right_high, nullptr, false}, ScalarDataType::I64);
@@ -3471,22 +3472,19 @@ struct MirConstructState {
     Step *lower_checked_i128_div(const hir::Step *wrapper, std::span<Step *> step_map) {
         const auto &checked = wrapper->step_data<hir::StepKind::CheckedOp>();
         const hir::Step *step = checked.op;
-        if (checked.kind != hir::CheckedOpKind::I128Div || !step->is(hir::StepKind::I128Div) ||
-            checked.partner == nullptr || !checked.partner->is(hir::StepKind::CheckedOp)) {
-            messed_up("malformed checked i128 division");
-        }
+        invariant(!(checked.kind != hir::CheckedOpKind::I128Div || !step->is(hir::StepKind::I128Div) ||
+                    checked.partner == nullptr || !checked.partner->is(hir::StepKind::CheckedOp)));
         const auto &data = step->step_data<hir::StepKind::I128Div>();
         const auto &partner_checked = checked.partner->step_data<hir::StepKind::CheckedOp>();
-        if (partner_checked.kind != hir::CheckedOpKind::I128Div || partner_checked.partner != wrapper ||
-            partner_checked.mask != checked.mask || checked.left_low == nullptr || checked.left_high == nullptr ||
-            checked.right_low == nullptr || checked.right_high == nullptr || checked.left_low != data.left_low ||
-            checked.left_high != data.left_high || checked.right_low != data.right_low ||
-            checked.right_high != data.right_high || partner_checked.left_low != checked.left_low ||
-            partner_checked.left_high != checked.left_high || partner_checked.right_low != checked.right_low ||
-            partner_checked.right_high != checked.right_high) {
-            messed_up("malformed checked i128 division");
-        }
-        if (!is_division_op(data.op)) { messed_up("malformed checked i128 division"); }
+        invariant(!(partner_checked.kind != hir::CheckedOpKind::I128Div || partner_checked.partner != wrapper ||
+                    partner_checked.mask != checked.mask || checked.left_low == nullptr ||
+                    checked.left_high == nullptr || checked.right_low == nullptr || checked.right_high == nullptr ||
+                    checked.left_low != data.left_low || checked.left_high != data.left_high ||
+                    checked.right_low != data.right_low || checked.right_high != data.right_high ||
+                    partner_checked.left_low != checked.left_low || partner_checked.left_high != checked.left_high ||
+                    partner_checked.right_low != checked.right_low ||
+                    partner_checked.right_high != checked.right_high));
+        invariant(is_division_op(data.op));
 
         Step *left_low = lower_hir(data.left_low, step_map);
         Step *left_high = lower_hir(data.left_high, step_map);
@@ -3518,44 +3516,38 @@ struct MirConstructState {
     }
 
     Step *scalar_i128_mul_overflow(Step *left_low, Step *left_high, Step *right_low, Step *right_high) {
+        using namespace simjit::types;
+        auto zero = make_const(0, I64);
         auto leading_zeros = [&](Step *low, Step *high) {
-            Step *high_lz = sm.arith_un({high, ArithUnaryOp::Lzcnt}, ScalarDataType::I64);
-            Step *low_lz = sm.arith_un({low, ArithUnaryOp::Lzcnt}, ScalarDataType::I64);
-            Step *high_zero = sm.cmp({high, make_const(0, ScalarDataType::I64), CmpOp::Equal}, ScalarDataType::I1);
-            Step *with_low =
-                sm.arith_bin({low_lz, make_const(64, ScalarDataType::I64), ArithBinaryOp::Add}, ScalarDataType::I64);
-            return sm.select({high_zero, with_low, high_lz}, ScalarDataType::I64);
+            Step *high_lz = sm.arith_un({high, ArithUnaryOp::Lzcnt}, I64);
+            Step *low_lz = sm.arith_un({low, ArithUnaryOp::Lzcnt}, I64);
+            Step *high_zero = sm.cmp({high, zero, CmpOp::Equal}, I1);
+            Step *with_low = sm.arith_bin({low_lz, make_const(64, I64), ArithBinaryOp::Add}, I64);
+            return sm.select({high_zero, with_low, high_lz}, I64);
         };
-        // The signed-multiply check deliberately mirrors the established conservative bit hack.
-        Step *left_neg = sm.cmp({left_high, make_const(0, ScalarDataType::I64), CmpOp::Less}, ScalarDataType::I1);
-        Step *right_neg = sm.cmp({right_high, make_const(0, ScalarDataType::I64), CmpOp::Less}, ScalarDataType::I1);
-        Step *left_nlow =
-            sm.arith_bin({make_const(0, ScalarDataType::I64), left_low, ArithBinaryOp::Sub}, ScalarDataType::I64);
-        Step *right_nlow =
-            sm.arith_bin({make_const(0, ScalarDataType::I64), right_low, ArithBinaryOp::Sub}, ScalarDataType::I64);
-        Step *left_nhigh = sm.arith_un({left_high, ArithUnaryOp::Not}, ScalarDataType::I64);
-        Step *right_nhigh = sm.arith_un({right_high, ArithUnaryOp::Not}, ScalarDataType::I64);
-        Step *left_carry =
-            sm.select({sm.cmp({left_low, make_const(0, ScalarDataType::I64), CmpOp::Equal}, ScalarDataType::I1),
-                       make_const(1, ScalarDataType::I64), make_const(0, ScalarDataType::I64)},
-                      ScalarDataType::I64);
-        Step *right_carry =
-            sm.select({sm.cmp({right_low, make_const(0, ScalarDataType::I64), CmpOp::Equal}, ScalarDataType::I1),
-                       make_const(1, ScalarDataType::I64), make_const(0, ScalarDataType::I64)},
-                      ScalarDataType::I64);
-        left_nhigh = sm.arith_bin({left_nhigh, left_carry, ArithBinaryOp::Add}, ScalarDataType::I64);
-        right_nhigh = sm.arith_bin({right_nhigh, right_carry, ArithBinaryOp::Add}, ScalarDataType::I64);
-        Step *left_lz = leading_zeros(sm.select({left_neg, left_nlow, left_low}, ScalarDataType::I64),
-                                      sm.select({left_neg, left_nhigh, left_high}, ScalarDataType::I64));
-        Step *right_lz = leading_zeros(sm.select({right_neg, right_nlow, right_low}, ScalarDataType::I64),
-                                       sm.select({right_neg, right_nhigh, right_high}, ScalarDataType::I64));
-        Step *sum = sm.arith_bin({left_lz, right_lz, ArithBinaryOp::Add}, ScalarDataType::I64);
-        return sm.cmp({sum, make_const(128, ScalarDataType::I64), CmpOp::LessEqual, true}, ScalarDataType::I1);
+        // Approach from Hacker's delight
+        Step *left_neg = sm.cmp({left_high, zero, CmpOp::Less}, I1);
+        Step *right_neg = sm.cmp({right_high, zero, CmpOp::Less}, I1);
+        Step *left_nlow = sm.arith_bin({zero, left_low, ArithBinaryOp::Sub}, I64);
+        Step *right_nlow = sm.arith_bin({zero, right_low, ArithBinaryOp::Sub}, I64);
+        Step *left_nhigh = sm.arith_un({left_high, ArithUnaryOp::Not}, I64);
+        Step *right_nhigh = sm.arith_un({right_high, ArithUnaryOp::Not}, I64);
+        auto one = make_const(1, I64);
+        Step *left_carry = sm.select({sm.cmp({left_low, zero, CmpOp::Equal}, I1), one, zero}, I64);
+        Step *right_carry = sm.select({sm.cmp({right_low, zero, CmpOp::Equal}, I1), one, zero}, I64);
+        left_nhigh = sm.arith_bin({left_nhigh, left_carry, ArithBinaryOp::Add}, I64);
+        right_nhigh = sm.arith_bin({right_nhigh, right_carry, ArithBinaryOp::Add}, I64);
+        Step *left_lz = leading_zeros(sm.select({left_neg, left_nlow, left_low}, I64),
+                                      sm.select({left_neg, left_nhigh, left_high}, I64));
+        Step *right_lz = leading_zeros(sm.select({right_neg, right_nlow, right_low}, I64),
+                                       sm.select({right_neg, right_nhigh, right_high}, I64));
+        Step *sum = sm.arith_bin({left_lz, right_lz, ArithBinaryOp::Add}, I64);
+        return sm.cmp({sum, make_const(128, I64), CmpOp::LessEqual, true}, I1);
     }
 
     Step *lower_checked_i128_pair(const hir::Step *wrapper, std::span<Step *> step_map) {
         const auto &initial = wrapper->step_data<hir::StepKind::CheckedOp>();
-        if (initial.partner == nullptr) { messed_up("malformed paired checked i128 operation"); }
+        invariant(initial.partner != nullptr);
         const hir::Step *low_wrapper = nullptr;
         const hir::Step *high_wrapper = nullptr;
         hir::CheckedOpKind expected_high{};
@@ -3665,12 +3657,11 @@ struct MirConstructState {
         }
         const auto &low = low_wrapper->step_data<hir::StepKind::CheckedOp>();
         const auto &high = high_wrapper->step_data<hir::StepKind::CheckedOp>();
-        if (low.partner != high_wrapper || high.partner != low_wrapper || high.kind != expected_high ||
-            low.op->dtype != ScalarDataType::I64 || high.op->dtype != ScalarDataType::I64 || low.left_low == nullptr ||
-            low.left_high == nullptr || low.left_low != high.left_low || low.left_high != high.left_high ||
-            low.right_low != high.right_low || low.right_high != high.right_high || low.mask != high.mask) {
-            messed_up("inconsistent paired checked i128 operation");
-        }
+        invariant(!(low.partner != high_wrapper || high.partner != low_wrapper || high.kind != expected_high ||
+                    low.op->dtype != ScalarDataType::I64 || high.op->dtype != ScalarDataType::I64 ||
+                    low.left_low == nullptr || low.left_high == nullptr || low.left_low != high.left_low ||
+                    low.left_high != high.left_high || low.right_low != high.right_low ||
+                    low.right_high != high.right_high || low.mask != high.mask));
         Step *low_result = lower_hir(low.op, step_map);
         Step *high_result = lower_hir(high.op, step_map);
 
@@ -3680,9 +3671,7 @@ struct MirConstructState {
         switch (low.kind) {
         case K::I128NegateLow:
         case K::I128AbsLow: {
-            if (low.right_low != nullptr || low.right_high != nullptr) {
-                messed_up("malformed unary checked i128 operation");
-            }
+            invariant(low.right_low == nullptr && low.right_high == nullptr);
             Step *low_zero = sm.cmp({left_low, make_const(0, ScalarDataType::I64), CmpOp::Equal}, ScalarDataType::I1);
             Step *high_min =
                 sm.cmp({left_high, make_const(std::numeric_limits<int64_t>::min(), ScalarDataType::I64), CmpOp::Equal},
@@ -3691,37 +3680,31 @@ struct MirConstructState {
             break;
         }
         case K::I128AddLow: {
-            if (low.right_low == nullptr || low.right_high == nullptr) { messed_up("malformed checked i128 addition"); }
+            invariant(low.right_low != nullptr && low.right_high != nullptr);
             Step *right_high = lower_hir(low.right_high, step_map);
-            Step *left_sign = sm.cmp({left_high, make_const(0, ScalarDataType::I64), CmpOp::Less}, ScalarDataType::I1);
-            Step *right_sign =
-                sm.cmp({right_high, make_const(0, ScalarDataType::I64), CmpOp::Less}, ScalarDataType::I1);
-            Step *result_sign =
-                sm.cmp({high_result, make_const(0, ScalarDataType::I64), CmpOp::Less}, ScalarDataType::I1);
+            auto zero = make_const(0, ScalarDataType::I64);
+            Step *left_sign = sm.cmp({left_high, zero, CmpOp::Less}, ScalarDataType::I1);
+            Step *right_sign = sm.cmp({right_high, zero, CmpOp::Less}, ScalarDataType::I1);
+            Step *result_sign = sm.cmp({high_result, zero, CmpOp::Less}, ScalarDataType::I1);
             Step *same = sm.cmp({left_sign, right_sign, CmpOp::Equal}, ScalarDataType::I1);
             Step *changed = sm.cmp({left_sign, result_sign, CmpOp::NotEqual}, ScalarDataType::I1);
             overflow = sm.arith_bin({same, changed, ArithBinaryOp::And}, ScalarDataType::I8);
             break;
         }
         case K::I128SubLow: {
-            if (low.right_low == nullptr || low.right_high == nullptr) {
-                messed_up("malformed checked i128 subtraction");
-            }
+            invariant(low.right_low != nullptr && low.right_high != nullptr);
             Step *right_high = lower_hir(low.right_high, step_map);
-            Step *left_sign = sm.cmp({left_high, make_const(0, ScalarDataType::I64), CmpOp::Less}, ScalarDataType::I1);
-            Step *right_sign =
-                sm.cmp({right_high, make_const(0, ScalarDataType::I64), CmpOp::Less}, ScalarDataType::I1);
-            Step *result_sign =
-                sm.cmp({high_result, make_const(0, ScalarDataType::I64), CmpOp::Less}, ScalarDataType::I1);
+            auto zero = make_const(0, ScalarDataType::I64);
+            Step *left_sign = sm.cmp({left_high, zero, CmpOp::Less}, ScalarDataType::I1);
+            Step *right_sign = sm.cmp({right_high, zero, CmpOp::Less}, ScalarDataType::I1);
+            Step *result_sign = sm.cmp({high_result, zero, CmpOp::Less}, ScalarDataType::I1);
             Step *different = sm.cmp({left_sign, right_sign, CmpOp::NotEqual}, ScalarDataType::I1);
             Step *changed = sm.cmp({left_sign, result_sign, CmpOp::NotEqual}, ScalarDataType::I1);
             overflow = sm.arith_bin({different, changed, ArithBinaryOp::And}, ScalarDataType::I8);
             break;
         }
         case K::I128MulLow: {
-            if (low.right_low == nullptr || low.right_high == nullptr) {
-                messed_up("malformed checked i128 multiplication");
-            }
+            invariant(low.right_low != nullptr && low.right_high != nullptr);
             Step *right_low = lower_hir(low.right_low, step_map);
             Step *right_high = lower_hir(low.right_high, step_map);
             overflow = scalar_i128_mul_overflow(left_low, left_high, right_low, right_high);
@@ -3732,9 +3715,7 @@ struct MirConstructState {
         case K::I128SraLow:
         case K::I128RotlLow:
         case K::I128RotrLow: {
-            if (low.right_low == nullptr || low.right_high == nullptr) {
-                messed_up("malformed checked i128 shift or rotate");
-            }
+            invariant(low.right_low != nullptr && low.right_high != nullptr);
             Step *right_low = lower_hir(low.right_low, step_map);
             Step *right_high = lower_hir(low.right_high, step_map);
             Step *high_nonzero =
@@ -3783,16 +3764,12 @@ struct MirConstructState {
 
     Step *lower_checked_i128_trunc(const hir::Step *wrapper, std::span<Step *> step_map) {
         const auto &checked = wrapper->step_data<hir::StepKind::CheckedOp>();
-        if (checked.kind != hir::CheckedOpKind::I128Trunc || checked.partner != nullptr ||
-            checked.left_low == nullptr || checked.left_high == nullptr || checked.right_low != nullptr ||
-            checked.right_high != nullptr || !checked.op->is(hir::StepKind::IntCast) ||
-            !is_simple_int_dtype(wrapper->dtype)) {
-            messed_up("malformed checked i128 truncation");
-        }
+        invariant(!(checked.kind != hir::CheckedOpKind::I128Trunc || checked.partner != nullptr ||
+                    checked.left_low == nullptr || checked.left_high == nullptr || checked.right_low != nullptr ||
+                    checked.right_high != nullptr || !checked.op->is(hir::StepKind::IntCast) ||
+                    !is_simple_int_dtype(wrapper->dtype)));
         const auto &cast = checked.op->step_data<hir::StepKind::IntCast>();
-        if (cast.kind != IntCastKind::Trunc || cast.arg != checked.left_low) {
-            messed_up("malformed checked i128 truncation");
-        }
+        invariant(!(cast.kind != IntCastKind::Trunc || cast.arg != checked.left_low));
         Step *result = lower_hir(checked.op, step_map);
         Step *original_low = lower_hir(checked.left_low, step_map);
         Step *original_high = lower_hir(checked.left_high, step_map);
@@ -3883,7 +3860,7 @@ struct MirConstructState {
                     (data.op == ArithBinaryOp::RotateLeft || data.op == ArithBinaryOp::RotateRight)) {
                     // For completeness, we provide implementation for these data types, even though nobody will
                     // actually use them. Since none of architectures natively support 8 bit and 16 bit versions (and we
-                    // don't care much about perf in scalar code), use default versions.
+                    // don't care much about perf in scalar code), use i32 versions.
                     Step *rotated = nullptr;
                     size_t bits = scalar_dtype_bits(sdtype);
                     // Wraparound
