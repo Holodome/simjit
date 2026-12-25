@@ -9,13 +9,13 @@
 #include "simjit/detail/expected.h"
 #include "simjit/simjit.h"
 
-#include <vector>
 #include <optional>
+#include <vector>
 
 namespace simjit {
 
 namespace hir {
-enum class SpecialOp : uint16_t;
+enum class SpecialOp : uint32_t;
 struct Function;
 struct Step;
 

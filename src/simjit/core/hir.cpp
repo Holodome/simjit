@@ -139,7 +139,8 @@ SpecialOp supported_vector_special_ops_for_arch(Arch arch) noexcept {
                SpecialOp::FunnelShift;
     case Arch::Arm64_NEON:
         return SpecialOp::Gather | SpecialOp::SmallPack | SpecialOp::SmallPopcount | SpecialOp::LargePopcount |
-               SpecialOp::I8ConstantShift | SpecialOp::Scatter | SpecialOp::SmallDeinterleave | SpecialOp::FunnelShift;
+               SpecialOp::I8ConstantShift | SpecialOp::Scatter | SpecialOp::SmallDeinterleave | SpecialOp::FunnelShift |
+               SpecialOp::BitReverse;
     }
     SIMJIT_UNREACHABLE();
 }

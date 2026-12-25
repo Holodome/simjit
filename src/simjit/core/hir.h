@@ -417,7 +417,7 @@ struct Accumulator {
     Step *agg_expr;
 };
 
-enum class SpecialOp : uint16_t {
+enum class SpecialOp : uint32_t {
     None = 0x0,
     I64Mul = 0x1,
     Gather = 0x2,
@@ -431,6 +431,7 @@ enum class SpecialOp : uint16_t {
     I8ConstantShift = 0x1000,
     SmallDeinterleave = 0x4000,
     FunnelShift = 0x8000,
+    BitReverse = 0x10000,
 };
 SIMJIT_DEFINE_ENUM_FLAGS(SpecialOp)
 

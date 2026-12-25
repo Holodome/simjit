@@ -4564,6 +4564,11 @@ struct CompileState {
         VecR idxs = vec_subexpr(data.permute_idxs);
         VecR result = create_vec_reg(vdtype);
         if (data.is_bit) {
+            // We provide bit ops through GFNI.
+            // Technically it is easy to implemented them without GFNI using two nibble loopkups via pshufb,
+            // but there is no such requirement currently.
+            SIMJIT_ASSERT(bool(mir_func->ctx->host_supported_vector_special_ops &
+                               (hir::SpecialOp::BitReverse | hir::SpecialOp::ArbitraryBitPermute)));
             cc.vgf2p8affineqb(result, arg, idxs, 0);
         } else {
             // TODO: Use type-specific versions

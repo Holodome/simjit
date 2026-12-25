@@ -3158,6 +3158,7 @@ Value FunctionBuilder::permute(Value value, uint64_t permute_idxs, bool is_bit) 
         invalid_type("Byte permute input must be one of the i8,i16,i32,i64 types. Got %s",
                      show_scalar_dtype(value.dtype()));
     }
+    if (is_bit && permute_idxs == REVERSE_BITS) { impl_->special_ops |= SpecialOp::BitReverse; }
     if (is_bit && permute_idxs != REVERSE_BITS) { impl_->special_ops |= SpecialOp::ArbitraryBitPermute; }
 
     uint64_t hash = make_hash(StepKind::Permute, value, permute_idxs);
