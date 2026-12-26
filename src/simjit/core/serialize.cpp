@@ -764,15 +764,16 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
         return builder.arith_binary(ref_value(l), ref_value(r), op, flags);
     }
     case StepKind::I128Div: {
-        auto [op, left_low, left_high, right_low, right_high, high_word, safe] =
-            bind_step(hl::cap_as<ArithBinaryOp>, hl::cap, hl::cap, hl::cap, hl::cap, hl::cap_as<bool>, hl::cap_as<bool>);
+        auto [op, left_low, left_high, right_low, right_high, high_word, safe] = bind_step(
+            hl::cap_as<ArithBinaryOp>, hl::cap, hl::cap, hl::cap, hl::cap, hl::cap_as<bool>, hl::cap_as<bool>);
         auto join_i128 = [&](hl::value low_word, hl::value high_word_value) {
             Value low = builder.zext(ref_value(low_word), ScalarDataType::I128);
             Value high = builder.zext(ref_value(high_word_value), ScalarDataType::I128);
             return builder.or_(low, builder.sll(high, builder.con(64, ScalarDataType::I128)));
         };
         ArithBinaryOpFlags flags = safe ? ArithBinaryOpFlags::SafeDivision : ArithBinaryOpFlags::No;
-        Value quotient = builder.arith_binary(join_i128(left_low, left_high), join_i128(right_low, right_high), op, flags);
+        Value quotient =
+            builder.arith_binary(join_i128(left_low, left_high), join_i128(right_low, right_high), op, flags);
         Value selected = high_word ? builder.srl(quotient, builder.con(64, ScalarDataType::I128)) : quotient;
         return builder.trunc(selected, ScalarDataType::I64);
     }
