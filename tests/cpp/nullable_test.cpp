@@ -953,7 +953,7 @@ std::vector<Test> nullable_tests{
     Test{[](FunctionBuilder &b) {
              NullableBuilder nb(&b);
              std::vector<NullableValue> args{};
-             nb.nbool_store(nb.greatest(nonstd::span<const NullableValue>(args)), b.arg(I32), b.arg(I8));
+             nb.nbool_store(nb.greatest(std::span<const NullableValue>(args)), b.arg(I32), b.arg(I8));
          },
          PASS_ALL,
          {},
@@ -961,7 +961,7 @@ std::vector<Test> nullable_tests{
     Test{[](FunctionBuilder &b) {
              NullableBuilder nb(&b);
              std::vector<NullableValue> args{};
-             nb.nbool_store(nb.least(nonstd::span<const NullableValue>(args)), b.arg(I32), b.arg(I8));
+             nb.nbool_store(nb.least(std::span<const NullableValue>(args)), b.arg(I32), b.arg(I8));
          },
          PASS_ALL,
          {},
@@ -969,7 +969,7 @@ std::vector<Test> nullable_tests{
     Test{[](FunctionBuilder &b) {
              NullableBuilder nb(&b);
              std::vector<NullablePredicate> args{};
-             nb.nbool_store(nb.bit2bool(nb.and_(nonstd::span<const NullablePredicate>(args))), b.arg(I8), b.arg(I8));
+             nb.nbool_store(nb.bit2bool(nb.and_(std::span<const NullablePredicate>(args))), b.arg(I8), b.arg(I8));
          },
          PASS_ALL,
          {},
@@ -977,7 +977,7 @@ std::vector<Test> nullable_tests{
     Test{[](FunctionBuilder &b) {
              NullableBuilder nb(&b);
              std::vector<NullablePredicate> args{};
-             nb.nbool_store(nb.bit2bool(nb.or_(nonstd::span<const NullablePredicate>(args))), b.arg(I8), b.arg(I8));
+             nb.nbool_store(nb.bit2bool(nb.or_(std::span<const NullablePredicate>(args))), b.arg(I8), b.arg(I8));
          },
          PASS_ALL,
          {},
@@ -985,7 +985,7 @@ std::vector<Test> nullable_tests{
     Test{[](FunctionBuilder &b) {
              NullableBuilder nb(&b);
              std::vector<NullableValue> args{};
-             nb.nbool_store(nb.coalesce(nonstd::span<const NullableValue>(args)), b.arg(I32), b.arg(I8));
+             nb.nbool_store(nb.coalesce(std::span<const NullableValue>(args)), b.arg(I32), b.arg(I8));
          },
          PASS_ALL,
          {},
@@ -993,9 +993,8 @@ std::vector<Test> nullable_tests{
     Test{[](FunctionBuilder &b) {
              NullableBuilder nb(&b);
              std::vector<std::pair<NullableValue, NullableValue>> cases{};
-             nb.nbool_store(
-                 nb.case_x_when(b.i32(0), nonstd::span<const std::pair<NullableValue, NullableValue>>(cases)),
-                 b.arg(I32), b.arg(I8));
+             nb.nbool_store(nb.case_x_when(b.i32(0), std::span<const std::pair<NullableValue, NullableValue>>(cases)),
+                            b.arg(I32), b.arg(I8));
          },
          PASS_ALL,
          {},
@@ -1003,7 +1002,7 @@ std::vector<Test> nullable_tests{
     Test{[](FunctionBuilder &b) {
              NullableBuilder nb(&b);
              std::vector<std::pair<NullablePredicate, NullableValue>> cases{};
-             nb.nbool_store(nb.case_when(nonstd::span<const std::pair<NullablePredicate, NullableValue>>(cases)),
+             nb.nbool_store(nb.case_when(std::span<const std::pair<NullablePredicate, NullableValue>>(cases)),
                             b.arg(I32), b.arg(I8));
          },
          PASS_ALL,

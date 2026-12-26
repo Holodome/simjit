@@ -30,7 +30,7 @@
 
 // unity build because reasons
 #include "agg_test.cpp"
-#include "api_smoke_test.cpp"
+#include "api_rt.cpp"
 #include "float_test.cpp"
 #include "general_test.cpp"
 #include "int_test.cpp"
@@ -42,6 +42,7 @@
 #include "nullable_test.cpp"
 #include "ternarylogic_test.cpp"
 #include "tpcds_test.cpp"
+#include "tsjit_test.cpp"
 
 using namespace simjit;
 
@@ -88,6 +89,7 @@ struct TestRunConfig {
     bool validate_serialization = false;
     bool dump_json = false;
     std::string json_path = "tests.jsonl";
+    bool no_timing = false;
     bool log_failures = false;
     bool arena_stats = false;
     std::set<LogStage> log_stages;
@@ -364,11 +366,25 @@ static std::string schema_json(const hir::Function *func) {
     return result;
 }
 
-static std::string make_code_obj(std::string_view name, std::string_view code, bool comparison_unstable = false) {
-    if (comparison_unstable) {
-        return std::format("{{\"name\": \"{}\", \"code\": \"{}\", \"comparison_unstable\": true}}", name, code);
+static std::string make_code_obj(std::string_view name, std::string_view code, bool comparison_unstable = false,
+                                 std::string_view symbols = {}) {
+    std::string result = std::format("{{\"name\": \"{}\", \"code\": \"{}\"", name, code);
+    if (!symbols.empty()) { result += std::format(", \"symbols\": {}", symbols); }
+    if (comparison_unstable) { result += ", \"comparison_unstable\": true"; }
+    result += "}";
+    return result;
+}
+
+static std::string make_symbols_json(const std::vector<RuntimeSymbolEntry> &symbols) {
+    if (symbols.empty()) { return {}; }
+    std::string result = "[";
+    for (size_t i = 0; i < symbols.size(); ++i) {
+        if (i != 0) { result += ", "; }
+        result += std::format("{{\"symbol\": \"{}\", \"offset\": {}}}", runtime_symbol_name(symbols[i].symbol),
+                              symbols[i].offset);
     }
-    return std::format("{{\"name\": \"{}\", \"code\": \"{}\"}}", name, code);
+    result += "]";
+    return result;
 }
 
 enum class EmittedCodeKind : uint8_t {
@@ -899,6 +915,7 @@ static void print_usage(FILE *out) {
                  "  --validate-serialization\n"
                  "                         Run serialize/deserialize/lower checks without JSON dump\n"
                  "  --dump-json <path>     Write JSONL dump to the given path\n"
+                 "  --no-timing            Write zero timing fields into the JSONL dump\n"
                  "  --arena-stats          Print per-test arena used/reserved min, max, and average\n"
                  "\n"
                  "Logging:\n"
@@ -1030,6 +1047,8 @@ static TestRunConfig parse_config(int argc, char **argv) {
         } else if (arg == "--dump-json") {
             config.dump_json = true;
             config.json_path = std::string(require_value("--dump-json"));
+        } else if (arg == "--no-timing") {
+            config.no_timing = true;
         } else if (arg == "--arena-stats") {
             if (inline_value.has_value()) { throw UsageError("unexpected value for --arena-stats"); }
             config.arena_stats = true;
@@ -1046,10 +1065,13 @@ static TestRunConfig parse_config(int argc, char **argv) {
             apply_log_csv(config, require_value("--log"));
         } else if (arg == "--test-id") {
             config.selected_test_ids.insert(parse_test_id(require_value("--test-id")));
+            apply_suite_csv(config, "all");
         } else if (arg == "--test-num") {
             config.selected_test_numbers.insert(parse_test_number(require_value("--test-num")));
+            apply_suite_csv(config, "all");
         } else if (arg == "--test-at") {
             config.selected_locations.insert(parse_test_location(require_value("--test-at")));
+            apply_suite_csv(config, "all");
         } else if (arg == "--iterations") {
             config.iterations = parse_positive_int(require_value("--iterations"), "--iterations");
         } else {
@@ -1057,7 +1079,10 @@ static TestRunConfig parse_config(int argc, char **argv) {
         }
     }
 
-    if (config.selected_suites.empty()) { throw UsageError("no suites selected"); }
+    if (config.selected_suites.empty() && config.selected_test_ids.empty() && config.selected_locations.empty() &&
+        config.selected_test_numbers.empty()) {
+        throw UsageError("no suites or tests selected");
+    }
 
     return config;
 }
@@ -1222,7 +1247,8 @@ static void append_codes_json(const mir::Function *func, std::vector<std::string
         assert(!asmjit_res.asm_code.empty());
 
         objs.push_back(make_code_obj(std::format("asmjit{}", suffix), make_base64(asmjit_res.machine_code),
-                                     code_comparison_is_unstable(meta, EmittedCodeKind::Asmjit, variant)));
+                                     code_comparison_is_unstable(meta, EmittedCodeKind::Asmjit, variant),
+                                     make_symbols_json(asmjit_res.runtime_symbols)));
         objs.push_back(make_code_obj(std::format("asmjit_asm{}", suffix), escape_json(asmjit_res.asm_code)));
     }
 #endif
@@ -1238,7 +1264,7 @@ static void append_codes_json(const mir::Function *func, std::vector<std::string
 static std::string build_test_json(const RegisteredTest &descriptor, const hir::Function *hir, std::string_view hir_str,
                                    std::string_view mir_str, std::string_view serialized_str, TestVariant variant,
                                    ExpectedOutcome expected, const PipelineTiming &pipeline_timing, double asmjit_time,
-                                   double llvm_time, std::vector<std::string> &codes, int iteration,
+                                   double llvm_time, bool no_timing, std::vector<std::string> &codes, int iteration,
                                    int total_iterations) {
     std::string obj = "{";
     obj += std::format("\"n\": {}", descriptor.transient_number);
@@ -1271,15 +1297,15 @@ static std::string build_test_json(const RegisteredTest &descriptor, const hir::
     obj += ",";
     obj += std::format("\"serialized\": \"{}\"", escape_json(serialized_str));
     obj += ",";
-    obj += std::format("\"hir_time\": {}", pipeline_timing.hir_us);
+    obj += std::format("\"hir_time\": {}", no_timing ? 0.0 : pipeline_timing.hir_us);
     obj += ",";
-    obj += std::format("\"vectorizer_time\": {}", pipeline_timing.vectorizer_us);
+    obj += std::format("\"vectorizer_time\": {}", no_timing ? 0.0 : pipeline_timing.vectorizer_us);
     obj += ",";
-    obj += std::format("\"mir_time\": {}", pipeline_timing.mir_us);
+    obj += std::format("\"mir_time\": {}", no_timing ? 0.0 : pipeline_timing.mir_us);
     obj += ",";
-    obj += std::format("\"asmjit_time\": {}", asmjit_time);
+    obj += std::format("\"asmjit_time\": {}", no_timing ? 0.0 : asmjit_time);
     obj += ",";
-    obj += std::format("\"llvm_time\": {}", llvm_time);
+    obj += std::format("\"llvm_time\": {}", no_timing ? 0.0 : llvm_time);
     obj += ",";
     obj += "\"codes\": [";
     for (size_t i = 0; i < codes.size(); ++i) {
@@ -1336,8 +1362,13 @@ static RunResult run_test(const RegisteredTest &descriptor, const TestRunConfig 
     bool checked = false;
 
     simjit::MemoryArena arena{};
-    simjit::Context opts{arena, "expr"};
+    simjit::CompilationContext opts{arena, "expr"};
     opts.arch = resolve_arch(config.arch);
+#if SIMJIT_ASMJIT_BACKEND
+    if (config.arch == RunnerArch::Native) {
+        opts.host_supported_vector_special_ops = state.host_supported_vector_special_ops();
+    }
+#endif
 
     simjit::FunctionBuilder builder{opts};
     try {
@@ -1490,9 +1521,9 @@ static RunResult run_test(const RegisteredTest &descriptor, const TestRunConfig 
                 codes.push_back(make_code_obj("py", escape_json(descriptor.test->python)));
             }
 
-            result.json =
-                build_test_json(descriptor, fn, hir_str, mir_str, serialized_str, resolution.variant, expected,
-                                pipeline_timing, asmjit_time, llvm_time, codes, iteration, config.iterations);
+            result.json = build_test_json(descriptor, fn, hir_str, mir_str, serialized_str, resolution.variant,
+                                          expected, pipeline_timing, asmjit_time, llvm_time, config.no_timing, codes,
+                                          iteration, config.iterations);
         }
     } catch (const SimjitException &e) {
         has_exception = true;
@@ -1751,7 +1782,8 @@ int main(int argc, char **argv) {
     g_use_ansi = detect_ansi_output();
     try {
         TestRunConfig config = parse_config(argc, argv);
-        run_public_api_smoke_tests();
+        run_public_api_rt_tests();
+        run_tsjit_tests();
         std::vector<RegisteredTest> all_tests = register_tests();
 
         size_t registered_in_selected_suites = 0;

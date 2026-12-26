@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Simjit is a C++17 JIT/vectorization project for fast columnar expression execution. It has two user-facing layers:
+Simjit is a C++20 JIT/vectorization project for fast columnar expression execution. It has two user-facing layers:
 
 - C++ API and CLI for direct expression construction, lowering, codegen inspection, and testing.
 - Python package for NumPy/Arrow-style column expressions, runtime specialization, caching, null handling, and

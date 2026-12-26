@@ -68,7 +68,7 @@ static const char *dsl_node_kind_name(DslNodeKind kind) {
     case DslNodeKind::Load: return "LoadExpr";
     case DslNodeKind::LoadSplat: return "LoadSplatExpr";
     case DslNodeKind::Gather: return "GatherExpr";
-    case DslNodeKind::Index: return "IndexExpr";
+    case DslNodeKind::Numeral: return "NumeralExpr";
     case DslNodeKind::ArithBinary: return "ArithBinaryExpr";
     case DslNodeKind::PredicateBinary: return "PredicateBinaryExpr";
     case DslNodeKind::ArithUnary: return "ArithUnaryExpr";
@@ -166,9 +166,9 @@ struct TypeSlot {
 
     static TypeSlot none() { return {}; }
     static TypeSlot of(LogicalType type) { return TypeSlot{true, type}; }
-    static TypeSlot i1() { return of(LogicalType::simple(sj::ScalarDataType::I1)); }
-    static TypeSlot i32() { return of(LogicalType::simple(sj::ScalarDataType::I32)); }
-    static TypeSlot i64() { return of(LogicalType::simple(sj::ScalarDataType::I64)); }
+    static TypeSlot i1() { return of(LogicalType(sj::ScalarDataType::I1)); }
+    static TypeSlot i32() { return of(LogicalType(sj::ScalarDataType::I32)); }
+    static TypeSlot i64() { return of(LogicalType(sj::ScalarDataType::I64)); }
 
     bool operator==(const TypeSlot &rhs) const {
         if (has != rhs.has) { return false; }
@@ -267,7 +267,7 @@ static TypeSlot unify_hard(const TypeSlot &current, const TypeSlot &incoming, st
 static LogicalType wider_int(const LogicalType &type) {
     TypeSlot slot = TypeSlot::of(type);
     if (!slot.is_int() || slot.bit_width() < 64) {
-        return LogicalType::simple(sj::ScalarDataType::I64, slot.is_unsigned_int());
+        return LogicalType(sj::ScalarDataType::I64, slot.is_unsigned_int());
     }
     return type;
 }
@@ -278,9 +278,9 @@ static TypeSlot promote_same_sign_numeric_pair(std::string_view where, const Typ
     if (lhs == rhs) { return lhs; }
     if (lhs.is_float() && rhs.is_float()) {
         return TypeSlot::of(
-            LogicalType::simple(lhs.type.dtype == sj::ScalarDataType::F64 || rhs.type.dtype == sj::ScalarDataType::F64
-                                    ? sj::ScalarDataType::F64
-                                    : sj::ScalarDataType::F32));
+            LogicalType(lhs.type.dtype == sj::ScalarDataType::F64 || rhs.type.dtype == sj::ScalarDataType::F64
+                            ? sj::ScalarDataType::F64
+                            : sj::ScalarDataType::F32));
     }
     if (lhs.is_signed_int() && rhs.is_signed_int()) { return lhs.bit_width() >= rhs.bit_width() ? lhs : rhs; }
     if (lhs.is_unsigned_int() && rhs.is_unsigned_int()) { return lhs.bit_width() >= rhs.bit_width() ? lhs : rhs; }
@@ -415,7 +415,7 @@ static bool is_int_unary_op(sj::ArithUnaryOp op) {
 class NativeDslResolver {
 public:
     NativeDslResolver(DslProgram &program_arg, DslTypeMap input_types_arg, DslTypeMap output_types_arg)
-        : program(program_arg), input_types(input_types_arg), output_types(output_types_arg) {}
+        : program(program_arg), input_types(std::move(input_types_arg)), output_types(std::move(output_types_arg)) {}
 
     size_t resolve_in_place() {
         collect_graph();
@@ -586,7 +586,7 @@ private:
         case DslNodeKind::Const:
         case DslNodeKind::Load:
         case DslNodeKind::LoadSplat:
-        case DslNodeKind::Index:
+        case DslNodeKind::Numeral:
         case DslNodeKind::Gather:
         case DslNodeKind::ArithBinary:
         case DslNodeKind::PredicateBinary:
@@ -692,8 +692,8 @@ private:
         }
     }
 
-    void assign_index(NodeId id) {
-        TypeSlot dt = constrain_declared_type(id, expected_type(id), "index");
+    void assign_numeral(NodeId id) {
+        TypeSlot dt = constrain_declared_type(id, expected_type(id), "numeral");
         if (!dt.has) { dt = TypeSlot::i64(); }
         set_resolved_type(id, dt);
     }
@@ -1093,7 +1093,7 @@ private:
         case DslNodeKind::Const: assign_const(id, final); return;
         case DslNodeKind::Load:
         case DslNodeKind::LoadSplat: assign_load(id, final); return;
-        case DslNodeKind::Index: assign_index(id); return;
+        case DslNodeKind::Numeral: assign_numeral(id); return;
         case DslNodeKind::Gather: assign_gather(id, final); return;
         case DslNodeKind::ArithBinary: assign_arith_binary(id, final, record_edges); return;
         case DslNodeKind::PredicateBinary:
@@ -1244,7 +1244,7 @@ private:
 };
 
 void resolve_native_dsl_program(DslProgram &program, DslTypeMap input_types, DslTypeMap output_types) {
-    NativeDslResolver resolver{program, input_types, output_types};
+    NativeDslResolver resolver{program, std::move(input_types), std::move(output_types)};
     resolver.resolve_in_place();
 }
 
@@ -1271,7 +1271,7 @@ static bool native_expr_may_be_nullable(const DslProgram &program, NodeId id, co
         SIMJIT_MATCH (DslNodeKind::Load) { return buffer_is_nullable(inputs, program.string(data.name)); }
         SIMJIT_MATCH (DslNodeKind::LoadSplat) { return buffer_is_nullable(inputs, program.string(data.name)); }
     case DslNodeKind::Const:
-    case DslNodeKind::Index:
+    case DslNodeKind::Numeral:
     case DslNodeKind::ArithAgg:
     case DslNodeKind::PredicateAgg:
     case DslNodeKind::CountIf:

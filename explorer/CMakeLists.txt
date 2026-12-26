@@ -19,7 +19,7 @@ pybind11_add_module(explorer_llvm_probe probe/llvm_probe.cpp)
 target_link_libraries(explorer_llvm_probe PRIVATE
   simjit)
 set_target_properties(explorer_llvm_probe PROPERTIES
-  CXX_STANDARD 17
+  CXX_STANDARD 20
   CXX_STANDARD_REQUIRED ON
   CXX_EXTENSIONS OFF
   LIBRARY_OUTPUT_DIRECTORY "${SIMJIT_EXPLORER_PROBE_OUTPUT_DIR}"

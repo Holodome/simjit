@@ -578,10 +578,75 @@ def test_dsl_index():
     result = np.zeros(32, dtype=np.int32)
     run_ir(
         {"result": ir.BufferHandle(ty=ir.I32, buf=result)},
-        {"result": ir.IndexExpr(dt=ir.I32)},
+        {"result": ir.NumeralExpr(kind="index", dt=ir.I32)},
         len(result),
     )
     assert_array_equal(result, np.arange(len(result), dtype=np.int32))
+
+
+def test_error_messages_carry_argument_info():
+    buffers = {"r": ir.BufferHandle(ty=ir.I32, buf=np.zeros(4, dtype=np.int32))}
+
+    with pytest.raises(TypeError, match=r"ConstExpr\.value must be bool, int, or float, got str\('abc'\)"):
+        run_ir(buffers, {"r": ir.ConstExpr(dt=ir.I32, value="abc")}, 4)
+
+    with pytest.raises(TypeError, match="expected simjit.ir.Expr, got str\('not an expr'\)"):
+        simjit_ext.run_native({"r": buffers["r"]}, [("r", "not an expr")], 4)
+
+    with pytest.raises(ValueError, match="integer constant does not fit signed target: 18446744073709551615"):
+        run_ir(buffers, {"r": ir.ConstExpr(dt=ir.I32, value=2**64 - 1)}, 4)
+
+
+def test_dsl_row_count():
+    result = np.zeros(8, dtype=np.int64)
+    run_ir(
+        {"result": ir.BufferHandle(ty=ir.I64, buf=result)},
+        {"result": ir.NumeralExpr(kind="row_count", dt=ir.I64)},
+        8,
+    )
+    assert_array_equal(result, np.full(8, 8, dtype=np.int64))
+
+
+def test_dsl_row_count_f32():
+    result = np.zeros(8, dtype=np.float32)
+    run_ir(
+        {"result": ir.BufferHandle(ty=ir.F32, buf=result)},
+        {"result": ir.NumeralExpr(kind="row_count", dt=ir.F32)},
+        8,
+    )
+    assert_array_equal(result, np.full(8, 8.0, dtype=np.float32))
+
+
+def test_dsl_numeral():
+    result = np.zeros(32, dtype=np.int32)
+    run_ir(
+        {"result": ir.BufferHandle(ty=ir.I32, buf=result)},
+        {"result": sj.numeral("index", ir.I32)._expr},
+        len(result),
+    )
+    assert_array_equal(result, np.arange(len(result), dtype=np.int32))
+
+
+def test_dsl_iteration_width_and_elem_count():
+    result = np.zeros(32, dtype=np.int64)
+    run_ir(
+        {"result": ir.BufferHandle(ty=ir.I64, buf=result)},
+        {"result": sj.mod(sj.iteration_width(ir.I64), sj.elem_count(ir.I64))._expr},
+        len(result),
+    )
+    # iteration_width is a multiple of elem_count, so the remainder is zero everywhere
+    assert_array_equal(result, np.zeros(len(result), dtype=np.int64))
+
+
+def test_dsl_bit_count_elem_relation():
+    result = np.zeros(32, dtype=np.int32)
+    run_ir(
+        {"result": ir.BufferHandle(ty=ir.I32, buf=result)},
+        {"result": sj.sub(sj.bit_count(ir.I32), sj.mul(sj.const(32, ir.I32), sj.elem_count(ir.I32)))._expr},
+        len(result),
+    )
+    # bit_count = elem_count * 32 for i32 values, in vector and scalar contexts alike
+    assert_array_equal(result, np.zeros(len(result), dtype=np.int32))
 
 
 def test_program_aggregates_and_count():

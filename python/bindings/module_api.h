@@ -29,6 +29,8 @@ public:
 struct SessionState {
     py::module_ mod;
     sj::jit::JitContext jit;
+    sj::jit::DebugCapture capture{false, false, sj::jit::DebugStage::HIR};
+    sj::jit::DebugSnapshot last_snapshot{};
     size_t generation = 0;
 
     explicit SessionState(const py::module_ &mod);
@@ -39,7 +41,7 @@ struct PreparedKernel {
     std::shared_ptr<SessionState> state;
     void *fn = nullptr;
     size_t n = 0;
-    std::vector<void *> ptrs{};
+    std::vector<uintptr_t> ptrs{};
     size_t generation = 0;
     py::object buffers;
     py::object resolved;

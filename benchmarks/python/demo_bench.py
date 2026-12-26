@@ -71,8 +71,8 @@ def make_simjit_session() -> Any:
     session = simjit_ext.Session()
     if DEBUG_SIMJIT:
         session.debug_options.capture_on_success = True
+        session.debug_options.capture_on_error = True
         session.debug_options.stages = simjit_ext.DebugStage.All
-        session.debug_options.record_vectorization_fail_exception = True
     return session
 
 

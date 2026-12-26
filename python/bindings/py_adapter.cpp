@@ -51,7 +51,7 @@ using namespace pybind11::literals;
     X(LoadExpr)            \
     X(LoadSplatExpr)       \
     X(GatherExpr)          \
-    X(IndexExpr)           \
+    X(NumeralExpr)         \
     X(ArithBinaryExpr)     \
     X(PredicateBinaryExpr) \
     X(ArithUnaryExpr)      \
@@ -83,12 +83,6 @@ struct PyBufferHandle : BufferDesc {
 };
 
 struct DslModule {
-    DslModule() = delete;
-    DslModule(const DslModule &) = delete;
-    DslModule(DslModule &&) = delete;
-    DslModule &operator=(const DslModule &) = delete;
-    DslModule &operator=(DslModule &&) = delete;
-
     py::module_ mod;
 #define X(_name) py::object _name;
     DSL_ATTR_LIST(X)
@@ -112,8 +106,30 @@ static const DslModule &get_dsl() {
 
 #define SV(x) static_cast<int>((x).size()), ((x).data() == nullptr ? "" : (x).data())
 
+static std::string describe_py_value(const py::handle &value) {
+    std::string type = "<unknown>";
+    try {
+        type = py::str(py::type::of(value).attr("__name__"));
+    } catch (const py::error_already_set &) { PyErr_Clear(); }
+    std::string text;
+    try {
+        text = py::repr(value);
+    } catch (const py::error_already_set &) {
+        PyErr_Clear();
+        return type + "(<unrepresentable>)";
+    }
+    constexpr size_t kMaxValueLength = 64;
+    if (text.size() > kMaxValueLength) {
+        text.resize(kMaxValueLength);
+        text += "...";
+    }
+    return type + "(" + text + ")";
+}
+
 static std::string_view py_string_view(py::handle value, std::string_view field_name) {
-    if (!PyUnicode_Check(value.ptr())) { throw py::type_error(sj::format("%.*s must be str", SV(field_name))); }
+    if (!PyUnicode_Check(value.ptr())) {
+        throw py::type_error(sj::format("%.*s must be str, got %s", SV(field_name), describe_py_value(value).c_str()));
+    }
     Py_ssize_t size = 0;
     const char *data = PyUnicode_AsUTF8AndSize(value.ptr(), &size);
     if (data == nullptr) { throw py::error_already_set(); }
@@ -125,7 +141,8 @@ template <typename Enum> static Enum py_enum_value(py::handle value, std::string
     try {
         return value.cast<Enum>();
     } catch (const py::cast_error &) {
-        throw py::type_error(sj::format("%.*s must be a native enum value", SV(field_name)));
+        throw py::type_error(
+            sj::format("%.*s must be a native enum value, got %s", SV(field_name), describe_py_value(value).c_str()));
     }
 }
 
@@ -174,7 +191,9 @@ static LogicalType parse_type(const py::handle &ty) {
 static py::str py_string_from_view(std::string_view value);
 
 static std::string_view borrow_string_view(py::handle value, std::string_view field_name) {
-    if (!PyUnicode_Check(value.ptr())) { throw py::type_error(sj::format("%.*s must be str", SV(field_name))); }
+    if (!PyUnicode_Check(value.ptr())) {
+        throw py::type_error(sj::format("%.*s must be str, got %s", SV(field_name), describe_py_value(value).c_str()));
+    }
     Py_ssize_t size = 0;
     const char *data = PyUnicode_AsUTF8AndSize(value.ptr(), &size);
     if (data == nullptr) { throw py::error_already_set(); }
@@ -232,13 +251,13 @@ static bool parse_optional_dsl_type(const py::handle &ty, LogicalType *out) {
 static DslNodeKind dsl_node_kind(const py::handle &expr) {
     const auto &dsl = get_dsl();
     if (!py::isinstance(expr, dsl.Expr)) {
-        throw py::type_error(sj::format("expected simjit.ir.Expr, got %s", py::str(expr).cast<std::string>().c_str()));
+        throw py::type_error(sj::format("expected simjit.ir.Expr, got %s", describe_py_value(expr).c_str()));
     }
     if (py::isinstance(expr, dsl.ConstExpr)) { return DslNodeKind::Const; }
     if (py::isinstance(expr, dsl.LoadExpr)) { return DslNodeKind::Load; }
     if (py::isinstance(expr, dsl.LoadSplatExpr)) { return DslNodeKind::LoadSplat; }
     if (py::isinstance(expr, dsl.GatherExpr)) { return DslNodeKind::Gather; }
-    if (py::isinstance(expr, dsl.IndexExpr)) { return DslNodeKind::Index; }
+    if (py::isinstance(expr, dsl.NumeralExpr)) { return DslNodeKind::Numeral; }
     if (py::isinstance(expr, dsl.ArithBinaryExpr)) { return DslNodeKind::ArithBinary; }
     if (py::isinstance(expr, dsl.PredicateBinaryExpr)) { return DslNodeKind::PredicateBinary; }
     if (py::isinstance(expr, dsl.ArithUnaryExpr)) { return DslNodeKind::ArithUnary; }
@@ -296,7 +315,18 @@ static ConstPayload parse_const_payload(const py::handle &expr, bool has_declare
         payload.signed_int = signed_value;
         return payload;
     }
-    throw py::type_error("ConstExpr.value must be bool, int, or float");
+    throw py::type_error(
+        sj::format("ConstExpr.value must be bool, int, or float, got %s", describe_py_value(value).c_str()));
+}
+
+static sj::NumeralKind parse_numeral_kind(std::string_view kind) {
+    if (kind == "index") { return sj::NumeralKind::Index; }
+    if (kind == "row_count") { return sj::NumeralKind::RowCount; }
+    if (kind == "iteration_width") { return sj::NumeralKind::IterationWidth; }
+    if (kind == "elem_count") { return sj::NumeralKind::ElemCount; }
+    if (kind == "bit_count") { return sj::NumeralKind::BitCount; }
+    throw py::value_error(sj::format("unknown numeral kind %.*s", static_cast<int>(kind.size()),
+                                     kind.data() == nullptr ? "" : kind.data()));
 }
 
 struct DslImportState {
@@ -316,11 +346,11 @@ struct DslImportState {
 
     explicit DslImportState(size_t output_count, DslImportLimits limits = {}) {
         program.outputs = program.arena.alloc_array<DslOutput>(output_count);
-        program.nodes = program.arena.alloc_array<DslNode>(limits.node_capacity);
-        program.declared_types = program.arena.alloc_array<DslTypeSlot>(limits.node_capacity);
-        program.resolved_types = program.arena.alloc_array<DslTypeSlot>(limits.node_capacity);
-        program.child_edges = program.arena.alloc_array<NodeId>(limits.edge_capacity);
-        program.strings = program.arena.alloc_array<std::string_view>(limits.string_capacity);
+        program.nodes.resize(limits.node_capacity);
+        program.declared_types.resize(limits.node_capacity);
+        program.resolved_types.resize(limits.node_capacity);
+        program.child_edges.resize(limits.edge_capacity);
+        program.strings.resize(limits.string_capacity);
         pending_children.reserve(limits.node_capacity);
         expr_memo.reserve(limits.node_capacity);
     }
@@ -406,9 +436,11 @@ struct DslImportState {
                 push_child(node_id, 0, expr.attr("idx"));
                 return node_id;
             }
-        case DslNodeKind::Index:
-            reserve_children(node, 0);
-            return node_id;
+            SIMJIT_MATCH (DslNodeKind::Numeral) {
+                reserve_children(node, 0);
+                data.kind = parse_numeral_kind(py_string_view(expr.attr("kind"), "NumeralExpr.kind"));
+                return node_id;
+            }
             SIMJIT_MATCH (DslNodeKind::ArithBinary) {
                 reserve_children(node, 2);
                 data.op = py_enum_value<sj::ArithBinaryOp>(expr.attr("op"), "ArithBinaryExpr.op");
@@ -633,15 +665,16 @@ static NameMap<PyBufferHandle> parse_buffers(const py::dict &buffers) {
         py::buffer_info info = buf.request();
         if (ty.dtype == sj::ScalarDataType::I128) {
             if (info.itemsize == 16) {
-                if (info.ndim != 1) { throw py::value_error(sj::format("i128 buffer %.*s must be a 1D buffer", SV(key))); }
+                if (info.ndim != 1) {
+                    throw py::value_error(sj::format("i128 buffer %.*s must be a 1D buffer", SV(key)));
+                }
                 if (!info.strides.empty() && info.shape[0] > 1 && info.strides[0] != info.itemsize) {
                     throw py::value_error(sj::format("i128 buffer %.*s must be C-contiguous", SV(key)));
                 }
             } else if (info.itemsize == 1) {
                 // Raw byte carrier (Arrow data buffers): element count comes only from the explicit length.
                 if (v.attr("length").is_none()) {
-                    throw py::value_error(
-                        sj::format("i128 byte buffer %.*s requires an explicit length", SV(key)));
+                    throw py::value_error(sj::format("i128 byte buffer %.*s requires an explicit length", SV(key)));
                 }
             } else {
                 throw py::value_error(sj::format("i128 buffer %.*s must have 16-byte elements, got %zd", SV(key),
@@ -882,17 +915,17 @@ static LogicalType infer_type_from_buffer_format(std::string_view name, std::str
         throw py::type_error(
             sj::format("input %.*s uses datetime buffer format without explicit source semantics", SV(name)));
     }
-    if (fmt == "?") { return LogicalType::simple(sj::ScalarDataType::I1); }
-    if (fmt == "b") { return LogicalType::simple(sj::ScalarDataType::I8); }
-    if (fmt == "B") { return LogicalType::simple(sj::ScalarDataType::I8, true); }
-    if (fmt == "h") { return LogicalType::simple(sj::ScalarDataType::I16); }
-    if (fmt == "H") { return LogicalType::simple(sj::ScalarDataType::I16, true); }
-    if (fmt == "i") { return LogicalType::simple(sj::ScalarDataType::I32); }
-    if (fmt == "I") { return LogicalType::simple(sj::ScalarDataType::I32, true); }
-    if (fmt == "q") { return LogicalType::simple(sj::ScalarDataType::I64); }
-    if (fmt == "Q") { return LogicalType::simple(sj::ScalarDataType::I64, true); }
-    if (fmt == "f") { return LogicalType::simple(sj::ScalarDataType::F32); }
-    if (fmt == "d") { return LogicalType::simple(sj::ScalarDataType::F64); }
+    if (fmt == "?") { return LogicalType(sj::ScalarDataType::I1); }
+    if (fmt == "b") { return LogicalType(sj::ScalarDataType::I8); }
+    if (fmt == "B") { return LogicalType(sj::ScalarDataType::I8, true); }
+    if (fmt == "h") { return LogicalType(sj::ScalarDataType::I16); }
+    if (fmt == "H") { return LogicalType(sj::ScalarDataType::I16, true); }
+    if (fmt == "i") { return LogicalType(sj::ScalarDataType::I32); }
+    if (fmt == "I") { return LogicalType(sj::ScalarDataType::I32, true); }
+    if (fmt == "q") { return LogicalType(sj::ScalarDataType::I64); }
+    if (fmt == "Q") { return LogicalType(sj::ScalarDataType::I64, true); }
+    if (fmt == "f") { return LogicalType(sj::ScalarDataType::F32); }
+    if (fmt == "d") { return LogicalType(sj::ScalarDataType::F64); }
     throw py::type_error(sj::format("input %.*s uses unsupported buffer format %.*s", SV(name), SV(fmt)));
 }
 
@@ -907,17 +940,17 @@ static LogicalType infer_type_from_numpy_dtype(py::handle dtype_obj) {
                 TimestampTimezone::None};
     }
     std::string_view name = py_string_view(dtype.attr("name"), "numpy dtype name");
-    if (name == "bool") { return LogicalType::simple(sj::ScalarDataType::I1); }
-    if (name == "int8") { return LogicalType::simple(sj::ScalarDataType::I8); }
-    if (name == "int16") { return LogicalType::simple(sj::ScalarDataType::I16); }
-    if (name == "int32") { return LogicalType::simple(sj::ScalarDataType::I32); }
-    if (name == "int64") { return LogicalType::simple(sj::ScalarDataType::I64); }
-    if (name == "uint8") { return LogicalType::simple(sj::ScalarDataType::I8, true); }
-    if (name == "uint16") { return LogicalType::simple(sj::ScalarDataType::I16, true); }
-    if (name == "uint32") { return LogicalType::simple(sj::ScalarDataType::I32, true); }
-    if (name == "uint64") { return LogicalType::simple(sj::ScalarDataType::I64, true); }
-    if (name == "float32") { return LogicalType::simple(sj::ScalarDataType::F32); }
-    if (name == "float64") { return LogicalType::simple(sj::ScalarDataType::F64); }
+    if (name == "bool") { return LogicalType(sj::ScalarDataType::I1); }
+    if (name == "int8") { return LogicalType(sj::ScalarDataType::I8); }
+    if (name == "int16") { return LogicalType(sj::ScalarDataType::I16); }
+    if (name == "int32") { return LogicalType(sj::ScalarDataType::I32); }
+    if (name == "int64") { return LogicalType(sj::ScalarDataType::I64); }
+    if (name == "uint8") { return LogicalType(sj::ScalarDataType::I8, true); }
+    if (name == "uint16") { return LogicalType(sj::ScalarDataType::I16, true); }
+    if (name == "uint32") { return LogicalType(sj::ScalarDataType::I32, true); }
+    if (name == "uint64") { return LogicalType(sj::ScalarDataType::I64, true); }
+    if (name == "float32") { return LogicalType(sj::ScalarDataType::F32); }
+    if (name == "float64") { return LogicalType(sj::ScalarDataType::F64); }
     throw py::type_error(sj::format("unsupported numpy dtype %.*s", SV(name)));
 }
 
@@ -986,7 +1019,7 @@ static LogicalType arrow_type_to_ir(std::string_view name, py::handle arrow_type
         TimestampTimezone timezone = arrow_type.attr("tz").is_none() ? TimestampTimezone::None : TimestampTimezone::UTC;
         return {sj::ScalarDataType::I64, false, SemanticKind::Timestamp64, unit, timezone};
     }
-    if (types.attr("is_boolean")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I1); }
+    if (types.attr("is_boolean")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I1); }
     if (types.attr("is_decimal")(arrow_type).cast<bool>()) {
         if (types.attr("is_decimal256")(arrow_type).cast<bool>()) {
             throw py::type_error(sj::format("input %.*s uses unsupported Arrow type %s: decimal256 is not supported",
@@ -994,22 +1027,22 @@ static LogicalType arrow_type_to_ir(std::string_view name, py::handle arrow_type
         }
         int scale = arrow_type.attr("scale").cast<int>();
         if (scale != 0) {
-            throw py::type_error(sj::format(
-                "input %.*s uses unsupported Arrow type %s: only scale-0 decimal128 maps to i128", SV(name),
-                py::str(arrow_type).cast<std::string>().c_str()));
+            throw py::type_error(
+                sj::format("input %.*s uses unsupported Arrow type %s: only scale-0 decimal128 maps to i128", SV(name),
+                           py::str(arrow_type).cast<std::string>().c_str()));
         }
-        return LogicalType::simple(sj::ScalarDataType::I128);
+        return LogicalType(sj::ScalarDataType::I128);
     }
-    if (types.attr("is_int8")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I8); }
-    if (types.attr("is_int16")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I16); }
-    if (types.attr("is_int32")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I32); }
-    if (types.attr("is_int64")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I64); }
-    if (types.attr("is_uint8")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I8, true); }
-    if (types.attr("is_uint16")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I16, true); }
-    if (types.attr("is_uint32")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I32, true); }
-    if (types.attr("is_uint64")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::I64, true); }
-    if (types.attr("is_float32")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::F32); }
-    if (types.attr("is_float64")(arrow_type).cast<bool>()) { return LogicalType::simple(sj::ScalarDataType::F64); }
+    if (types.attr("is_int8")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I8); }
+    if (types.attr("is_int16")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I16); }
+    if (types.attr("is_int32")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I32); }
+    if (types.attr("is_int64")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I64); }
+    if (types.attr("is_uint8")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I8, true); }
+    if (types.attr("is_uint16")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I16, true); }
+    if (types.attr("is_uint32")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I32, true); }
+    if (types.attr("is_uint64")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::I64, true); }
+    if (types.attr("is_float32")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::F32); }
+    if (types.attr("is_float64")(arrow_type).cast<bool>()) { return LogicalType(sj::ScalarDataType::F64); }
     throw py::type_error(sj::format("input %.*s uses unsupported Arrow type %s", SV(name),
                                     py::str(arrow_type).cast<std::string>().c_str()));
 }
@@ -1095,8 +1128,6 @@ static py::dict normalize_native_runtime_inputs(py::handle inputs) {
 
 static void configure_jit_context(sj::jit::JitContext &jit) {
     jit.set_policy(sj::jit::CompilePolicy::BestEffort);
-    sj::jit::DebugOptions &debug_opts = jit.debug_options();
-    debug_opts.stages = sj::jit::DebugStage::HIR;
 }
 
 static sj::jit::CompilePolicy parse_compile_policy(std::string_view value) {
@@ -1120,12 +1151,14 @@ static sj::Arch parse_arch(std::string_view value) {
     throw py::value_error(sj::format("unknown arch %.*s", SV(value)));
 }
 
-static DslTypeMap make_dsl_type_map(sj::MemoryArena &arena, size_t capacity) {
-    return DslTypeMap{arena.alloc_array<DslTypeEntry>(capacity), 0};
+static DslTypeMap make_dsl_type_map(size_t capacity) {
+    DslTypeMap out;
+    out.entries.resize(capacity);
+    return out;
 }
 
-static DslTypeMap parse_buffer_input_type_map(const py::dict &buffers, sj::MemoryArena &arena, size_t extra_capacity) {
-    DslTypeMap out = make_dsl_type_map(arena, py::len(buffers) + extra_capacity);
+static DslTypeMap parse_buffer_input_type_map(const py::dict &buffers, size_t extra_capacity) {
+    DslTypeMap out = make_dsl_type_map(py::len(buffers) + extra_capacity);
     for (auto [k, v] : buffers) {
         std::string_view name = py_string_view(k, "buffer name");
         out.insert_or_assign(name, parse_type(v.attr("ty")));
@@ -1133,9 +1166,8 @@ static DslTypeMap parse_buffer_input_type_map(const py::dict &buffers, sj::Memor
     return out;
 }
 
-static DslTypeMap make_buffer_input_type_map(const NameMap<PyBufferHandle> &buffers, sj::MemoryArena &arena,
-                                             size_t extra_capacity) {
-    DslTypeMap out = make_dsl_type_map(arena, buffers.size() + extra_capacity);
+static DslTypeMap make_buffer_input_type_map(const NameMap<PyBufferHandle> &buffers, size_t extra_capacity) {
+    DslTypeMap out = make_dsl_type_map(buffers.size() + extra_capacity);
     buffers.for_each_entry(
         [&](const NameMapEntry<PyBufferHandle> &entry) { out.insert_or_assign(entry.name, entry.value.ty); });
     return out;
@@ -1148,9 +1180,8 @@ static bool program_has_output_name(const DslProgram &program, std::string_view 
     return false;
 }
 
-static DslTypeMap parse_buffer_output_type_map(const py::dict &buffers, const DslProgram &program,
-                                               sj::MemoryArena &arena) {
-    DslTypeMap out = make_dsl_type_map(arena, program.output_count);
+static DslTypeMap parse_buffer_output_type_map(const py::dict &buffers, const DslProgram &program) {
+    DslTypeMap out = make_dsl_type_map(program.output_count);
     for (auto [k, v] : buffers) {
         std::string_view name = py_string_view(k, "buffer name");
         if (!program_has_output_name(program, name)) { continue; }
@@ -1161,16 +1192,16 @@ static DslTypeMap parse_buffer_output_type_map(const py::dict &buffers, const Ds
 
 static DslProgram import_and_resolve_native_program(py::handle outputs, const py::dict &buffers) {
     DslProgram program = import_dsl_program(outputs);
-    resolve_native_dsl_program(program, parse_buffer_input_type_map(buffers, program.arena, program.nodes.size()),
-                               parse_buffer_output_type_map(buffers, program, program.arena));
+    resolve_native_dsl_program(program, parse_buffer_input_type_map(buffers, program.nodes.size()),
+                               parse_buffer_output_type_map(buffers, program));
     return program;
 }
 
 static DslProgram import_and_resolve_native_runtime_program(py::handle outputs,
                                                             const NameMap<PyBufferHandle> &input_buffers) {
     DslProgram program = import_dsl_program(outputs);
-    resolve_native_dsl_program(program, make_buffer_input_type_map(input_buffers, program.arena, program.nodes.size()),
-                               make_dsl_type_map(program.arena, program.output_count));
+    resolve_native_dsl_program(program, make_buffer_input_type_map(input_buffers, program.nodes.size()),
+                               make_dsl_type_map(program.output_count));
     return program;
 }
 
@@ -1349,7 +1380,10 @@ static void append_signature_node_payload(std::string &out, const DslProgram &pr
                           positions.output(program.string(data.table)));
             return;
         }
-    case DslNodeKind::Index:
+        SIMJIT_MATCH (DslNodeKind::Numeral) {
+            sj::format_to(out, "N%d;", static_cast<int>(data.kind));
+            return;
+        }
     case DslNodeKind::PredicateNot:
     case DslNodeKind::BitCast:
     case DslNodeKind::Select:
@@ -1446,23 +1480,23 @@ static const PyBufferHandle &require_bound_buffer(const NameMap<PyBufferHandle> 
     throw py::value_error(sj::format("buffer %.*s is missing", SV(name)));
 }
 
-static std::vector<void *> materialize_pointer_table(const NameMap<PyBufferHandle> &buffers,
-                                                     const std::vector<NativePointerBinding> &plan) {
+static std::vector<uintptr_t> materialize_pointer_table(const NameMap<PyBufferHandle> &buffers,
+                                                        const std::vector<NativePointerBinding> &plan) {
     size_t slot_count = 0;
     for (const NativePointerBinding &binding : plan) {
         slot_count = std::max(slot_count, binding.slot + 1);
     }
 
-    std::vector<void *> ptrs(slot_count, nullptr);
+    std::vector<uintptr_t> ptrs(slot_count, 0);
     for (const NativePointerBinding &binding : plan) {
-        if (ptrs[binding.slot] != nullptr) {
+        if (ptrs[binding.slot] != 0) {
             const char *kind = binding.null_buffer ? "null argument" : "argument";
             throw py::value_error(sj::format("conflicting %s name %.*s", kind, SV(binding.name)));
         }
 
         const PyBufferHandle &handle = require_bound_buffer(buffers, binding.name);
         py::buffer buf = binding.null_buffer ? handle.null_buf.cast<py::buffer>() : handle.buf;
-        ptrs[binding.slot] = binding.writable ? buf.request(true).ptr : buf.request().ptr;
+        ptrs[binding.slot] = uintptr_t(binding.writable ? buf.request(true).ptr : buf.request().ptr);
     }
     return ptrs;
 }
@@ -1473,27 +1507,40 @@ lower_resolved_native_and_collect_pointer_plan(const NameMap<BufferDesc> &buffer
     return run_native_builder_call([&]() { return build_native_pointer_plan(builder, buffers, program, n); });
 }
 
-static std::vector<void *>
+static std::vector<uintptr_t>
 build_resolved_native_pointer_table(const py::dict &buffers, const DslProgram &program, size_t n,
                                     std::vector<NativePointerBinding> *pointer_plan_out = nullptr) {
     NameMap<PyBufferHandle> parsed_buffers = parse_buffers(buffers);
     NameMap<BufferDesc> buffer_descs = buffer_descs_from_handles(parsed_buffers);
     sj::MemoryArena arena{};
-    sj::Context ctx(arena);
+    sj::CompilationContext ctx(arena);
     sj::FunctionBuilder builder(ctx);
     std::vector<NativePointerBinding> plan =
         lower_resolved_native_and_collect_pointer_plan(buffer_descs, program, n, builder);
-    std::vector<void *> ptrs = materialize_pointer_table(parsed_buffers, plan);
+    std::vector<uintptr_t> ptrs = materialize_pointer_table(parsed_buffers, plan);
     if (pointer_plan_out != nullptr) { *pointer_plan_out = std::move(plan); }
     return ptrs;
 }
 
 static void *build_resolved_native_function(sj::jit::JitContext &jit, const py::dict &buffers,
-                                            const DslProgram &program, size_t n, const std::string &identifier) {
+                                            const DslProgram &program, size_t n, const std::string &identifier,
+                                            const sj::jit::DebugCapture *capture = nullptr,
+                                            sj::jit::DebugSnapshot *captured = nullptr) {
     NameMap<BufferDesc> buffer_descs = parse_buffer_descs(buffers);
-    return jit.build_and_compile(identifier, [&](sj::FunctionBuilder &builder) {
-        lower_resolved_native_and_collect_pointer_plan(buffer_descs, program, n, builder);
-    });
+    if (captured != nullptr) { *captured = sj::jit::DebugSnapshot{}; }
+    auto result = jit.compile_function(
+        identifier,
+        [&](sj::FunctionBuilder &builder) {
+            lower_resolved_native_and_collect_pointer_plan(buffer_descs, program, n, builder);
+        },
+        nullptr, capture, captured);
+    if (!result) {
+        if (capture != nullptr && capture->on_error && captured != nullptr) {
+            *captured = std::move(result.error().snapshot);
+        }
+        throw sj::SimjitException(result.error().info);
+    }
+    return result->fn;
 }
 
 #if SIMJIT_ASMJIT_BACKEND
@@ -1609,7 +1656,7 @@ py::dict inspect_native_function(const py::dict &buffers, py::handle outputs, si
                                  std::string_view arch_name) {
     sj::MemoryArena arena{};
     sj::Arch arch = parse_arch(arch_name);
-    sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+    sj::CompilationContext ctx(arena, "expr", sj::CodeTransformations::Default, arch);
     sj::FunctionBuilder builder(ctx);
     DslProgram program = import_and_resolve_native_program(outputs, buffers);
     lower_resolved_native_and_collect_pointer_plan(parse_buffer_descs(buffers), program, n, builder);
@@ -1624,7 +1671,7 @@ py::dict inspect_serialized_function(std::string_view serialized, std::string_vi
 #if SIMJIT_ENABLE_SERIALIZATION
     sj::MemoryArena arena{};
     sj::Arch arch = parse_arch(arch_name);
-    sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+    sj::CompilationContext ctx(arena, "expr", sj::CodeTransformations::Default, arch);
     sj::FunctionBuilder builder(ctx);
     sj::deserialize(serialized, builder);
     sj::hir::Function *hir = builder.build();
@@ -1637,8 +1684,8 @@ py::dict inspect_serialized_function(std::string_view serialized, std::string_vi
 
 namespace {
 
-static void execute_function(void *fn, size_t n, const std::vector<void *> &ptrs) {
-    sj::jit::call_fn_ptr(fn, n, sj::nonstd::span<void *>{const_cast<void **>(ptrs.data()), ptrs.size()});
+static void execute_function(void *fn, size_t n, std::span<uintptr_t const> ptrs) {
+    sj::jit::call_fn_ptr(fn, n, ptrs);
 }
 
 struct NativeRuntimeOutput {
@@ -1789,7 +1836,7 @@ static void allocate_native_safety_check(NativeRuntimePlan &plan) {
     static constexpr char ZERO = 0;
     plan.safety_check_buffer = py::bytearray(&ZERO, 1);
     plan.buffers[name] =
-        make_buffer_handle(LogicalType::simple(sj::ScalarDataType::I8), plan.safety_check_buffer, 1, false, false);
+        make_buffer_handle(LogicalType(sj::ScalarDataType::I8), plan.safety_check_buffer, 1, false, false);
     plan.has_safety_check = true;
 }
 
@@ -1914,7 +1961,7 @@ static py::dict inspect_native_runtime_plan(const NativeRuntimePlan &plan, std::
                                             std::string_view arch_name) {
     sj::MemoryArena arena{};
     sj::Arch arch = parse_arch(arch_name);
-    sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+    sj::CompilationContext ctx(arena, "expr", sj::CodeTransformations::Default, arch);
     sj::FunctionBuilder builder(ctx);
     lower_resolved_native_and_collect_pointer_plan(parse_buffer_descs(plan.buffers), plan.program, plan.n, builder);
 
@@ -1963,14 +2010,14 @@ py::dict inspect_schema_function(py::handle outputs, py::handle schema, std::str
             throw py::value_error("reserved internal safety-check buffer name is in use");
         }
         PyBufferHandle handle{};
-        handle.ty = LogicalType::simple(sj::ScalarDataType::I8);
+        handle.ty = LogicalType(sj::ScalarDataType::I8);
         handle.length = 1;
         buffers.insert_or_assign(NATIVE_SAFETY_CHECK_BUFFER, std::move(handle));
     }
 
     sj::MemoryArena arena{};
     sj::Arch arch = parse_arch(arch_name);
-    sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+    sj::CompilationContext ctx(arena, "expr", sj::CodeTransformations::Default, arch);
     sj::FunctionBuilder builder(ctx);
     lower_resolved_native_and_collect_pointer_plan(buffer_descs_from_handles(buffers), program, n, builder);
 
@@ -1992,7 +2039,7 @@ py::dict benchmark_hir_jit_compile(py::handle outputs, py::handle inputs, std::s
 
     auto measure_once = [&]() -> double {
         sj::MemoryArena arena{};
-        sj::Context ctx(arena, "expr", sj::CodeTransformations::All, arch);
+        sj::CompilationContext ctx(arena, "expr", sj::CodeTransformations::Default, arch);
         sj::FunctionBuilder builder(ctx);
         lower_resolved_native_and_collect_pointer_plan(parse_buffer_descs(plan.buffers), plan.program, plan.n, builder);
         sj::hir::Function *hir = builder.build();
@@ -2078,8 +2125,8 @@ struct PreparedProgramState {
     std::shared_ptr<SessionState> session_state;
     void *fn = nullptr;
     size_t n = 0;
-    std::vector<void *> ptrs{};
-    std::vector<void *> pointer_template{};
+    std::vector<uintptr_t> ptrs{};
+    std::vector<uintptr_t> pointer_template{};
     std::vector<NativePointerBinding> pointer_plan{};
     std::vector<NativeRuntimeOutputSpec> output_specs{};
     size_t generation = 0;
@@ -2093,7 +2140,7 @@ struct PreparedProgramState {
     bool has_safety_check = false;
     NativeRuntimeOutputKind output_kind = NativeRuntimeOutputKind::Numpy;
     sj::jit::CompilePolicy compile_policy = sj::jit::CompilePolicy::BestEffort;
-    sj::CodeTransformations transformations = sj::CodeTransformations::All;
+    sj::CodeTransformations transformations = sj::CodeTransformations::Default;
     std::string identifier{};
 };
 
@@ -2106,16 +2153,17 @@ prepare_native_runtime_program_state(std::shared_ptr<SessionState> session_state
     NameMap<PyBufferHandle> parsed_buffers = parse_buffers(plan.buffers);
     NameMap<BufferDesc> buffer_descs = buffer_descs_from_handles(parsed_buffers);
     sj::MemoryArena pointer_arena{};
-    sj::Context pointer_context(pointer_arena);
+    sj::CompilationContext pointer_context(pointer_arena);
     sj::FunctionBuilder pointer_builder(pointer_context);
     std::vector<NativePointerBinding> pointer_plan =
         lower_resolved_native_and_collect_pointer_plan(buffer_descs, plan.program, plan.n, pointer_builder);
-    std::vector<void *> ptrs = materialize_pointer_table(parsed_buffers, pointer_plan);
+    std::vector<uintptr_t> ptrs = materialize_pointer_table(parsed_buffers, pointer_plan);
     sj::jit::CompilePolicy compile_policy = session_state->jit.policy();
     sj::CodeTransformations transformations = session_state->jit.transformations();
     std::string identifier = make_resolved_native_function_identifier(
         plan.program, plan.buffers, pointer_plan, plan.output_kind, compile_policy, transformations);
-    void *fn = build_resolved_native_function(session_state->jit, plan.buffers, plan.program, plan.n, identifier);
+    void *fn = build_resolved_native_function(session_state->jit, plan.buffers, plan.program, plan.n, identifier,
+                                              &session_state->capture, &session_state->last_snapshot);
 
     auto prepared = std::make_shared<PreparedProgramState>();
     prepared->session_state = std::move(session_state);
@@ -2260,14 +2308,15 @@ void run_explicit_native(SessionState &state, const py::dict &buffers, py::handl
         static constexpr char ZERO = 0;
         safety_check_buffer = py::bytearray(&ZERO, 1);
         bound_buffers[name] =
-            make_buffer_handle(LogicalType::simple(sj::ScalarDataType::I8), safety_check_buffer, 1, false, false);
+            make_buffer_handle(LogicalType(sj::ScalarDataType::I8), safety_check_buffer, 1, false, false);
     }
     std::vector<NativePointerBinding> pointer_plan;
-    std::vector<void *> ptrs = build_resolved_native_pointer_table(bound_buffers, program, n, &pointer_plan);
+    std::vector<uintptr_t> ptrs = build_resolved_native_pointer_table(bound_buffers, program, n, &pointer_plan);
     std::string identifier = make_resolved_native_function_identifier(program, bound_buffers, pointer_plan,
                                                                       NativeRuntimeOutputKind::Explicit,
                                                                       state.jit.policy(), state.jit.transformations());
-    void *fn = build_resolved_native_function(state.jit, bound_buffers, program, n, identifier);
+    void *fn = build_resolved_native_function(state.jit, bound_buffers, program, n, identifier, &state.capture,
+                                              &state.last_snapshot);
     execute_function(fn, n, ptrs);
     if (has_safety_check) { check_native_safety_check(safety_check_buffer); }
 }
@@ -2293,7 +2342,8 @@ void run_prepared_program_state(PreparedProgramState &state, py::handle inputs) 
     check_prepared_program_valid(state);
     if (!inputs.is_none()) {
         py::dict rebound_buffers = rebind_prepared_program_buffers(state, inputs);
-        std::vector<void *> rebound_ptrs = build_resolved_native_pointer_table(rebound_buffers, state.program, state.n);
+        std::vector<uintptr_t> rebound_ptrs =
+            build_resolved_native_pointer_table(rebound_buffers, state.program, state.n);
         state.buffers = std::move(rebound_buffers);
         state.ptrs = std::move(rebound_ptrs);
     }
@@ -2315,7 +2365,8 @@ void release_prepared_program_outputs(PreparedProgramState &state) {
     state.ptrs.clear();
 }
 
-static void patch_prepared_output_pointers(std::vector<void *> &ptrs, const std::vector<NativeRuntimeOutput> &outputs,
+static void patch_prepared_output_pointers(std::vector<uintptr_t> &ptrs,
+                                           const std::vector<NativeRuntimeOutput> &outputs,
                                            const std::vector<NativePointerBinding> &pointer_plan) {
     for (const NativePointerBinding &binding : pointer_plan) {
         auto output = std::find_if(outputs.begin(), outputs.end(), [&](const NativeRuntimeOutput &candidate) {
@@ -2323,11 +2374,11 @@ static void patch_prepared_output_pointers(std::vector<void *> &ptrs, const std:
         });
         if (output == outputs.end()) { continue; }
         if (!binding.null_buffer && output->raw_data != nullptr) {
-            ptrs[binding.slot] = output->raw_data;
+            ptrs[binding.slot] = (uintptr_t)output->raw_data;
             continue;
         }
         py::buffer buffer = binding.null_buffer ? output->validity.cast<py::buffer>() : output->data.cast<py::buffer>();
-        ptrs[binding.slot] = buffer.request(true).ptr;
+        ptrs[binding.slot] = (uintptr_t)buffer.request(true).ptr;
     }
 }
 
@@ -2355,7 +2406,7 @@ static auto run_prepared_program_fresh_impl(PreparedProgramState &state, bool na
             outputs.push_back(allocate_pyarrow_output(state.buffers, spec, state.output_module, false));
         }
     }
-    std::vector<void *> ptrs = state.pointer_template;
+    std::vector<uintptr_t> ptrs = state.pointer_template;
     patch_prepared_output_pointers(ptrs, outputs, state.pointer_plan);
 
     state.outputs = std::move(outputs);

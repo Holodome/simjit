@@ -103,7 +103,7 @@ struct ArgumentRef {
     ArgumentRef(std::string v) : var(std::move(v)) {}
     ArgumentRef(const Step *s) : var(s) {}
 
-    const char *to_str(nonstd::span<std::string const> map) const {
+    const char *to_str(std::span<std::string const> map) const {
         if (std::holds_alternative<const char *>(var)) { return std::get<const char *>(var); }
         if (std::holds_alternative<std::string>(var)) { return std::get<std::string>(var).c_str(); }
         const Step *step = std::get<const Step *>(var);
@@ -123,7 +123,7 @@ struct IntrinsicCaller {
     IntrinsicCaller(IntrinsicCaller &&) = delete;
     IntrinsicCaller &operator=(const IntrinsicCaller &) = delete;
     IntrinsicCaller &operator=(IntrinsicCaller &&) = delete;
-    IntrinsicCaller(const x86::Intrinsic &x, nonstd::span<std::string const> m) : i(x), map(m) {}
+    IntrinsicCaller(const x86::Intrinsic &x, std::span<std::string const> m) : i(x), map(m) {}
 
     std::string call() const { return format("%s()", i.name()); }
     std::string call(const ArgumentRef &a) const { return format("%s(%s)", i.name(), a.to_str(map)); }
@@ -143,7 +143,7 @@ struct IntrinsicCaller {
     }
 
     const x86::Intrinsic &i;
-    nonstd::span<std::string const> map;
+    std::span<std::string const> map;
 };
 
 struct X86CppEmitter : CppEmitterBase {
@@ -1045,7 +1045,9 @@ struct X86CppEmitter : CppEmitterBase {
         SIMJIT_ASSERT(step->dtype == result_step->dtype);
         if (step->dtype.is_scalar() && is_scalar_step(step->kind)) { return scalar_step_to_cpp(step); }
         switch (step->kind) {
-        case StepKind::AggResult:
+        case StepKind::Store1:
+        case StepKind::StoreBroadcast:
+        case StepKind::StoreCopy:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:
@@ -1080,6 +1082,11 @@ struct X86CppEmitter : CppEmitterBase {
                 const auto &intrin = x86::set1_map.lookup(vec_dtype);
                 auto caller = typecheck_intrin_call(intrin, step, vec_dtype.to_scalar());
                 return call_intrin_var(caller, step, const_data_to_cpp(data, vec_dtype.to_scalar()));
+            }
+            SIMJIT_MATCH (StepKind::RowCount) {
+                VecDataType vec_dtype = step->dtype.as_vec();
+                const auto &intrin = x86::set1_map.lookup(vec_dtype);
+                return cpp_var_decl(step) + unsafe_intrin_call(intrin, "nelems");
             }
             SIMJIT_MATCH (StepKind::VecIndex) {
                 VecDataType vdtype = step->dtype.as_vec();
@@ -1228,7 +1235,7 @@ struct X86CppEmitter : CppEmitterBase {
                         for (size_t byte = 0; byte < 8; ++byte) {
                             size_t pos = q * 8 + byte;
                             size_t k = pos / esz;
-                            size_t value = (k % 2 == 0) ? parity_base + k / 2 : half_width + parity_base + (k - 1) / 2;
+                            size_t value = (k % 2 == 0) ? parity_base + k / 2 : width + parity_base + (k - 1) / 2;
                             chunk |= uint64_t((value >> (8 * (pos % esz))) & 0xff) << (8 * byte);
                         }
                         if (qi != 0) { idx += ", "; }

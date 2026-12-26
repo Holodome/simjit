@@ -168,6 +168,14 @@
     line-height: 1.45;
 }
 
+.demo-hero-license {
+    max-width: 620px;
+    margin: 10px 0 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.45;
+}
+
 .demo-pitch-lines {
     display: grid;
     gap: 4px;
@@ -826,6 +834,33 @@
     background: var(--demo-band-alt);
 }
 
+.build-band {
+    background: var(--bg);
+}
+
+.benchmark-source {
+    display: inline-flex;
+    min-height: 28px;
+    box-sizing: border-box;
+    align-items: center;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--demo-surface);
+    color: var(--demo-blue);
+    font-size: 12px;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.benchmark-source:hover,
+.benchmark-source:focus-visible {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-hover);
+}
+
 .scope-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1043,6 +1078,7 @@
 
 .chart-heading-actions {
     display: flex;
+    flex-shrink: 0;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
@@ -1112,6 +1148,7 @@
     cursor: help;
     font-size: 12px;
     font-weight: 500;
+    white-space: nowrap;
 }
 
 .benchmark-info:focus-visible .benchmark-info-chip,

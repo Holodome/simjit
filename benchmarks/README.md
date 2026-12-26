@@ -3,6 +3,8 @@
 This directory contains the benchmark runners used for the Explorer demo page.
 Visualization and report-rendering scripts are not kept here.
 
+All other benchmarks - ad-hoc measurements, interface comparisons, and experiments - go to `other/`.
+
 Run commands from the repository root.
 
 ## Python Demo Benchmarks

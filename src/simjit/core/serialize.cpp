@@ -44,6 +44,7 @@ DEFAULT_TO_LIST(simjit::IntCastKind, simjit::show_int_cast_kind);
 DEFAULT_TO_LIST(simjit::PredicateBinaryOp, simjit::show_predicate_binary_op);
 DEFAULT_TO_LIST(simjit::LoadStoreKind, simjit::show_load_store_kind);
 DEFAULT_TO_LIST(simjit::FunnelShiftKind, simjit::show_funnel_shift_kind);
+DEFAULT_TO_LIST(simjit::NumeralKind, simjit::hir::show_numeral_kind);
 DEFAULT_TO_LIST(simjit::hir::StepKind, simjit::hir::show_step_kind);
 INT_TO_FROM_LIST(size_t);
 
@@ -286,6 +287,18 @@ template <> struct hl::from_list<simjit::FunnelShiftKind> {
     }
 };
 
+template <> struct hl::from_list<simjit::NumeralKind> {
+    simjit::NumeralKind operator()(hl::value x) {
+        std::string_view s = x.as_string_view();
+        if (s == "index") return simjit::NumeralKind::Index;
+        if (s == "row-count") return simjit::NumeralKind::RowCount;
+        if (s == "iteration-width") return simjit::NumeralKind::IterationWidth;
+        if (s == "elem-count") return simjit::NumeralKind::ElemCount;
+        if (s == "bit-count") return simjit::NumeralKind::BitCount;
+        serialization_error("Invalid NumeralKind value %.*s", SV(s));
+    }
+};
+
 template <> struct hl::from_list<simjit::hir::StepKind> {
     simjit::hir::StepKind operator()(hl::value x) {
         std::string_view s = x.as_string_view();
@@ -303,6 +316,7 @@ template <> struct hl::from_list<simjit::hir::StepKind> {
         if (s == "float-cast") return simjit::hir::StepKind::FloatCast;
         if (s == "store") return simjit::hir::StepKind::Store;
         if (s == "store-interleave") return simjit::hir::StepKind::StoreInterleave;
+        if (s == "store-li") return simjit::hir::StepKind::StoreLI;
         if (s == "cmp") return simjit::hir::StepKind::Compare;
         if (s == "acc-arith-bin") return simjit::hir::StepKind::AccArithBinary;
         if (s == "acc-predicate-bin") return simjit::hir::StepKind::AccPredicateBinary;
@@ -310,7 +324,7 @@ template <> struct hl::from_list<simjit::hir::StepKind> {
         if (s == "predicate-not") return simjit::hir::StepKind::PredicateNot;
         if (s == "select") return simjit::hir::StepKind::Select;
         if (s == "funnel-shift") return simjit::hir::StepKind::FunnelShift;
-        if (s == "index") return simjit::hir::StepKind::Index;
+        if (s == "numeral") return simjit::hir::StepKind::Numeral;
         if (s == "scatter") return simjit::hir::StepKind::Scatter;
         if (s == "pack") return simjit::hir::StepKind::Pack;
         if (s == "pack128") return simjit::hir::StepKind::Pack128;
@@ -494,7 +508,10 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
                                             : hl::list(serialize_arg_ref(data.idx), data.byte_offset);
             break;
         }
-        SIMJIT_MATCH (StepKind::Index) { break; }
+        SIMJIT_MATCH (StepKind::Numeral) {
+            payload = hl::list(data.kind);
+            break;
+        }
         SIMJIT_MATCH (StepKind::Gather) {
             payload = hl::list(ref(data.idx), serialize_arg_ref(data.data));
             break;
@@ -506,7 +523,7 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
         }
         SIMJIT_MATCH (StepKind::I128Div) {
             payload = hl::list(data.op, ref(data.left_low), ref(data.left_high), ref(data.right_low),
-                               ref(data.right_high), data.high_word);
+                               ref(data.right_high), data.high_word, data.safe);
             break;
         }
         SIMJIT_MATCH (StepKind::CheckedOp) {
@@ -535,6 +552,11 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
         SIMJIT_MATCH (StepKind::StoreInterleave) {
             payload = hl::list_dot(ref(data.even), ref(data.odd), serialize_arg_ref(data.dst), data.kind,
                                    data.cond ? hl::list(ref(data.cond)) : nullptr);
+            break;
+        }
+        SIMJIT_MATCH (StepKind::StoreLI) {
+            payload =
+                hl::list_dot(ref(data.what), serialize_arg_ref(data.dst), data.all_rows ? hl::list("all") : nullptr);
             break;
         }
         SIMJIT_MATCH (StepKind::Compare) {
@@ -620,6 +642,7 @@ static hl::value serialize_step(const Step *step, const std::vector<size_t> &id_
 static hl::value serialize_headerlisp(const Function *func) {
     hl::value steps_head, steps_tail;
     hl::value roots_head, roots_tail;
+    hl::value li_roots_head, li_roots_tail;
 
     size_t id_counter = 0;
     std::vector<size_t> id_map(func->step_id_count, 0);
@@ -631,6 +654,13 @@ static hl::value serialize_headerlisp(const Function *func) {
         });
         hl::add_last(roots_head, roots_tail, serialize_step_ref(root, id_map));
     }
+    for (Step *root : func->li_roots) {
+        traverse_steps_postorder_unique(root, traversal_state, [&](Step *step) {
+            id_map[step->id] = id_counter++;
+            hl::add_last(steps_head, steps_tail, serialize_step(step, id_map));
+        });
+        hl::add_last(li_roots_head, li_roots_tail, serialize_step_ref(root, id_map));
+    }
 
     hl::list_builder b{};
     b.add("func");
@@ -638,6 +668,7 @@ static hl::value serialize_headerlisp(const Function *func) {
     if (!func->accs.empty()) { b.add(serialize_accs(func, id_map)); }
     b.add(hl::cons("steps", steps_head));
     b.add(hl::cons("roots", roots_head));
+    if (!func->li_roots.empty()) { b.add(hl::cons("li-roots", li_roots_head)); }
     if (func->vectorization_hint == VectorizationHint::ScalarOnly) { b.add(hl::list("scalar-only")); }
     return b.list();
 }
@@ -703,13 +734,15 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
 
     auto ref_value = [&step_map](hl::value v) {
         auto maybe_x = step_map.at(parse_step_ref(v)).as_value();
-        if (!maybe_x) serialization_error("non-existent step %s", hl::print(v).c_str());
+        if (!maybe_x)
+            serialization_error("[%s] non-existent step %s", debug_context_str().c_str(), hl::print(v).c_str());
         return *maybe_x;
     };
 
     auto ref_predicate = [&step_map](hl::value v) {
         auto maybe_x = step_map.at(parse_step_ref(v)).as_predicate();
-        if (!maybe_x) serialization_error("non-existent step %s", hl::print(v).c_str());
+        if (!maybe_x)
+            serialization_error("[%s] non-existent step %s", debug_context_str().c_str(), hl::print(v).c_str());
         return *maybe_x;
     };
 
@@ -731,14 +764,16 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
         return builder.arith_binary(ref_value(l), ref_value(r), op, flags);
     }
     case StepKind::I128Div: {
-        auto [op, left_low, left_high, right_low, right_high, high_word] =
-            bind_step(hl::cap_as<ArithBinaryOp>, hl::cap, hl::cap, hl::cap, hl::cap, hl::cap_as<bool>);
+        auto [op, left_low, left_high, right_low, right_high, high_word, safe] = bind_step(
+            hl::cap_as<ArithBinaryOp>, hl::cap, hl::cap, hl::cap, hl::cap, hl::cap_as<bool>, hl::cap_as<bool>);
         auto join_i128 = [&](hl::value low_word, hl::value high_word_value) {
             Value low = builder.zext(ref_value(low_word), ScalarDataType::I128);
             Value high = builder.zext(ref_value(high_word_value), ScalarDataType::I128);
             return builder.or_(low, builder.sll(high, builder.con(64, ScalarDataType::I128)));
         };
-        Value quotient = builder.arith_binary(join_i128(left_low, left_high), join_i128(right_low, right_high), op);
+        ArithBinaryOpFlags flags = safe ? ArithBinaryOpFlags::SafeDivision : ArithBinaryOpFlags::No;
+        Value quotient =
+            builder.arith_binary(join_i128(left_low, left_high), join_i128(right_low, right_high), op, flags);
         Value selected = high_word ? builder.srl(quotient, builder.con(64, ScalarDataType::I128)) : quotient;
         return builder.trunc(selected, ScalarDataType::I64);
     }
@@ -822,9 +857,9 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
             hl::require_match(hl::print(op).c_str(), serialized_step_map.at(parse_step_ref(op)),
                               hl::cap_as<hir::StepKind>, hl::cap_as<ScalarDataType>, hl::rest);
         if (op_kind == StepKind::I128Div) {
-            auto [div_op, left_low, left_high, right_low, right_high, high_word] =
+            auto [div_op, left_low, left_high, right_low, right_high, high_word, _safe] =
                 hl::require_match(hl::print(op).c_str(), op_payload, hl::cap_as<ArithBinaryOp>, hl::cap, hl::cap,
-                                  hl::cap, hl::cap, hl::cap_as<bool>);
+                                  hl::cap, hl::cap, hl::cap_as<bool>, hl::cap_as<bool>);
             if (op_dtype != ScalarDataType::I64) { serialization_error("Invalid i128 division word dtype"); }
             auto join_i128 = [&](hl::value low_word, hl::value high_word_value) {
                 Value low = builder.zext(ref_value(low_word), ScalarDataType::I128);
@@ -887,8 +922,9 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
         if (t_predicate && f_predicate) { return builder.select(c, *t_predicate, *f_predicate); }
         serialization_error("Invalid select");
     }
-    case StepKind::Index: {
-        return builder.index(dtype);
+    case StepKind::Numeral: {
+        auto [numeral_kind] = bind_step(hl::cap_as<NumeralKind>);
+        return builder.numeral(numeral_kind, dtype);
     }
     case StepKind::FunnelShift: {
         auto [left, right, amount, shift_kind] = bind_step(hl::cap, hl::cap, hl::cap, hl::cap_as<FunnelShiftKind>);
@@ -921,6 +957,15 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
         } else {
             builder.store_interleave(parse_arg_ref(dst), ref_value(even), ref_value(odd), store_kind);
         }
+        return {};
+    }
+    case StepKind::StoreLI: {
+        auto [arg, dst, all] = bind_step(hl::cap, hl::cap, hl::or_nil);
+        bool all_rows = !hl::is_nil(all);
+        if (dtype == ScalarDataType::I1)
+            builder.store_li(ref_predicate(arg), parse_arg_ref(dst), all_rows);
+        else
+            builder.store_li(ref_value(arg), parse_arg_ref(dst), all_rows);
         return {};
     }
     case StepKind::LoadDeinterleave: {
@@ -1014,8 +1059,8 @@ static DynamicValue process_deserialized_step(hl::value step, FunctionBuilder &b
     }
     case StepKind::Countif: {
         auto [arg, acc] = bind_step(hl::cap, hl::cap);
-        if (dtype != ScalarDataType::I64) {
-            serialization_error("Invalid countif dtype %s, expected i64", show_scalar_dtype(dtype));
+        if (dtype != ScalarDataType::I64 && dtype != ScalarDataType::I32) {
+            serialization_error("Invalid countif dtype %s, expected i64 or i32", show_scalar_dtype(dtype));
         }
         builder.countif(ref_predicate(arg), acc_arg_map.at(parse_acc_ref(acc)));
         return {};

@@ -21,7 +21,7 @@
 namespace simjit {
 
 namespace hir {
-enum class SpecialOp : uint16_t;
+enum class SpecialOp : uint32_t;
 }
 
 struct AsmjitAllocatorStatistics {

@@ -26,6 +26,7 @@ help:
 		'  make py-lint               Run Ruff on the Python package' \
 		'  make py-e2e                Run Python e2e tests' \
 		'  make py-release            Build release wheel' \
+		'  make regen-pyi             Regenerate _simjit.pyi' \
 		'' \
 		'Test workflows:' \
 		'  make run-min-tests         Run compiler test cases without runtime checking' \
@@ -54,7 +55,8 @@ help:
 		'  PY_LLVM=1 / PY_CPP=1       Enable optional Python inspection emitters' \
 		'  NO_LTO=1                   Disable LTO' \
 		'  LTO_MODE=THIN|FULL|AUTO    Choose LTO flavor' \
-		'  ASAN=1 UBSAN=1 COVERAGE=1  Enable sanitizer or coverage flags' \
+		'  ASAN=1 UBSAN=1 TSAN=1 COVERAGE=1  Enable sanitizer or coverage flags' \
+		'  ERROR_SOURCE_LOCATION=0    Disable embedding source location into errors' \
 		'  SIMJIT_PYTHON=/path/python Override Python interpreter' \
 		'' \
 		'Optional benchmarks and Explorer commands: scripts/dev --help'
@@ -78,6 +80,9 @@ GENERATOR ?=
 FORCE_COLOR ?=
 ASAN_FLAG ?=
 UBSAN_FLAG ?=
+TSAN_FLAG ?=
+ERROR_SOURCE_LOCATION ?= 1
+ERROR_LOCATION_FLAG ?=
 COVERAGE_FLAG ?=
 LLVM_FLAG ?=
 ASMJIT_FLAG ?=
@@ -104,6 +109,12 @@ ifeq (${ASAN}, 1)
 endif
 ifeq (${UBSAN}, 1)
 	UBSAN_FLAG=-DSIMJIT_ENABLE_UBSAN=ON
+endif
+ifeq (${TSAN}, 1)
+	TSAN_FLAG=-DSIMJIT_ENABLE_TSAN=ON
+endif
+ifneq (${ERROR_SOURCE_LOCATION}, 0)
+	ERROR_LOCATION_FLAG=-DSIMJIT_ENABLE_ERROR_SOURCE_LOCATION=ON
 endif
 ifeq (${COVERAGE}, 1)
 	COVERAGE_FLAG=-DSIMJIT_ENABLE_COVERAGE=ON
@@ -135,7 +146,7 @@ endif
 ifneq ($(LTO_MODE),)
 	LTO_FLAG += -DSIMJIT_LTO_MODE=$(LTO_MODE)
 endif
-ALL_FLAGS:=$(GENERATOR) $(FORCE_COLOR) $(ASAN_FLAG) $(UBSAN_FLAG) $(COVERAGE_FLAG) $(LLVM_FLAG) $(ASMJIT_FLAG) $(CPP_FLAG) $(SERIALIZATION_FLAG) $(LTO_FLAG)
+ALL_FLAGS:=$(GENERATOR) $(FORCE_COLOR) $(ASAN_FLAG) $(UBSAN_FLAG) $(TSAN_FLAG) $(ERROR_LOCATION_FLAG) $(COVERAGE_FLAG) $(LLVM_FLAG) $(ASMJIT_FLAG) $(CPP_FLAG) $(SERIALIZATION_FLAG) $(LTO_FLAG)
 ifeq (${PY_LLVM},1)
 	PYTHON_BACKEND_FLAGS += -DSIMJIT_PYTHON_ENABLE_LLVM=ON
 else
@@ -220,6 +231,11 @@ local-runner:
 	$(MAKE) --no-print-directory compile-commands
 	cmake --build "$(DEBUG_BUILD_DIR)" --target local_runner --parallel $(WORKERS)
 
+experimental-api:
+	cmake -S "$(ROOT)" --preset debug $(ALL_FLAGS)
+	$(MAKE) --no-print-directory compile-commands
+	cmake --build "$(DEBUG_BUILD_DIR)" --target experimental_api --parallel $(WORKERS)
+
 dump-tests-json: test
 	mkdir -p "$(TEST_DUMP_DIR)"
 	"$(DEBUG_BUILD_DIR)/test" --suite=all --arch=native --mode=all --dump-json "$(TEST_DUMP_DIR)/tests.jsonl"
@@ -262,3 +278,4 @@ clang-format:
 	find "$(ROOT)/explorer" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
 	find "$(ROOT)/python" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
 	find "$(ROOT)/benchmarks" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
+	find "$(ROOT)/fuzz" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;

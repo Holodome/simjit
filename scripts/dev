@@ -17,6 +17,7 @@ Benchmarks:
   python-bench            Build and run the E1-E10 Python paper benchmark
   demo-bench              Run the benchmark set used by the Explorer demo
   jit-bench               Build the Arrow/Gandiva JIT benchmark
+  duckdb-ext              Build the DuckDB loadable extension (requires DUCKDB_DIR)
 
 Explorer and tools:
   explorer-probe          Build the optional Explorer LLVM probe
@@ -128,6 +129,14 @@ case "$command_name" in
     cmake -S "$repo_root" --preset reldebug-benchmarks "${cmake_flags[@]}"
     merge_compile_commands
     cmake --build "$repo_root/build/reldebug" --target jit-bench --parallel "$workers"
+    ;;
+  duckdb-ext)
+    if [[ -z "${DUCKDB_DIR:-}" ]]; then
+      printf 'duckdb-ext requires DUCKDB_DIR pointing at a DuckDB checkout\n' >&2
+      exit 2
+    fi
+    make -C "$DUCKDB_DIR" "${BUILD_TYPE:-release}" -j "$workers" \
+      "EXTENSION_CONFIGS=$repo_root/benchmarks/duckdb/extension_config.cmake"
     ;;
   explorer-probe)
     cmake_flags=()

@@ -68,6 +68,7 @@ std::string cpp_prologue() {
     result += R"CPP(#include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <string.h>
 #include <bit>
 #include <math.h>
 #include <float.h>
@@ -266,7 +267,7 @@ static void fail_compilation(const CompileRef &ref, std::string message) {
     if (!ref.item->result.failed) {
         ref.item->result.failed = true;
         ref.item->result.message =
-            std::format("{} {}: {}", backend_name(ref.item->implementations[ref.implementation_index].backend),
+            std::format("{}-{}: {}", backend_name(ref.item->implementations[ref.implementation_index].backend),
                         ref.item->implementations[ref.implementation_index].bundle_name, message);
     }
 }
@@ -334,6 +335,13 @@ void CompilerPipeline::materialize_asmjit_group(const std::vector<CompileRef> &g
             auto &impl = ref.item->implementations[ref.implementation_index];
             if (auto error = llvm::decodeBase64(impl.code, bytes)) {
                 throw std::runtime_error(error_string(std::move(error)));
+            }
+            for (const auto &entry : impl.runtime_symbols) {
+                if (entry.offset % 8 != 0 || entry.offset + sizeof(void *) > bytes.size()) {
+                    throw std::runtime_error(std::format("runtime symbol offset {} out of bounds", entry.offset));
+                }
+                uintptr_t address = runtime_symbol_address(entry.symbol);
+                std::memcpy(bytes.data() + entry.offset, &address, sizeof(address));
             }
             impl.function = FunctionHandle{runtime->add(bytes), runtime};
         } catch (const std::exception &error) { fail_compilation(ref, error.what()); }

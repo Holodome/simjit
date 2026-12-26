@@ -111,7 +111,7 @@ static llvm::CmpInst::Predicate compare_to_llvm_float(CmpOp op) {
 
 namespace {
 struct LLVMBuilder {
-    Context *ctx;
+    CompilationContext *ctx;
     const mir::Function *func = nullptr;
     std::unique_ptr<llvm::LLVMContext> context;
     std::unique_ptr<llvm::IRBuilder<>> b;
@@ -122,6 +122,7 @@ struct LLVMBuilder {
     llvm::Function *function;
 
     llvm::Value *counter_ptr;
+    llvm::Value *rows_count_arg = nullptr;
     llvm::BasicBlock *function_block;
 
     ArenaArray<V *> value_map{};
@@ -456,6 +457,22 @@ struct LLVMBuilder {
         return b->CreateInBoundsGEP(b->getInt8Ty(), info.data_ptr, byte_off);
     }
 
+    void store_broadcast_bitmask(const Step *step) {
+        auto &data = step->step_data<StepKind::StoreBroadcast>();
+        ArgInfo &info = func_args[data.dst];
+        V *len = b->CreateLShr(rows_count_arg, b->getInt64(3));
+        V *pred = step_to_llvm(data.what);
+        V *fill = b->CreateSub(b->getInt8(0), b->CreateZExt(pred, b->getInt8Ty()));
+        b->CreateMemSet(info.data_ptr, fill, len, llvm::MaybeAlign());
+        V *m = b->CreateAnd(rows_count_arg, b->getInt64(7));
+        V *ones = b->CreateSub(b->CreateShl(b->getInt64(1), m), b->getInt64(1));
+        V *ones8 = b->CreateTrunc(ones, b->getInt8Ty());
+        V *tail_ptr = b->CreateInBoundsGEP(b->getInt8Ty(), info.data_ptr, len);
+        V *old = b->CreateLoad(b->getInt8Ty(), tail_ptr);
+        V *blended = b->CreateOr(b->CreateAnd(old, b->CreateOr(fill, b->CreateNot(ones8))), b->CreateAnd(fill, ones8));
+        b->CreateStore(blended, tail_ptr);
+    }
+
     V *load_acc(AccId id) {
         size_t idx = func->accs.index(id);
         SIMJIT_ASSERT(idx < accs.size());
@@ -768,7 +785,7 @@ struct LLVMBuilder {
                     return b->CreateFCmp(compare_to_llvm_float(data.op), left, right);
                 return b->CreateICmp(compare_to_llvm_int(data.op, data.is_unsigned), left, right);
             }
-            SIMJIT_MATCH (StepKind::AggResult) {
+            SIMJIT_MATCH (StepKind::Store1) {
                 V *arg = step_to_llvm(data.arg);
                 ArgInfo &info = func_args[data.dst];
                 V *ptr = info.data_ptr;
@@ -776,6 +793,49 @@ struct LLVMBuilder {
                     ptr = b->CreateInBoundsGEP(b->getInt8Ty(), ptr, b->getInt64(data.byte_offset));
                 }
                 b->CreateStore(arg, ptr);
+                return nullptr;
+            }
+            SIMJIT_MATCH (StepKind::StoreBroadcast) {
+                if (step->dtype == ScalarDataType::I1) {
+                    store_broadcast_bitmask(step);
+                    return nullptr;
+                }
+                ArgInfo &info = func_args[data.dst];
+                V *val = step_to_llvm(data.what);
+                llvm::BasicBlock *before = b->GetInsertBlock();
+                llvm::BasicBlock *loop = llvm::BasicBlock::Create(*context, "store_broadcast_loop", function);
+                llvm::BasicBlock *done = llvm::BasicBlock::Create(*context, "store_broadcast_done", function);
+                b->CreateBr(loop);
+                b->SetInsertPoint(loop);
+                llvm::PHINode *idx = b->CreatePHI(b->getInt64Ty(), 2);
+                idx->addIncoming(b->getInt64(0), before);
+                V *slot = b->CreateInBoundsGEP(val->getType(), info.data_ptr, idx);
+                b->CreateStore(val, slot);
+                V *next = b->CreateAdd(idx, b->getInt64(1));
+                idx->addIncoming(next, loop);
+                b->CreateCondBr(b->CreateICmpULT(next, rows_count_arg), loop, done);
+                b->SetInsertPoint(done);
+                return nullptr;
+            }
+            SIMJIT_MATCH (StepKind::StoreCopy) {
+                ArgInfo &src = func_args[data.src];
+                ArgInfo &dst = func_args[data.dst];
+                bool bitmask = step->dtype == ScalarDataType::I1;
+                V *len = bitmask
+                             ? b->CreateLShr(rows_count_arg, b->getInt64(3))
+                             : b->CreateMul(rows_count_arg, b->getInt64(scalar_dtype_size(step->dtype.as_scalar())));
+                b->CreateMemCpy(dst.data_ptr, llvm::MaybeAlign(), src.data_ptr, llvm::MaybeAlign(), len);
+                if (bitmask) {
+                    V *m = b->CreateAnd(rows_count_arg, b->getInt64(7));
+                    V *ones = b->CreateSub(b->CreateShl(b->getInt64(1), m), b->getInt64(1));
+                    V *mask8 = b->CreateTrunc(ones, b->getInt8Ty());
+                    V *src_tail_ptr = b->CreateInBoundsGEP(b->getInt8Ty(), src.data_ptr, len);
+                    V *dst_tail_ptr = b->CreateInBoundsGEP(b->getInt8Ty(), dst.data_ptr, len);
+                    V *src_byte = b->CreateLoad(b->getInt8Ty(), src_tail_ptr);
+                    V *old = b->CreateLoad(b->getInt8Ty(), dst_tail_ptr);
+                    V *blended = b->CreateOr(b->CreateAnd(old, b->CreateNot(mask8)), b->CreateAnd(src_byte, mask8));
+                    b->CreateStore(blended, dst_tail_ptr);
+                }
                 return nullptr;
             }
             SIMJIT_MATCH (StepKind::VecExtract) {
@@ -809,6 +869,13 @@ struct LLVMBuilder {
             }
             SIMJIT_MATCH (StepKind::ScalarIndex) {
                 V *v = b->CreateLoad(b->getInt64Ty(), counter_ptr);
+                if (step->dtype != ScalarDataType::I64) {
+                    return b->CreateTrunc(v, scalar_type_to_llvm(step->dtype.as_scalar()));
+                }
+                return v;
+            }
+            SIMJIT_MATCH (StepKind::RowCount) {
+                V *v = rows_count_arg;
                 if (step->dtype != ScalarDataType::I64) {
                     return b->CreateTrunc(v, scalar_type_to_llvm(step->dtype.as_scalar()));
                 }
@@ -915,7 +982,9 @@ struct LLVMBuilder {
     V *step_to_llvm_internal(const Step *step) {
         if (step->dtype.is_scalar() && is_scalar_step(step->kind)) { return scalar_step_to_llvm_internal(step); }
         switch (step->kind) {
-        case StepKind::AggResult:
+        case StepKind::Store1:
+        case StepKind::StoreBroadcast:
+        case StepKind::StoreCopy:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:
@@ -970,6 +1039,14 @@ struct LLVMBuilder {
                 V *updated = b->CreateNUWAdd(cur, inc);
                 store_acc(data.acc, updated);
                 return cur;
+            }
+            SIMJIT_MATCH (StepKind::RowCount) {
+                llvm::VectorType *llvm_type = vec_type_to_llvm(step->dtype.as_vec());
+                V *scalar = rows_count_arg;
+                if (step->dtype != ScalarDataType::I64) {
+                    scalar = b->CreateTrunc(scalar, scalar_type_to_llvm(step->dtype.as_vec().to_scalar()));
+                }
+                return b->CreateVectorSplat(llvm_type->getElementCount(), scalar);
             }
             SIMJIT_MATCH (StepKind::Load) {
                 ArgInfo &info = func_args[data.addr.arg];
@@ -1414,7 +1491,9 @@ struct LLVMBuilder {
                 b->CreateMaskedCompressStore(arg, off, {}, cond);
                 V *mask_int = b->CreateBitCast(cond, b->getIntNTy(mask_dtype_bits(mdtype)));
                 V *count = b->CreateIntrinsic(mask_int->getType(), llvm::Intrinsic::ctpop, {mask_int});
-                if (mdtype != MaskDataType::M64) { count = b->CreateZExt(count, b->getInt64Ty()); }
+                if (count->getType() != acc_value->getType()) {
+                    count = b->CreateZExtOrTrunc(count, acc_value->getType());
+                }
                 acc_value = b->CreateNUWAdd(acc_value, count);
                 store_acc(data.acc, acc_value);
                 return nullptr;
@@ -1471,7 +1550,7 @@ struct LLVMBuilder {
         SIMJIT_UNREACHABLE();
     }
 
-    void steps_to_llvm(nonstd::span<Step *const> steps) {
+    void steps_to_llvm(std::span<Step *const> steps) {
         for (Step *root : steps) {
             step_to_llvm(root);
         }
@@ -1508,7 +1587,7 @@ static void compile_function(LLVMBuilder &builder, const Function *func) {
     builder.b->SetInsertPoint(entry);
 
     llvm::Argument *args_it = builder.function->arg_begin();
-    V *rows_count_arg = args_it++;
+    builder.rows_count_arg = args_it++;
     builder.func_args = func->ctx->arena->alloc_array<ArgInfo>(func->args.size());
     for (const ArgumentDecl &arg : func->args) {
         ArgInfo info{};
@@ -1558,13 +1637,13 @@ static void compile_function(LLVMBuilder &builder, const Function *func) {
     llvm::BasicBlock *remainder_entry =
         !func->remainder_roots.empty() ? llvm::BasicBlock::Create(*builder.context, "remainder_loop", builder.function)
                                        : end;
-    builder.counter_ptr = builder.b->CreateAlloca(rows_count_arg->getType());
+    builder.counter_ptr = builder.b->CreateAlloca(builder.rows_count_arg->getType());
     builder.b->CreateStore(builder.b->getInt64(0), builder.counter_ptr);
     if (!func->main_loop_roots.empty()) {
         llvm::BasicBlock *loop = llvm::BasicBlock::Create(*builder.context, "loop", builder.function);
         llvm::Value *last_simd_idx =
-            builder.b->CreateAnd(rows_count_arg, builder.b->getInt64(-(int64_t)func->loop_width));
-        builder.b->CreateCondBr(builder.b->CreateICmpULT(rows_count_arg, builder.b->getInt64(func->loop_width)),
+            builder.b->CreateAnd(builder.rows_count_arg, builder.b->getInt64(-(int64_t)func->loop_width));
+        builder.b->CreateCondBr(builder.b->CreateICmpULT(builder.rows_count_arg, builder.b->getInt64(func->loop_width)),
                                 remainder_entry, loop);
 
         builder.b->SetInsertPoint(loop);
@@ -1581,7 +1660,7 @@ static void compile_function(LLVMBuilder &builder, const Function *func) {
         V *old_counter = builder.b->CreateLoad(builder.b->getInt64Ty(), builder.counter_ptr);
         llvm::BasicBlock *remainder_block =
             llvm::BasicBlock::Create(*builder.context, "remainder_body", builder.function);
-        builder.b->CreateCondBr(builder.b->CreateICmpEQ(old_counter, rows_count_arg), end, remainder_block);
+        builder.b->CreateCondBr(builder.b->CreateICmpEQ(old_counter, builder.rows_count_arg), end, remainder_block);
         builder.b->SetInsertPoint(remainder_block);
         builder.steps_to_llvm(func->remainder_roots);
         V *incremeted_counter = builder.b->CreateNUWAdd(old_counter, builder.b->getInt64(1));

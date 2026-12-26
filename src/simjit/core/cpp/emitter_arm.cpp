@@ -435,7 +435,7 @@ struct ArmNeonCppEmitter : CppEmitterBase {
         return data.addr.arg < mask_shift_writers.size() && mask_shift_writers[data.addr.arg].active;
     }
 
-    void collect_arm_special_constants(nonstd::span<Step *const> step_roots, EmitPhase phase) {
+    void collect_arm_special_constants(std::span<Step *const> step_roots, EmitPhase phase) {
         traverse_steps_postorder_unique(func->step_id_count, step_roots, [&](Step *step) {
             if (step->is(StepKind::Load) && step->dtype.is_mask()) {
                 switch (step->dtype.as_mask()) {
@@ -463,7 +463,7 @@ struct ArmNeonCppEmitter : CppEmitterBase {
         });
     }
 
-    void collect_arm_helpers(nonstd::span<Step *const> step_roots) {
+    void collect_arm_helpers(std::span<Step *const> step_roots) {
         traverse_steps_postorder_unique(func->step_id_count, step_roots, [&](Step *step) {
             if (!step->is(StepKind::Fpclass)) { return; }
             const auto &data = step->step_data<StepKind::Fpclass>();
@@ -2081,7 +2081,9 @@ return vreinterpretq_s64_s32(vbslq_s32(high_zero, vaddq_s32(high32, clz32), high
         }
 
         switch (step->kind) {
-        case StepKind::AggResult:
+        case StepKind::Store1:
+        case StepKind::StoreBroadcast:
+        case StepKind::StoreCopy:
         case StepKind::ScalarIndex:
         case StepKind::ScalarArithBinaryOverflow:
         case StepKind::ScalarPermute:
@@ -2113,6 +2115,11 @@ return vreinterpretq_s64_s32(vbslq_s32(high_zero, vaddq_s32(high32, clz32), high
                                                const_data_to_cpp(data, dtype.to_scalar()).c_str());
         }
         case StepKind::VecConst: return vec_const_to_cpp(step, step->step_data<StepKind::VecConst>());
+        case StepKind::RowCount: {
+            if (!step->dtype.is_vec()) { return unexpected_step_dtype(step, "vector"); }
+            VecDataType dtype = step->dtype.as_vec();
+            return cpp_var_decl(step) + format("%s(nelems)", arm_dup_intrin_name(dtype).c_str());
+        }
         case StepKind::VecIndex: {
             const auto &data = step->step_data<StepKind::VecIndex>();
             VecDataType dtype = step->dtype.as_vec();

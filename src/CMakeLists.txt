@@ -14,6 +14,8 @@ option(SIMJIT_ENABLE_NATIVE_ARCH "Build simjit itself with native CPU flags" OFF
 option(SIMJIT_ENABLE_COVERAGE "Enable coverage reporting" OFF)
 option(SIMJIT_ENABLE_ASAN "Enable ASAN" OFF)
 option(SIMJIT_ENABLE_UBSAN "Enable UBSAN" OFF)
+option(SIMJIT_ENABLE_ERROR_SOURCE_LOCATION "Embed source file and line into structured errors" OFF)
+option(SIMJIT_ENABLE_TSAN "Enable TSAN" OFF)
 option(SIMJIT_ENABLE_LTO "Enable LTO/IPO for release-style builds" ON)
 set(SIMJIT_LTO_MODE "AUTO" CACHE STRING "LTO mode: AUTO, THIN, or FULL")
 set_property(CACHE SIMJIT_LTO_MODE PROPERTY STRINGS AUTO THIN FULL)
@@ -99,7 +101,6 @@ function(target_enable_static_analysis TARGET_NAME)
                 "--suppress=noExplicitConstructor"
                 "--suppress=preprocessorErrorDirective:*/llvm-c/DataTypes.h"
                 "--suppress=*:*/src/simjit/detail/expected.h"
-                "--suppress=*:*/src/simjit/detail/span.h"
                 "--suppress=useStlAlgorithm"
                 "--suppress=functionStatic"
                 "--suppress=constVariablePointer"
@@ -218,9 +219,18 @@ endfunction()
 function(simjit_apply_sanitizers target)
   get_target_property(target_type ${target} TYPE)
 
+  if(SIMJIT_ENABLE_TSAN AND SIMJIT_ENABLE_ASAN)
+    message(FATAL_ERROR "SIMJIT_ENABLE_TSAN and SIMJIT_ENABLE_ASAN are mutually exclusive")
+  endif()
+
   if(SIMJIT_ENABLE_ASAN)
     target_link_libraries(${target} PRIVATE -fsanitize=address)
     target_compile_options(${target} PRIVATE -fsanitize=address)
+  endif()
+
+  if(SIMJIT_ENABLE_TSAN)
+    target_link_libraries(${target} PRIVATE -fsanitize=thread)
+    target_compile_options(${target} PRIVATE -fsanitize=thread)
   endif()
 
   if(SIMJIT_ENABLE_UBSAN)
@@ -407,6 +417,7 @@ function(simjit_query_llvm_config prefix)
   separate_arguments(ldflags_list NATIVE_COMMAND "${ldflags}")
   separate_arguments(libs_list NATIVE_COMMAND "${libs}")
   list(FILTER cxxflags_list EXCLUDE REGEX "^-fno-exceptions$")
+  list(FILTER cxxflags_list EXCLUDE REGEX "^-std\=c\\+\\+17$")
 
   set(${prefix}_VERSION "${version}" PARENT_SCOPE)
   set(${prefix}_BINDIR "${bindir}" PARENT_SCOPE)
@@ -442,8 +453,10 @@ endif()
 
 if(SIMJIT_ENABLE_ASMJIT)
   list(APPEND simjit_sources
+    "${SIMJIT_SOURCE_ROOT}/src/simjit/core/runtime.cpp"
     "${SIMJIT_SOURCE_ROOT}/src/simjit/asmjit.cpp"
-    "${SIMJIT_SOURCE_ROOT}/src/simjit/jit.cpp")
+    "${SIMJIT_SOURCE_ROOT}/src/simjit/jit.cpp"
+    "${SIMJIT_SOURCE_ROOT}/src/simjit/tsjit.cpp")
 
   set(ASMJIT_DIR "${SIMJIT_SOURCE_ROOT}/thirdparty/asmjit")
   set(ASMJIT_STATIC ON CACHE BOOL "Build 'asmjit' as a static library" FORCE)
@@ -480,13 +493,13 @@ endif()
 add_library(simjit STATIC ${simjit_sources})
 add_library(simjit::simjit ALIAS simjit)
 set_target_properties(simjit PROPERTIES
-  CXX_STANDARD 17
+  CXX_STANDARD 20
   CXX_STANDARD_REQUIRED ON
   CXX_EXTENSIONS OFF
   POSITION_INDEPENDENT_CODE ON
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
-target_compile_features(simjit PUBLIC cxx_std_17)
+target_compile_features(simjit PUBLIC cxx_std_20)
 
 target_include_directories(simjit
   PUBLIC
@@ -510,6 +523,10 @@ set(SIMJIT_DEF_ENABLE_ASMJIT_ARM 0)
 set(SIMJIT_DEF_ENABLE_ASMJIT_X86 0)
 set(SIMJIT_DEF_ENABLE_CPP 0)
 set(SIMJIT_DEF_ENABLE_SERIALIZATION 0)
+set(SIMJIT_DEF_ENABLE_ERROR_SOURCE_LOCATION 0)
+if(SIMJIT_ENABLE_ERROR_SOURCE_LOCATION)
+  set(SIMJIT_DEF_ENABLE_ERROR_SOURCE_LOCATION 1)
+endif()
 if(SIMJIT_ENABLE_LLVM)
   set(SIMJIT_DEF_ENABLE_LLVM 1)
 endif()
@@ -542,6 +559,7 @@ target_compile_definitions(simjit
     SIMJIT_CPP_BACKEND=${SIMJIT_DEF_ENABLE_CPP}
     SIMJIT_USE_LIBDIVIDE=${SIMJIT_DEF_USE_LIBDIVIDE}
     SIMJIT_ENABLE_SERIALIZATION=${SIMJIT_DEF_ENABLE_SERIALIZATION}
+    SIMJIT_ERROR_SOURCE_LOCATION=${SIMJIT_DEF_ENABLE_ERROR_SOURCE_LOCATION}
 )
 
 if(SIMJIT_ENABLE_LIBDIVIDE)
@@ -598,10 +616,10 @@ set(simjit_jit_install_headers
   errors.h
   compiler.h
   jit.h
+  tsjit.h
   nullable.h
   dynamic_value.h
   detail/arena.h
-  detail/span.h
   detail/expected.h
   detail/function_ref.h
 )
@@ -683,7 +701,8 @@ set(SIMJIT_CONFIG_COMPILE_DEFINITIONS
   "SIMJIT_ASMJIT_BACKEND_X86=${SIMJIT_DEF_ENABLE_ASMJIT_X86}"
   "SIMJIT_CPP_BACKEND=${SIMJIT_DEF_ENABLE_CPP}"
   "SIMJIT_USE_LIBDIVIDE=${SIMJIT_DEF_USE_LIBDIVIDE}"
-  "SIMJIT_ENABLE_SERIALIZATION=${SIMJIT_DEF_ENABLE_SERIALIZATION}")
+  "SIMJIT_ENABLE_SERIALIZATION=${SIMJIT_DEF_ENABLE_SERIALIZATION}"
+  "SIMJIT_ERROR_SOURCE_LOCATION=${SIMJIT_DEF_ENABLE_ERROR_SOURCE_LOCATION}")
 set(SIMJIT_CONFIG_LLVM_LDFLAGS "")
 set(SIMJIT_CONFIG_LLVM_LIBS "")
 if(SIMJIT_ENABLE_LLVM)

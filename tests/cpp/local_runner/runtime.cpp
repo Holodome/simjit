@@ -232,6 +232,10 @@ template <typename T> UIntOfT<T> ulp_distance(T a, T b) {
     return ua > ub ? ua - ub : ub - ua;
 }
 
+// rcp and rsqrt are lowered to estimate + Newton sequences on hardware backends and to correctly rounded
+// division composites in the reference backends. Measured divergence is at most 3 ULP, so floating point
+// comparison tolerates 3 ULP and everything else must match bit-exact. NaN compares equal regardless of
+// payload, since payload propagation through hardware and constant folding is not guaranteed to agree.
 bool row_value_equal(ScalarDataType dtype, const std::byte *left, const std::byte *right, size_t row) {
     if (dtype == ScalarDataType::I1) {
         uint8_t left_byte = std::to_integer<uint8_t>(left[row >> 3]);
@@ -309,7 +313,7 @@ public:
         for (auto _ : state) {
             (void)_;
             simjit::jit::call_fn_ptr(function_.address, rows_,
-                                     nonstd::span<void *>{argument_ptrs.data(), argument_ptrs.size()});
+                                     std::span<void *>{argument_ptrs.data(), argument_ptrs.size()});
             benchmark::ClobberMemory();
         }
         state.SetItemsProcessed(state.iterations() * static_cast<int64_t>(rows_));
@@ -399,7 +403,7 @@ CaseResult execute_case(const BundleCase &item, const RunnerOptions &options) {
                 if (is_output(item.args[i].kind)) arguments[i].zero();
             }
             simjit::jit::call_fn_ptr(impl.function.address, options.rows,
-                                     nonstd::span<void *>{argument_ptrs.data(), argument_ptrs.size()});
+                                     std::span<void *>{argument_ptrs.data(), argument_ptrs.size()});
             for (size_t i = 0; i < item.args.size(); ++i) {
                 if (!is_output(item.args[i].kind)) continue;
                 auto *begin = static_cast<std::byte *>(arguments[i].data());

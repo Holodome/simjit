@@ -80,9 +80,11 @@ struct LogicalType {
     LogicalType &operator=(const LogicalType &) = default;
     LogicalType &operator=(LogicalType &&) = default;
 
-    static LogicalType simple(sj::ScalarDataType dtype, bool is_unsigned = false) {
-        return LogicalType{dtype, is_unsigned, SemanticKind::Plain};
-    }
+    // Can make this implicit but whatever
+    explicit LogicalType(sj::ScalarDataType d) : dtype(d) {}
+    LogicalType(sj::ScalarDataType d, bool u) : dtype(d), is_unsigned(u) {}
+    LogicalType(sj::ScalarDataType d, bool u, SemanticKind s, TimestampUnit un, TimestampTimezone t)
+        : dtype(d), is_unsigned(u), semantic(s), unit(un), timezone(t) {}
 
     bool is_int() const {
         return dtype == sj::ScalarDataType::I8 || dtype == sj::ScalarDataType::I16 ||
@@ -119,6 +121,17 @@ enum class ConstPayloadKind : uint8_t {
     UnsignedInt,
     Float,
 };
+
+constexpr const char *show_const_payload_kind(ConstPayloadKind kind) {
+    switch (kind) {
+    case ConstPayloadKind::None: return "none";
+    case ConstPayloadKind::Bool: return "bool";
+    case ConstPayloadKind::SignedInt: return "sint";
+    case ConstPayloadKind::UnsignedInt: return "uint";
+    case ConstPayloadKind::Float: return "float";
+    }
+    SIMJIT_UNREACHABLE();
+}
 
 struct ConstPayload {
     ConstPayloadKind kind = ConstPayloadKind::None;
@@ -250,7 +263,7 @@ enum class DslNodeKind : uint8_t {
     Load,
     LoadSplat,
     Gather,
-    Index,
+    Numeral,
     ArithBinary,
     PredicateBinary,
     ArithUnary,
@@ -334,6 +347,9 @@ struct DslNode {
         DslStringRef table{};
         bool has_cond = false;
     };
+    struct NumeralData {
+        sj::NumeralKind kind = sj::NumeralKind::Index;
+    };
     template <DslNodeKind Kind> struct Data;
     template <DslNodeKind Kind> const typename Data<Kind>::T &step_data() const noexcept;
     template <DslNodeKind Kind> typename Data<Kind>::T &step_data() noexcept;
@@ -362,6 +378,7 @@ private:
         ArithAggData arith_agg;
         PredicateAggData predicate_agg;
         GroupedArithAggData grouped_arith_agg;
+        NumeralData numeral;
     };
 
 public:
@@ -370,6 +387,7 @@ public:
 
 #define DSL_STEP_DATA_LIST(X)            \
     X(Const, constant)                   \
+    X(Numeral, numeral)                  \
     X(Load, load)                        \
     X(LoadSplat, named)                  \
     X(Gather, named)                     \
@@ -419,6 +437,10 @@ struct DslTypeSlot {
     bool has = false;
 };
 
+struct NumeralData {
+    sj::NumeralKind kind = sj::NumeralKind::Index;
+};
+
 struct DslOutput {
     std::string_view name{};
     NodeId root = 0;
@@ -426,12 +448,12 @@ struct DslOutput {
 
 struct DslProgram {
     sj::MemoryArena arena{};
-    sj::ArenaArray<DslNode> nodes{};
-    sj::ArenaArray<DslTypeSlot> declared_types{};
-    sj::ArenaArray<DslTypeSlot> resolved_types{};
-    sj::ArenaArray<NodeId> child_edges{};
+    std::vector<DslNode> nodes{};
+    std::vector<DslTypeSlot> declared_types{};
+    std::vector<DslTypeSlot> resolved_types{};
+    std::vector<NodeId> child_edges{};
     sj::ArenaArray<DslOutput> outputs{};
-    sj::ArenaArray<std::string_view> strings{};
+    std::vector<std::string_view> strings{};
     uint32_t node_count = 0;
     uint32_t edge_count = 0;
     uint32_t output_count = 0;
@@ -475,7 +497,7 @@ struct DslTypeEntry {
 };
 
 struct DslTypeMap {
-    sj::ArenaArray<DslTypeEntry> entries{};
+    std::vector<DslTypeEntry> entries{};
     uint32_t count = 0;
 
     static size_t hash_name(std::string_view name);

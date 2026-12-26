@@ -9,12 +9,13 @@
 #include "simjit/detail/expected.h"
 #include "simjit/simjit.h"
 
+#include <optional>
 #include <vector>
 
 namespace simjit {
 
 namespace hir {
-enum class SpecialOp : uint16_t;
+enum class SpecialOp : uint32_t;
 struct Function;
 struct Step;
 
@@ -53,11 +54,11 @@ struct BuildLimits {
     size_t max_cached_functions = SIZE_MAX;
 };
 
-struct Context {
-    Context() = delete;
-    explicit Context(MemoryArena &arena_init) : arena(&arena_init) {}
-    Context(MemoryArena &ar, std::string_view n) : arena(&ar), symbol_name(n) {}
-    Context(MemoryArena &ar, std::string_view n, CodeTransformations o, Arch a)
+struct CompilationContext {
+    CompilationContext() = delete;
+    explicit CompilationContext(MemoryArena &arena_init) : arena(&arena_init) {}
+    CompilationContext(MemoryArena &ar, std::string_view n) : arena(&ar), symbol_name(n) {}
+    CompilationContext(MemoryArena &ar, std::string_view n, CodeTransformations o, Arch a)
         : arena(&ar), symbol_name(n), transformations(o), arch(a) {}
 
     MemoryArena *arena = nullptr;
@@ -65,12 +66,16 @@ struct Context {
     // Function name/symbol name in binary
     std::string symbol_name = "expr";
 
-    CodeTransformations transformations = CodeTransformations::All;
+    CodeTransformations transformations = CodeTransformations::Default;
 
     Arch arch = Arch::Native;
 
     // JIT contexts set this from CPUID. By default unrestricted.
     hir::SpecialOp host_supported_vector_special_ops = static_cast<hir::SpecialOp>(UINT16_MAX);
+
+    // Throw when function has no expressions, producing empty function.
+    // This is valid, but callers might want to know about it.
+    bool strict_empty = false;
 
     BuildLimits build_limits{};
 };
@@ -124,10 +129,34 @@ struct AsmjitCompileOptions {
     AsmjitSession *session = nullptr;
 };
 
+enum class RuntimeSymbol : uint32_t {
+    Memset,
+    Memcpy,
+    MemsetI1,
+    I128Div,
+    I128UDiv,
+    I128Mod,
+    I128UMod,
+    MemsetPattern2,
+    MemsetPattern4,
+    MemsetPattern8,
+    MemsetPattern16,
+};
+
+struct RuntimeSymbolEntry {
+    RuntimeSymbol symbol;
+    uint32_t offset;
+};
+
 struct AsmjitCompileResult {
     std::vector<uint8_t> machine_code{};
     std::string asm_code{};
+    std::vector<RuntimeSymbolEntry> runtime_symbols{};
 };
+
+const char *runtime_symbol_name(RuntimeSymbol symbol);
+std::optional<RuntimeSymbol> runtime_symbol_from_name(std::string_view name);
+uintptr_t runtime_symbol_address(RuntimeSymbol symbol);
 
 void compile_asmjit(const mir::Function *function, const AsmjitCompileOptions &opts, AsmjitCompileResult &result);
 

@@ -7,6 +7,7 @@
 #include "simjit/core/expr.h"
 #include "simjit/core/hir.h"
 #include "simjit/detail/base.h"
+#include "simjit/overloads.h"
 #include "simjit/simjit.h"
 
 #include <algorithm>
@@ -286,7 +287,7 @@ static ConstClass classify_const(const Step *step) noexcept {
     SIMJIT_UNREACHABLE();
 }
 
-static Step *simplify_optional_cond(Context *ctx, Step *cond) noexcept {
+static Step *simplify_optional_cond(CompilationContext *ctx, Step *cond) noexcept {
     if (bool(ctx->transformations & CodeTransformations::ConstantConditionPeephole) && cond != nullptr &&
         classify_const(cond) == ConstClass::BoolTrue) {
         return nullptr;
@@ -296,11 +297,12 @@ static Step *simplify_optional_cond(Context *ctx, Step *cond) noexcept {
 
 struct FunctionBuilderImpl {
     StepMaker sm;
-    Context *ctx;
+    CompilationContext *ctx;
     std::vector<ArgumentDecl> args{};
     std::optional<ArgumentIdx> safety_check_arg{};
     std::vector<Accumulator> accs{};
     std::vector<Step *> step_roots{};
+    std::vector<Step *> li_roots{};
     struct RememberedExpr {
         Step *key;
         Step *result;
@@ -312,7 +314,7 @@ struct FunctionBuilderImpl {
     VectorizationHint vectorization_hint = VectorizationHint::None;
 
     FunctionBuilderImpl() = delete;
-    explicit FunctionBuilderImpl(Context *x) noexcept : sm(x->arena), ctx(x) {}
+    explicit FunctionBuilderImpl(CompilationContext *x) noexcept : sm(x->arena), ctx(x) {}
 
     ArgumentDecl &get_arg(ArgumentIdx idx) { return args.at(idx); }
 
@@ -343,6 +345,26 @@ struct FunctionBuilderImpl {
     Step *original_expr(Step *result) const {
         auto it = reverse_cse.find(result);
         return it == reverse_cse.end() ? result : it->second;
+    }
+
+    bool const_false_cond(const Step *cond) const {
+        return bool(ctx->transformations & CodeTransformations::ConstantConditionPeephole) && cond != nullptr &&
+               classify_const(cond) == ConstClass::BoolFalse;
+    }
+
+    bool subtree_has_safety_checks(Step *root) {
+        if (root == nullptr) { return false; }
+        std::vector<uint8_t> state(sm.max_id(), 0);
+        bool found = false;
+        traverse_steps_postorder_unique(root, state, [&](Step *step) {
+            if (step->is(StepKind::CheckedOp) || step->is(StepKind::I128Div)) { found = true; }
+            if (step->is(StepKind::ArithBinary) &&
+                bool(step->step_data<StepKind::ArithBinary>().flags &
+                     (ArithBinaryOpFlags::SafetyCheck | ArithBinaryOpFlags::SafeDivision))) {
+                found = true;
+            }
+        });
+        return found;
     }
 
     Step *arith_agg(Step *arg, Step *cond, ArithBinaryOp op, const Accumulator &acc) {
@@ -381,7 +403,7 @@ struct FunctionBuilderImpl {
     Step *pack(Step *arg, Step *cond, const ArgumentDecl &dst, const Accumulator &dst_size_acc) {
         ScalarDataType dtype = arg->dtype;
         SIMJIT_ASSERT(dst.dtype == dtype);
-        SIMJIT_ASSERT(dst_size_acc.dtype == I64);
+        SIMJIT_ASSERT(dst_size_acc.dtype == I64 || dst_size_acc.dtype == I32);
         return sm.pack({arg, cond, dst.idx, dst_size_acc.idx}, dtype);
     }
     Step *store(Step *arg, Step *cond, const ArgumentDecl &dst, LoadStoreKind kind) {
@@ -679,7 +701,7 @@ struct FunctionBuilderImpl {
         if (Step *result = select_peephole(cond, truthy, falsy)) { return result; }
         return *original;
     }
-    Step *index(ScalarDataType dtype) { return sm.index({}, dtype); }
+    Step *numeral(NumeralKind kind, ScalarDataType dtype) { return sm.numeral({kind}, dtype); }
 
     Step *byte_permute(Step *arg, uint64_t permute) {
         SIMJIT_ASSERT(arg->dtype != I1 && arg->dtype != I128);
@@ -751,14 +773,12 @@ struct FunctionBuilderImpl {
                 SIMJIT_ASSERT(((1llu << first_shift) | (1llu << second_shift)) == n);
                 SIMJIT_ASSERT(first_shift < bit_count);
                 SIMJIT_ASSERT(second_shift < bit_count);
-                Step *first_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
-                                 dtype);
-                Step *second_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
-                                 dtype);
+                Step *first_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                    sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
+                                                   dtype);
+                Step *second_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                     sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
+                                                    dtype);
                 return sm.arith_bin({ArithBinaryOp::Add, first_shift_s, second_shift_s}, dtype);
             }
             // 2^n - 2 => (x << n) - x - x
@@ -766,10 +786,9 @@ struct FunctionBuilderImpl {
                 size_t count = nonzero_log2(n + 2);
                 if (count >= bit_count) { return nullptr; }
                 SIMJIT_ASSERT(count < bit_count);
-                Step *shifted =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg, sm.con(ConstData::i64((int64_t)count), dtype),
-                                  shift_flags},
-                                 dtype);
+                Step *shifted = sm.arith_bin(
+                    {ArithBinaryOp::ShiftLeftLogical, arg, sm.con(ConstData::i64((int64_t)count), dtype), shift_flags},
+                    dtype);
                 Step *tmp = sm.arith_bin({ArithBinaryOp::Add, arg, arg}, dtype);
                 return sm.arith_bin({ArithBinaryOp::Sub, shifted, tmp}, dtype);
             }
@@ -780,14 +799,12 @@ struct FunctionBuilderImpl {
                 SIMJIT_ASSERT(((1llu << first_shift) | (1llu << second_shift) | 1llu) == n);
                 SIMJIT_ASSERT(first_shift < bit_count);
                 SIMJIT_ASSERT(second_shift < bit_count);
-                Step *first_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
-                                 dtype);
-                Step *second_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
-                                 dtype);
+                Step *first_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                    sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
+                                                   dtype);
+                Step *second_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                     sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
+                                                    dtype);
                 Step *tmp = sm.arith_bin({ArithBinaryOp::Add, first_shift_s, second_shift_s}, dtype);
                 return sm.arith_bin({ArithBinaryOp::Add, tmp, arg}, dtype);
             }
@@ -801,19 +818,16 @@ struct FunctionBuilderImpl {
                 SIMJIT_ASSERT(first_shift < bit_count);
                 SIMJIT_ASSERT(second_shift < bit_count);
                 SIMJIT_ASSERT(third_shift < bit_count);
-                Step *first_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
-                                 dtype);
-                Step *second_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
-                                 dtype);
+                Step *first_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                    sm.con(ConstData::i64((int64_t)first_shift), dtype), shift_flags},
+                                                   dtype);
+                Step *second_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                     sm.con(ConstData::i64((int64_t)second_shift), dtype), shift_flags},
+                                                    dtype);
                 Step *first_sum_s = sm.arith_bin({ArithBinaryOp::Add, first_shift_s, second_shift_s}, dtype);
-                Step *third_shift_s =
-                    sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
-                                  sm.con(ConstData::i64((int64_t)third_shift), dtype), shift_flags},
-                                 dtype);
+                Step *third_shift_s = sm.arith_bin({ArithBinaryOp::ShiftLeftLogical, arg,
+                                                    sm.con(ConstData::i64((int64_t)third_shift), dtype), shift_flags},
+                                                   dtype);
                 return sm.arith_bin({ArithBinaryOp::Add, first_sum_s, third_shift_s}, dtype);
             }
             return nullptr;
@@ -865,6 +879,11 @@ struct FunctionBuilderImpl {
     }
 
     Step *int_cast_peephole(const Step *arg, ScalarDataType dtype, IntCastKind kind) {
+        if (arg->is(StepKind::Const) && arg->dtype != ScalarDataType::I128 && dtype != ScalarDataType::I128) {
+            uint64_t bits = kind == IntCastKind::Sext ? (uint64_t)arg->step_data<StepKind::Const>().as_signed()
+                                                      : arg->step_data<StepKind::Const>().as_unsigned();
+            return con(ConstData::u64(bits).retag(dtype), dtype);
+        }
         if (!arg->is(StepKind::IntCast)) { return nullptr; }
         const auto &inner = arg->step_data<StepKind::IntCast>();
 
@@ -1112,14 +1131,16 @@ struct FunctionBuilderImpl {
     }
 };
 
-FunctionBuilder::FunctionBuilder(Context &context) {
+FunctionBuilder::FunctionBuilder(CompilationContext &context) {
     // This should be valid because Context can only be constructed with arena &
     SIMJIT_ASSERT(context.arena != nullptr);
     impl_ = new FunctionBuilderImpl(&context);
+    context.arena->set_context(this);
 }
 
 FunctionBuilder::FunctionBuilder(FunctionBuilder &&other) noexcept : impl_(other.impl_) {
     other.impl_ = nullptr;
+    if (impl_ != nullptr) { impl_->ctx->arena->set_context(this); }
 }
 
 FunctionBuilder &FunctionBuilder::operator=(FunctionBuilder &&other) noexcept {
@@ -1127,11 +1148,13 @@ FunctionBuilder &FunctionBuilder::operator=(FunctionBuilder &&other) noexcept {
         delete impl_;
         impl_ = other.impl_;
         other.impl_ = nullptr;
+        if (impl_ != nullptr) { impl_->ctx->arena->set_context(this); }
     }
     return *this;
 }
 
 FunctionBuilder::~FunctionBuilder() noexcept {
+    if (impl_ != nullptr) { impl_->ctx->arena->set_context(nullptr); }
     delete impl_;
 }
 
@@ -1193,17 +1216,25 @@ struct HirComplexityStats {
 };
 
 static void check_hir_root_limit(FunctionBuilderImpl *impl) {
-    size_t root_count = impl->step_roots.size();
+    size_t root_count = impl->step_roots.size() + impl->li_roots.size();
     size_t max_roots = impl->ctx->build_limits.max_hir_roots;
     if (root_count > max_roots) { unsupported_limit("HIR has too many roots (%zu > %zu)", root_count, max_roots); }
 }
 
 static HirComplexityStats check_hir_complexity(FunctionBuilderImpl *impl) {
     std::vector<uint8_t> state(impl->sm.max_id(), 0);
-    HirComplexityStats stats{impl->step_roots.size(), 0};
+    HirComplexityStats stats{impl->step_roots.size() + impl->li_roots.size(), 0};
     size_t max_live_steps = impl->ctx->build_limits.max_hir_live_steps;
 
     for (Step *root : impl->step_roots) {
+        traverse_steps_postorder_unique(root, state, [&](Step *) {
+            ++stats.live_steps;
+            if (stats.live_steps > max_live_steps) {
+                unsupported_limit("HIR has too many live steps (%zu > %zu)", stats.live_steps, max_live_steps);
+            }
+        });
+    }
+    for (Step *root : impl->li_roots) {
         traverse_steps_postorder_unique(root, state, [&](Step *) {
             ++stats.live_steps;
             if (stats.live_steps > max_live_steps) {
@@ -1370,27 +1401,9 @@ struct I128RewriteState {
         return {low, high};
     }
 
-    I128Pair safe_i128_divisor(I128Pair left, I128Pair right, ArithBinaryOp op) {
-        Step *low_zero = sm.cmp({CmpOp::Equal, right.low, get_i64_zero()}, I1);
-        Step *high_zero = sm.cmp({CmpOp::Equal, right.high, get_i64_zero()}, I1);
-        Step *invalid = sm.predicate_bin({low_zero, high_zero, PredicateBinaryOp::And}, I1);
-        if (op == ArithBinaryOp::Div || op == ArithBinaryOp::Mod) {
-            Step *left_low_zero = sm.cmp({CmpOp::Equal, left.low, get_i64_zero()}, I1);
-            Step *left_high_min =
-                sm.cmp({CmpOp::Equal, left.high, sm.con(ConstData::i64(std::numeric_limits<int64_t>::min()), I64)}, I1);
-            Step *right_low_ones = sm.cmp({CmpOp::Equal, right.low, get_i64_ones()}, I1);
-            Step *right_high_ones = sm.cmp({CmpOp::Equal, right.high, get_i64_ones()}, I1);
-            Step *left_is_min = sm.predicate_bin({left_low_zero, left_high_min, PredicateBinaryOp::And}, I1);
-            Step *right_is_minus_one = sm.predicate_bin({right_low_ones, right_high_ones, PredicateBinaryOp::And}, I1);
-            Step *overflow = sm.predicate_bin({left_is_min, right_is_minus_one, PredicateBinaryOp::And}, I1);
-            invalid = sm.predicate_bin({invalid, overflow, PredicateBinaryOp::Or}, I1);
-        }
-        return select_i128(invalid, {get_i64_one(), get_i64_zero()}, right);
-    }
-
-    I128Pair i128_div(I128Pair left, I128Pair right, ArithBinaryOp op) {
-        Step *low = sm.i128_div({op, left.low, left.high, right.low, right.high, nullptr, false}, I64);
-        Step *high = sm.i128_div({op, left.low, left.high, right.low, right.high, low, true}, I64);
+    I128Pair i128_div(I128Pair left, I128Pair right, ArithBinaryOp op, bool safe) {
+        Step *low = sm.i128_div({op, left.low, left.high, right.low, right.high, nullptr, false, safe}, I64);
+        Step *high = sm.i128_div({op, left.low, left.high, right.low, right.high, low, true, safe}, I64);
         low->step_data<StepKind::I128Div>().partner = high;
         return {low, high};
     }
@@ -1768,10 +1781,8 @@ struct I128RewriteState {
                 case ArithBinaryOp::UDiv:
                 case ArithBinaryOp::Mod:
                 case ArithBinaryOp::UMod:
-                    if (data.flags == ArithBinaryOpFlags::SafeDivision) {
-                        right = safe_i128_divisor(left, right, data.op);
-                    }
-                    return RewrittenStep::make_pair(i128_div(left, right, data.op));
+                    return RewrittenStep::make_pair(
+                        i128_div(left, right, data.op, bool(data.flags & ArithBinaryOpFlags::SafeDivision)));
                 case ArithBinaryOp::ShiftRightArith:
                 case ArithBinaryOp::ShiftRightLogical:
                 case ArithBinaryOp::ShiftLeftLogical:
@@ -1863,7 +1874,7 @@ struct I128RewriteState {
                 case ArithBinaryOp::UDiv:
                 case ArithBinaryOp::Mod:
                 case ArithBinaryOp::UMod:
-                    result = i128_div(left, right, op.op);
+                    result = i128_div(left, right, op.op, false);
                     return RewrittenStep::make_pair(
                         checked_i128_pair(CheckedOpKind::I128Div, CheckedOpKind::I128Div, result, mask, left, right));
                 case ArithBinaryOp::ShiftLeftLogical:
@@ -2064,6 +2075,31 @@ struct I128RewriteState {
     }
 };
 
+static void rewrite_stores_to_store_li(FunctionBuilderImpl *impl) {
+    size_t out = 0;
+    for (Step *root : impl->step_roots) {
+        if (root->kind == StepKind::Store) {
+            const auto &store = root->step_data<StepKind::Store>();
+            if (store.cond == nullptr) {
+                Step *what = store.what;
+                StepKind kind = what->kind;
+                bool supported =
+                    kind == StepKind::Const || kind == StepKind::LoadSplat || kind == StepKind::Load ||
+                    (kind == StepKind::Numeral && what->step_data<StepKind::Numeral>().kind != NumeralKind::Index);
+                if (kind == StepKind::Load && what->step_data<StepKind::Load>().idx == store.addr) {
+                    supported = false;
+                }
+                if (supported && what->dtype != ScalarDataType::I128) {
+                    impl->li_roots.push_back(impl->sm.store_li({what, store.addr, true}, what->dtype));
+                    continue;
+                }
+            }
+        }
+        impl->step_roots[out++] = root;
+    }
+    impl->step_roots.resize(out);
+}
+
 // i128 is a public transfer type. Keep its desugaring here, at the boundary
 // between builder expressions and finalized HIR, so all later stages only see
 // the existing i64 interleaved-pair representation.
@@ -2133,6 +2169,10 @@ void FunctionBuilder::cond_store(Value value, MaybePredicate cond, Argument dst,
     const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
     check_store_dst(func_arg, value.step_, StepKind::Store);
 
+    if (cond.is_valid() && impl_->const_false_cond(cond.step_) && !impl_->subtree_has_safety_checks(value.step_)) {
+        return;
+    }
+
     auto *step = impl_->store(value.step_, cond.step_, func_arg, kind);
     impl_->step_roots.push_back(step);
 }
@@ -2145,11 +2185,45 @@ void FunctionBuilder::cond_store(Predicate value, MaybePredicate cond, Argument 
 
     if (cond.is_valid()) {
         Predicate old = load_predicate(dst);
-        value = select(cond.value(), value, old);
+        Predicate selected = select(cond.value(), value, old);
+        if (selected.step_ == old.step_ && impl_->const_false_cond(cond.step_)) { return; }
+        value = selected;
     }
 
     auto *step = impl_->store(value.step_, nullptr, func_arg, LoadStoreKind::Unaligned);
     impl_->step_roots.push_back(step);
+}
+
+void FunctionBuilder::store_li(Value value, Argument dst, bool all_rows) {
+    check_value(value);
+
+    StepKind kind = value.step_->kind;
+    if (kind != StepKind::Const && kind != StepKind::LoadSplat && kind != StepKind::Numeral && kind != StepKind::Load) {
+        invalid_type("StoreLI value must be constant, load, load splat or numeral, got %s", show_step_kind(kind));
+    }
+    if (kind == StepKind::Numeral && value.step_->step_data<StepKind::Numeral>().kind == NumeralKind::Index) {
+        invalid_type("StoreLI value cannot be index numeral");
+    }
+    if (kind == StepKind::Load && !all_rows) { invalid_type("StoreLI load value requires broadcast"); }
+    if (value.step_->dtype == ScalarDataType::I128) { invalid_type("StoreLI does not support i128"); }
+
+    const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
+    check_store_dst(func_arg, value.step_, StepKind::StoreLI);
+    impl_->li_roots.push_back(impl_->sm.store_li({value.step_, dst.idx_, all_rows}, value.step_->dtype));
+}
+
+void FunctionBuilder::store_li(Predicate value, Argument dst, bool all_rows) {
+    check_predicate(value);
+
+    StepKind kind = value.step_->kind;
+    if (kind != StepKind::Const && kind != StepKind::LoadSplat && kind != StepKind::Load) {
+        invalid_type("StoreLI predicate must be constant, load or load splat, got %s", show_step_kind(kind));
+    }
+    if (kind == StepKind::Load && !all_rows) { invalid_type("StoreLI load value requires broadcast"); }
+
+    const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
+    check_store_dst(func_arg, value.step_, StepKind::StoreLI);
+    impl_->li_roots.push_back(impl_->sm.store_li({value.step_, dst.idx_, all_rows}, value.step_->dtype));
 }
 
 void FunctionBuilder::pack(Value value, Predicate cond, Argument dst, Argument dst_size) {
@@ -2159,9 +2233,23 @@ void FunctionBuilder::pack(Value value, Predicate cond, Argument dst, Argument d
     check_store_dst(func_arg, value.step_, StepKind::Pack);
 
     const ArgumentDecl &size_arg = impl_->get_arg(dst_size.idx_);
-    if (size_arg.dtype != I64) { invalid_type("Pack result size must be i64"); }
+    if (size_arg.dtype != I64 && size_arg.dtype != I32) { invalid_type("Pack result size must be i64 or i32"); }
+
+    if (bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole)) {
+        ConstClass value_class = classify_const(cond.step_);
+        if (value_class == ConstClass::BoolFalse && !impl_->subtree_has_safety_checks(value.step_)) {
+            store_li(con(0, size_arg.dtype), dst_size);
+            return;
+        }
+        if (value_class == ConstClass::BoolTrue) {
+            store(value, dst);
+            store_li(row_count(size_arg.dtype), dst_size);
+            return;
+        }
+    }
+
     if (value.dtype() == I8 || value.dtype() == I16) { impl_->special_ops |= SpecialOp::SmallPack; }
-    impl_->accs.push_back(Accumulator{I64, AccIdx{impl_->accs.size()}, dst_size.idx_, nullptr});
+    impl_->accs.push_back(Accumulator{size_arg.dtype, AccIdx{impl_->accs.size()}, dst_size.idx_, nullptr});
     Accumulator &acc = impl_->accs.back();
     auto *step = impl_->pack(value.step_, cond.step_, func_arg, acc);
     acc.agg_expr = step;
@@ -2180,18 +2268,21 @@ void FunctionBuilder::cond_scatter(Value value, Value idx, MaybePredicate cond, 
                      show_scalar_dtype(idx.dtype()));
     }
     const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
-    if (func_arg.dtype == I8 || func_arg.dtype == I16) {
-        // no SIMD ISA supports scatter for i8/i16.
-        scalar_only();
-    }
-    Step *cond_step = simplify_optional_cond(impl_->ctx, cond.step_);
-    impl_->special_ops |= cond_step != nullptr ? SpecialOp::CondScatter : SpecialOp::Scatter;
     if (func_arg.dtype != value.dtype() &&
         (!func_arg.interleaved || func_arg.interleaved_half_dtype != value.dtype())) {
         invalid_type("Step scatter argument and destination have different types %s %s",
                      show_scalar_dtype(value.dtype()), show_scalar_dtype(func_arg.dtype));
     }
     if (idx.dtype() == I8 || idx.dtype() == I16) { idx = zext(idx, I32); }
+    Step *cond_step = simplify_optional_cond(impl_->ctx, cond.step_);
+    if (cond_step != nullptr && impl_->const_false_cond(cond_step) && !impl_->subtree_has_safety_checks(value.step_)) {
+        return;
+    }
+    if (func_arg.dtype == I8 || func_arg.dtype == I16) {
+        // no SIMD ISA supports scatter for i8/i16.
+        scalar_only();
+    }
+    impl_->special_ops |= cond_step != nullptr ? SpecialOp::CondScatter : SpecialOp::Scatter;
 
     auto *step = impl_->scatter(value.step_, idx.step_, cond_step, func_arg);
     impl_->step_roots.push_back(step);
@@ -2215,6 +2306,10 @@ void FunctionBuilder::cond_store_interleave(Value even, Value odd, MaybePredicat
         invalid_type("store_interleave values have type %s but argument halves are %s", show_scalar_dtype(even.dtype()),
                      show_scalar_dtype(func_arg.interleaved_half_dtype));
     }
+    if (cond.is_valid() && impl_->const_false_cond(cond.step_) && !impl_->subtree_has_safety_checks(even.step_) &&
+        !impl_->subtree_has_safety_checks(odd.step_)) {
+        return;
+    }
     if (func_arg.interleaved_half_dtype == I8) { impl_->special_ops |= SpecialOp::SmallDeinterleave; }
 
     auto *step = impl_->store_interleave(even.step_, odd.step_, cond.step_, func_arg, kind);
@@ -2223,6 +2318,26 @@ void FunctionBuilder::cond_store_interleave(Value even, Value odd, MaybePredicat
 
 void FunctionBuilder::arith_agg(Value value, ArithBinaryOp op, Argument dst) {
     cond_arith_agg(value, {}, op, dst);
+}
+
+static ConstData aggregate_identity(ArithBinaryOp op, ScalarDataType dt) {
+    switch (op) {
+    case ArithBinaryOp::UMax:
+    case ArithBinaryOp::Xor:
+    case ArithBinaryOp::Or:
+    case ArithBinaryOp::Add: return ConstData::i64(0).retag(dt);
+    case ArithBinaryOp::Mul:
+        if (dt == ScalarDataType::F32) return ConstData::f32(1.0f);
+        if (dt == ScalarDataType::F64) return ConstData::f64(1.0);
+        return ConstData::i64(0).retag(dt);
+    case ArithBinaryOp::AndNot:
+    case ArithBinaryOp::UMin:
+    case ArithBinaryOp::And: return ConstData::u64(scalar_dtype_umax(dt)).retag(dt);
+    case ArithBinaryOp::Min: return scalar_dtype_max(dt);
+    case ArithBinaryOp::Max: return scalar_dtype_min(dt);
+    default: break;
+    }
+    SIMJIT_UNREACHABLE();
 }
 
 void FunctionBuilder::cond_arith_agg(Value value, MaybePredicate cond, ArithBinaryOp op, Argument dst) {
@@ -2256,6 +2371,27 @@ void FunctionBuilder::cond_arith_agg(Value value, MaybePredicate cond, ArithBina
 
     if (op == ArithBinaryOp::Mul) {
         if (value.dtype() == I64) { impl_->special_ops |= SpecialOp::I64Mul; }
+    }
+
+    if (cond.is_valid() && bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole) &&
+        classify_const(cond.step_) == ConstClass::BoolFalse) {
+        store_li(con_internal(aggregate_identity(op, dtype), dtype), dst);
+        return;
+    }
+
+    if (op == ArithBinaryOp::Add && (is_simple_int_dtype(dtype) || is_float_dtype(dtype)) &&
+        bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole) &&
+        value.step_->is(StepKind::Const) && value.step_->dtype == dtype &&
+        classify_const(value.step_) == ConstClass::One) {
+        ConstClass cond_class = cond.is_valid() ? classify_const(cond.step_) : ConstClass::BoolTrue;
+        if (cond_class == ConstClass::BoolTrue) {
+            store_li(row_count(dtype), dst);
+            return;
+        }
+        if (dtype == I64 || dtype == I32) {
+            countif(Predicate{cond.step_}, dst);
+            return;
+        }
     }
 
     impl_->accs.push_back(Accumulator{dtype, AccIdx{impl_->accs.size()}, dst.idx_, nullptr});
@@ -2294,6 +2430,18 @@ void FunctionBuilder::predicate_agg(Predicate value, PredicateBinaryOp op, Argum
 
     const ArgumentDecl &dst_info = impl_->get_arg(dst.idx_);
     check_store_dst(dst_info, value.step_, StepKind::AccPredicateBinary);
+
+    if (bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole) &&
+        (op == PredicateBinaryOp::And || op == PredicateBinaryOp::Or || op == PredicateBinaryOp::AndNot)) {
+        ConstClass value_class = classify_const(value.step_);
+        if ((value_class == ConstClass::BoolFalse || value_class == ConstClass::BoolTrue) &&
+            !impl_->subtree_has_safety_checks(value.step_)) {
+            bool v = value_class == ConstClass::BoolTrue;
+            if (op == PredicateBinaryOp::AndNot) { v = !v; }
+            store_li(i1(v), dst);
+            return;
+        }
+    }
 
     ScalarDataType dtype = value.dtype();
     impl_->accs.push_back(Accumulator{dtype, AccIdx{impl_->accs.size()}, dst.idx_, nullptr});
@@ -2403,6 +2551,7 @@ Value FunctionBuilder::gather(Value idx, Argument argument, ScalarDataType dtype
                      show_scalar_dtype(idx.dtype()));
     }
     if (idx.dtype() == I8 || idx.dtype() == I16) { idx = zext(idx, I32); }
+    if (dtype == I1) { invalid_type("gather should not be used with i1 type"); }
     const ArgumentDecl &func_arg = impl_->get_arg(argument.idx_);
     if (dtype != func_arg.dtype && (!func_arg.interleaved || dtype != func_arg.interleaved_half_dtype)) {
         invalid_type("gather type %s does not match argument carrier %s or interleaved half type",
@@ -2707,7 +2856,21 @@ void FunctionBuilder::countif(Predicate value, Argument dst) {
 
     ArgumentDecl &dst_info = impl_->get_arg(dst.idx_);
     ScalarDataType dtype = dst_info.dtype;
-    if (dtype != I64) { invalid_type("Only support calculating 64-bit countif, got %s", show_scalar_dtype(dtype)); }
+    if (dtype != I64 && dtype != I32) {
+        invalid_type("Only support calculating 64-bit or 32-bit countif, got %s", show_scalar_dtype(dtype));
+    }
+
+    if (bool(impl_->ctx->transformations & CodeTransformations::ConstantConditionPeephole)) {
+        ConstClass value_class = classify_const(value.step_);
+        if (value_class == ConstClass::BoolFalse) {
+            store_li(con(0, dtype), dst);
+            return;
+        }
+        if (value_class == ConstClass::BoolTrue) {
+            store_li(row_count(dtype), dst);
+            return;
+        }
+    }
 
     impl_->accs.push_back(Accumulator{dtype, AccIdx{impl_->accs.size()}, dst.idx_, nullptr});
     Accumulator &acc = impl_->accs.back();
@@ -2925,13 +3088,17 @@ Predicate FunctionBuilder::select(Predicate cond, Predicate truthy, Predicate fa
     return Predicate{impl_->remember_expr(hash, result.step_, key)};
 }
 
-Value FunctionBuilder::index(ScalarDataType dtype) {
+Value FunctionBuilder::numeral(NumeralKind kind, ScalarDataType dtype) {
+    (void)kind;
     if (!is_simple_int_dtype(dtype) && !is_float_dtype(dtype)) {
-        invalid_type("Can't have index of %s type", show_scalar_dtype(dtype));
+        invalid_type("Can't have numeral of %s type", show_scalar_dtype(dtype));
     }
-    uint64_t hash = make_hash(StepKind::Index, dtype);
-    if (auto *result = impl_->cse<StepKind::Index>(hash, dtype, [](auto &) { return true; })) { return result; }
-    Step *s = impl_->index(dtype);
+    uint64_t hash = make_hash(StepKind::Numeral, dtype, kind);
+    if (auto *result =
+            impl_->cse<StepKind::Numeral>(hash, dtype, [kind](const NumeralData &x) { return x.kind == kind; })) {
+        return result;
+    }
+    Step *s = impl_->numeral(kind, dtype);
     return impl_->remember_expr(hash, s);
 }
 
@@ -2971,6 +3138,7 @@ Value FunctionBuilder::permute(Value value, uint64_t permute_idxs, bool is_bit) 
         invalid_type("Byte permute input must be one of the i8,i16,i32,i64 types. Got %s",
                      show_scalar_dtype(value.dtype()));
     }
+    if (is_bit && permute_idxs == REVERSE_BITS) { impl_->special_ops |= SpecialOp::BitReverse; }
     if (is_bit && permute_idxs != REVERSE_BITS) { impl_->special_ops |= SpecialOp::ArbitraryBitPermute; }
 
     uint64_t hash = make_hash(StepKind::Permute, value, permute_idxs);
@@ -3065,7 +3233,12 @@ Value FunctionBuilder::permute_i8_bits(Value value, uint8_t a1, uint8_t a2, uint
 Function *FunctionBuilder::build() {
     MemoryArena *arena = impl_->ctx->arena;
 
-    if (impl_->step_roots.empty()) { invalid_input("Malformed function with no expressions"); }
+    if (bool(impl_->ctx->transformations & CodeTransformations::StoreLiRewrite)) { rewrite_stores_to_store_li(impl_); }
+
+    if (impl_->step_roots.empty() && impl_->li_roots.empty() && impl_->ctx->strict_empty) {
+        simjit_exception(ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::EmptyFunction,
+                         "Function has no expressions");
+    }
     check_hir_root_limit(impl_);
     (void)check_hir_complexity(impl_);
 
@@ -3075,6 +3248,7 @@ Function *FunctionBuilder::build() {
     func->args = arena->copy_array<ArgumentDecl>(impl_->args);
     func->accs = arena->copy_array<Accumulator>(impl_->accs);
     func->step_roots = arena->copy_array<Step *>(impl_->step_roots);
+    func->li_roots = arena->copy_array<Step *>(impl_->li_roots);
     func->safety_check_arg = impl_->safety_check_arg;
     func->special_ops = impl_->special_ops;
     if (bool(impl_->ctx->transformations & CodeTransformations::I128Rewrite)) { rewrite_i128_hir(impl_, func); }
@@ -3206,10 +3380,10 @@ void FunctionBuilder::scalar_only() noexcept {
 std::string ErrorInfo::verbose() const {
     std::string result{};
     result.reserve(128);
-#if SIMJIT_ERROR_SOURCE_LOCATION
-    result += file;
-    simjit::format_to(result, ":%d ", line);
-#endif
+    if (file != nullptr) {
+        result += file;
+        simjit::format_to(result, ":%d ", line);
+    }
     result += "module=";
     simjit::format_to(result, "0x%llx", (unsigned long long)module);
     result += " kind=";
@@ -3219,6 +3393,37 @@ std::string ErrorInfo::verbose() const {
     result += ": ";
     result += message;
     return result;
+}
+
+static std::optional<ConstData> try_bind(const Constant &c, ScalarDataType dtype) {
+    switch (c.data.dtype) {
+    case ScalarDataType::F32:
+    case ScalarDataType::F64: {
+        double value = c.data.dtype == ScalarDataType::F32 ? (double)c.data.f32_value : c.data.f64_value;
+        if (dtype == ScalarDataType::F32) { return ConstData::f32((float)value); }
+        if (dtype == ScalarDataType::F64) { return ConstData::f64(value); }
+        return std::nullopt;
+    }
+    case ScalarDataType::I1:
+        if (dtype == ScalarDataType::I1) { return c.data; }
+        return std::nullopt;
+    default:
+        if (dtype == ScalarDataType::F32) { return ConstData::f32((float)(double)c.data.as_signed()); }
+        if (dtype == ScalarDataType::F64) { return ConstData::f64((double)c.data.as_signed()); }
+        return c.data;
+    }
+}
+
+[[noreturn]] static void fail_constant_bind(const Constant &c, ScalarDataType dtype) {
+    simjit_exception(ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError,
+                     "constant of type %s cannot bind to operand of type %s", show_scalar_dtype(c.data.dtype),
+                     show_scalar_dtype(dtype));
+}
+
+Value constant_value(FunctionBuilder *builder, const Constant &c, ScalarDataType dtype) {
+    std::optional<ConstData> bound = try_bind(c, dtype);
+    if (!bound.has_value()) { fail_constant_bind(c, dtype); }
+    return builder->con_internal(*bound, dtype);
 }
 
 } // namespace simjit

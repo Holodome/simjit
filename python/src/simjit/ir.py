@@ -98,8 +98,8 @@ class GatherExpr(Expr):
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True, slots=True)
-class IndexExpr(Expr):
-    pass
+class NumeralExpr(Expr):
+    kind: str = "index"
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True, slots=True)

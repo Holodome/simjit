@@ -80,7 +80,7 @@
   const keyword = {
     scope: "keyword",
     match:
-      /\b(?:acc-arith-bin|acc_arith_bin|accload|accstore|aggresult|acc(?=\s|$)|arg(?=\s|$)|binary|bitcast|call|cmp|const|extend|fp-cast|function|gather|index|int-cast|load|node|null|predicate-not|reduce|select|store|truncate|unary|predicate-binary|mask-binary|const-div|mask-count|countif)\b/,
+      /\b(?:acc-arith-bin|acc_arith_bin|accload|accstore|aggresult|acc(?=\s|$)|arg(?=\s|$)|binary|bitcast|call|cmp|const|extend|fp-cast|function|gather|index|numeral|int-cast|load|node|null|predicate-not|reduce|select|store|truncate|unary|predicate-binary|mask-binary|const-div|mask-count|countif)\b/,
   };
   const section = {
     scope: "section",

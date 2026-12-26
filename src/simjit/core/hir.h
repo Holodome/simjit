@@ -31,6 +31,7 @@ struct I128DivData {
     Step *right_high{};
     Step *partner{};
     bool high_word = false;
+    bool safe = false;
 };
 
 enum class CheckedOpKind : uint8_t {
@@ -112,6 +113,12 @@ struct StoreData {
     Step *cond = nullptr;
 };
 
+struct StoreLIData {
+    Step *what{};
+    ArgumentIdx dst{};
+    bool all_rows{};
+};
+
 struct CmpData {
     CmpOp op{};
     Step *left{};
@@ -154,7 +161,9 @@ struct SelectData {
     Step *falsy{};
 };
 
-struct IndexData {};
+struct NumeralData {
+    NumeralKind kind = NumeralKind::Index;
+};
 
 struct ScatterData {
     Step *arg{};
@@ -236,7 +245,7 @@ enum class StepKind : uint8_t {
     PredicateNot,
     Select,
     FunnelShift,
-    Index,
+    Numeral,
     Permute,
     Fpclass,
 
@@ -252,6 +261,7 @@ enum class StepKind : uint8_t {
     Pack128,
     Scatter,
     StoreInterleave,
+    StoreLI,
 
     // Accumulator
     AccArithBinary,
@@ -295,7 +305,7 @@ private:
         PredicateBinaryData pb;
         AccArithBinaryData acc_ab;
         AccI128Data acc_i128;
-        IndexData index;
+        NumeralData numeral;
         AccPredicateBinData acc_pb;
         ScatterData scatter;
         PackData pack;
@@ -306,6 +316,7 @@ private:
         FpclassData fpclass;
         FunnelShiftData funnel;
         StoreInterleaveData store_interleave;
+        StoreLIData store_li;
     };
 };
 
@@ -329,7 +340,7 @@ private:
     X(predicate_not, PredicateNot, arg)                       \
     X(select, Select, select)                                 \
     X(funnel_shift, FunnelShift, funnel)                      \
-    X(index, Index, index)                                    \
+    X(numeral, Numeral, numeral)                              \
     X(scatter, Scatter, scatter)                              \
     X(pack, Pack, pack)                                       \
     X(pack128, Pack128, pack128)                              \
@@ -338,7 +349,8 @@ private:
     X(bitcast, BitCast, arg)                                  \
     X(fpclass, Fpclass, fpclass)                              \
     X(countif, Countif, acc_ab)                               \
-    X(store_interleave, StoreInterleave, store_interleave)
+    X(store_interleave, StoreInterleave, store_interleave)    \
+    X(store_li, StoreLI, store_li)
 
 #define ASSOC_STEP_DATA(_0, _kind, _field)           \
     template <> struct Step::Data<StepKind::_kind> { \
@@ -406,7 +418,7 @@ struct Accumulator {
     Step *agg_expr;
 };
 
-enum class SpecialOp : uint16_t {
+enum class SpecialOp : uint32_t {
     None = 0x0,
     I64Mul = 0x1,
     Gather = 0x2,
@@ -420,6 +432,7 @@ enum class SpecialOp : uint16_t {
     I8ConstantShift = 0x1000,
     SmallDeinterleave = 0x4000,
     FunnelShift = 0x8000,
+    BitReverse = 0x10000,
 };
 SIMJIT_DEFINE_ENUM_FLAGS(SpecialOp)
 
@@ -448,12 +461,14 @@ enum class ArgumentUsage : uint16_t {
 SIMJIT_DEFINE_ENUM_FLAGS(ArgumentUsage)
 
 struct Function {
-    Context *ctx = nullptr;
+    CompilationContext *ctx = nullptr;
     size_t step_id_count = 0;
     ArenaArray<ArgumentDecl> args{};
     ArenaArray<ArgumentUsage> argument_usage{};
     ArenaArray<Accumulator> accs{};
     ArenaArray<Step *> step_roots;
+    // Stores of loop-invariant values; lowered to epilogue Store1 without vectorization.
+    ArenaArray<Step *> li_roots;
     std::optional<ArgumentIdx> safety_check_arg{};
     SpecialOp special_ops = SpecialOp::None;
     VectorizationHint vectorization_hint = VectorizationHint::None;
@@ -465,15 +480,16 @@ struct Function {
 SpecialOp supported_vector_special_ops_for_arch(Arch arch) noexcept;
 void analyze_argument_usage(Function *func);
 const char *show_step_kind(StepKind kind) noexcept;
+const char *show_numeral_kind(NumeralKind kind) noexcept;
 std::string show_special_ops(SpecialOp ops);
 
-template <typename Fn> SIMJIT_NO_ASAN void step_recurse(Step *step, Fn process) {
+template <typename Fn> void step_recurse(Step *step, Fn process) {
     switch (step->kind) {
     case StepKind::Const:
     case StepKind::Load:
     case StepKind::LoadDeinterleave:
     case StepKind::LoadSplat:
-    case StepKind::Index:
+    case StepKind::Numeral:
         break;
 
         SIMJIT_MATCH (StepKind::Gather) {
@@ -602,6 +618,10 @@ template <typename Fn> SIMJIT_NO_ASAN void step_recurse(Step *step, Fn process) 
             if (data.cond) process(data.cond);
             break;
         }
+        SIMJIT_MATCH (StepKind::StoreLI) {
+            process(data.what);
+            break;
+        }
     }
 }
 
@@ -621,34 +641,32 @@ constexpr bool is_root_step(StepKind kind) {
     return false;
 }
 
-template <typename Fn> SIMJIT_NO_ASAN void traverse_steps_postorder_impl(Step *step, Fn &fn);
-template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state);
+template <typename Fn> void traverse_steps_postorder_impl(Step *step, Fn &fn);
+template <typename Fn> void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state);
 
 template <typename Fn> struct PostorderRecurse {
     Fn &fn;
 
-    SIMJIT_NO_ASAN void operator()(Step *s) { traverse_steps_postorder_impl(s, fn); }
+    void operator()(Step *s) { traverse_steps_postorder_impl(s, fn); }
 };
 
 template <typename Fn> struct UniquePostorderRecurse {
     Fn &fn;
     std::vector<uint8_t> &state;
 
-    SIMJIT_NO_ASAN void operator()(Step *s) { traverse_steps_postorder_unique_impl(s, fn, state); }
+    void operator()(Step *s) { traverse_steps_postorder_unique_impl(s, fn, state); }
 };
 
-template <typename Fn> SIMJIT_NO_ASAN void traverse_steps_postorder_impl(Step *step, Fn &fn) {
+template <typename Fn> void traverse_steps_postorder_impl(Step *step, Fn &fn) {
     step_recurse(step, PostorderRecurse<Fn>{fn});
     fn(step);
 }
 
-template <typename Fn> SIMJIT_NO_ASAN void traverse_steps_postorder(Step *step, Fn &&fn) {
+template <typename Fn> void traverse_steps_postorder(Step *step, Fn &&fn) {
     traverse_steps_postorder_impl(step, fn);
 }
 
-template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state) {
+template <typename Fn> void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state) {
     enum : uint8_t {
         White = 0,
         Gray = 1,
@@ -665,8 +683,7 @@ SIMJIT_NO_ASAN void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std
     fn(step);
 }
 
-template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique(Step *step, std::vector<uint8_t> &state, Fn &&fn) {
+template <typename Fn> void traverse_steps_postorder_unique(Step *step, std::vector<uint8_t> &state, Fn &&fn) {
     traverse_steps_postorder_unique_impl(step, fn, state);
 }
 

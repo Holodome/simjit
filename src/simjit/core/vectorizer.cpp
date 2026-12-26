@@ -73,7 +73,7 @@ static int coef_adjust(ScalarDataType from, ScalarDataType to) noexcept {
     return -(int)nonzero_log2(times);
 }
 
-template <typename F> static SIMJIT_NO_ASAN void unique_postorder_traverse(Node *node, F f, ArenaBitmap &visited) {
+template <typename F> static void unique_postorder_traverse(Node *node, F f, ArenaBitmap &visited) {
     if (visited.get(node->id)) return;
     visited.set(node->id);
     for (auto child : node->children_span()) {
@@ -497,7 +497,8 @@ struct AlgebraicVectorizer {
         return node;
     }
 
-    bool fail_graph_assignment(ErrorSubKind kind, std::string message, bool internal = false) noexcept {
+    bool fail_graph_assignment(ErrorSubKind kind, std::string message, bool internal = false) {
+        // FIXME: Why do we store error string in two places?
         assignment.error = message;
         graph_failure = VectorizationFailure{kind, std::move(message), internal};
         return false;
@@ -580,7 +581,7 @@ struct AlgebraicVectorizer {
         return false;
     }
 
-    void graph_seed_carrier_dtypes(nonstd::span<Node *const> nodes) {
+    void graph_seed_carrier_dtypes(std::span<Node *const> nodes) {
         for (Node *node : nodes) {
             if (is_synthetic_cast_node(node)) {
                 assign_carrier(node, node->synthetic_dtype);
@@ -596,7 +597,7 @@ struct AlgebraicVectorizer {
         }
     }
 
-    void graph_propagate_carrier_dtypes_once(nonstd::span<Node *> nodes) {
+    void graph_propagate_carrier_dtypes_once(std::span<Node *> nodes) {
         bool changed = true;
         auto accumulate = [&](bool x) { changed = changed || x; };
         while (changed) {
@@ -674,7 +675,7 @@ struct AlgebraicVectorizer {
         }
     }
 
-    void graph_propagate_carrier_dtypes(nonstd::span<Node *> nodes) {
+    void graph_propagate_carrier_dtypes(std::span<Node *> nodes) {
         bool defaulted_predicate_carrier = false;
         do {
             defaulted_predicate_carrier = false;
@@ -1069,7 +1070,7 @@ struct AlgebraicVectorizer {
         return vec_dtype_from_coef(node->step->dtype, assignment.coefs[node->id]).mask();
     }
 
-    std::vector<ComponentCoefRange> graph_component_coef_ranges(nonstd::span<Node *const> nodes) const {
+    std::vector<ComponentCoefRange> graph_component_coef_ranges(std::span<Node *const> nodes) const {
         int component_count = 0;
         for (const Node *node : nodes) {
             SIMJIT_ASSERT(assignment.component_ids[node->id] >= 0);
@@ -1452,7 +1453,7 @@ struct AlgebraicVectorizer {
         case StepKind::Store: node->dtype = node->children[0]->dtype; break;
         case StepKind::StoreInterleave: node->dtype = node->children[0]->dtype; break;
         case StepKind::Select: node->dtype = node->children[1]->dtype; break;
-        case StepKind::Index:
+        case StepKind::Numeral:
         case StepKind::Const:
         case StepKind::ArithBinary:
         case StepKind::I128Div:
@@ -1480,8 +1481,8 @@ struct AlgebraicVectorizer {
         }
         case StepKind::Countif: {
             auto data = step->step_data<StepKind::Countif>();
-            node->dtype = ScalarDataType::I64;
-            acc_dtypes[data.acc] = ScalarDataType::I64;
+            node->dtype = step->dtype;
+            acc_dtypes[data.acc] = step->dtype;
             break;
         }
         case StepKind::AccArithBinary: {
@@ -1496,6 +1497,7 @@ struct AlgebraicVectorizer {
             acc_dtypes[data.acc] = node->dtype;
             break;
         }
+        case StepKind::StoreLI: SIMJIT_UNREACHABLE();
         }
 
         node->coef = assignment.coefs[node->id];
@@ -1901,6 +1903,11 @@ nonstd::expected<Function *, ErrorInfo> try_hir_to_vect(const hir::Function *fun
         });
     }
     AlgebraicVectorizer algebraic = AlgebraicVectorizer{func};
+    if (func->step_roots.empty()) {
+        // Loop-invariant stores alone leave nothing to vectorize.
+        algebraic.loop_width = 1;
+        return make_vectorization_result(algebraic);
+    }
     if (algebraic.try_vectorize()) { return make_vectorization_result(algebraic); }
     ErrorKind kind = algebraic.graph_failure.internal ? ErrorKind::InternalInvariant : ErrorKind::VectorizationFailed;
     return nonstd::unexpected<ErrorInfo>(ErrorInfo{

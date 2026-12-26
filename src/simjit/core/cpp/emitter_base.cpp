@@ -368,7 +368,7 @@ void CppEmitterBase::init_use_counts() {
     peephole_const_use_counts.assign(func->step_id_count, 0);
     peephole_step_use_counts.assign(func->step_id_count, 0);
     peephole_named_use_counts.assign(func->step_id_count, 0);
-    auto visit_roots = [&](nonstd::span<Step *const> roots) {
+    auto visit_roots = [&](std::span<Step *const> roots) {
         traverse_steps_postorder_unique(func->step_id_count, roots, [&](Step *step) {
             step_recurse(step, [&](Step *child) { ++use_counts[child->id]; });
             record_backend_peephole_uses(step);
@@ -425,7 +425,9 @@ CppEmitterBase::StepNameKind CppEmitterBase::classify_step_name(const Step *step
     case StepKind::Pack:
     case StepKind::Pack128:
     case StepKind::AccStore:
-    case StepKind::AggResult: return StepNameKind::None;
+    case StepKind::Store1:
+    case StepKind::StoreBroadcast: return StepNameKind::None;
+    case StepKind::StoreCopy: return StepNameKind::None;
     default: return StepNameKind::Temp;
     }
 }
@@ -503,7 +505,7 @@ bool CppEmitterBase::prologue_root_is_delayed(const Step *root) const {
     if (idx >= main_loop_acc_uses.size()) { messed_up("accumulator %zu is out of range", idx); }
     return !main_loop_acc_uses.get(idx);
 }
-bool CppEmitterBase::has_delayed_prologue_steps(nonstd::span<Step *const> steps) const {
+bool CppEmitterBase::has_delayed_prologue_steps(std::span<Step *const> steps) const {
     for (Step *root : steps) {
         if (prologue_root_is_delayed(root)) { return true; }
     }
@@ -681,6 +683,7 @@ std::optional<std::string> CppEmitterBase::inline_scalar_leaf_expr(const Step *s
                           data.addr.arg, data.addr.offset, scalar_dtype_size(arg.dtype), data.lane * half_size);
         }
         SIMJIT_MATCH (StepKind::LoadSplat) {
+            // FIXME: Only int128 requires type cast. Other types can be written directly.
             return format("*(const %s *)((const char *)arg%zu + %zu)", cpp_dtype(step->dtype), data.addr.arg,
                           data.byte_offset);
         }
@@ -733,11 +736,11 @@ std::string CppEmitterBase::scalar_compare_expr(const CmpData &data, const char 
 
     return format("(%s %s %s)", left, cmp_op_to_cpp(data.op), right);
 }
-bool CppEmitterBase::can_inline_agg_result_arg(const Step *step) const {
+bool CppEmitterBase::can_inline_store1_arg(const Step *step) const {
     return step->dtype.is_scalar() && step->is(StepKind::ArithBinary) && use_counts[step->id] == 1;
 }
 bool CppEmitterBase::can_inline_store_value_arg(const Step *step) const {
-    return can_inline_agg_result_arg(step) ||
+    return can_inline_store1_arg(step) ||
            (step->dtype.is_scalar() && step->is(StepKind::Select) && use_counts[step->id] == 1);
 }
 bool CppEmitterBase::can_inline_store_arg(const Step *step) const {
@@ -747,7 +750,7 @@ bool CppEmitterBase::can_inline_store_arg(const Step *step) const {
     return arg.dtype == step->dtype.as_scalar() && can_inline_store_value_arg(data.what);
 }
 std::string CppEmitterBase::scalar_output_arg_expr(const Step *step, bool allow_select) {
-    if (can_inline_agg_result_arg(step)) {
+    if (can_inline_store1_arg(step)) {
         const auto &data = step->step_data<StepKind::ArithBinary>();
         return scalar_arith_binary_expr(step->dtype.as_scalar(), data, show_scalar_operand(data.left),
                                         show_scalar_operand(data.right));
@@ -760,10 +763,10 @@ std::string CppEmitterBase::scalar_output_arg_expr(const Step *step, bool allow_
     }
     return show_scalar_operand(step);
 }
-bool CppEmitterBase::suppress_inlined_agg_result_args(const Step *step, ArenaBitmap &suppressed) const {
-    if (!step->is(StepKind::AggResult)) { return false; }
-    auto &data = step->step_data<StepKind::AggResult>();
-    if (!can_inline_agg_result_arg(data.arg)) { return false; }
+bool CppEmitterBase::suppress_inlined_store1_args(const Step *step, ArenaBitmap &suppressed) const {
+    if (!step->is(StepKind::Store1)) { return false; }
+    auto &data = step->step_data<StepKind::Store1>();
+    if (!can_inline_store1_arg(data.arg)) { return false; }
     suppressed.set(data.arg->id);
     return true;
 }
@@ -773,8 +776,20 @@ bool CppEmitterBase::suppress_inlined_store_args(const Step *step, ArenaBitmap &
     suppressed.set(data.what->id);
     return true;
 }
-std::string CppEmitterBase::agg_result_arg_expr(const Step *step) {
+std::string CppEmitterBase::store1_arg_expr(const Step *step) {
     return scalar_output_arg_expr(step, false);
+}
+std::string CppEmitterBase::store_broadcast_bitmask(const Step *step) {
+    auto &data = step->step_data<StepKind::StoreBroadcast>();
+    return format("{\n"
+                  "    uint8_t store_broadcast_fill = uint8_t(0u - static_cast<uint8_t>(%s));\n"
+                  "    __builtin_memset((void *)arg%zu, store_broadcast_fill, nelems / 8);\n"
+                  "    uint8_t store_broadcast_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
+                  "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(store_broadcast_fill | "
+                  "~store_broadcast_mask)) |\n"
+                  "                                 uint8_t(store_broadcast_fill & store_broadcast_mask));\n"
+                  "}\n",
+                  show_scalar_operand(data.what), data.dst, data.dst, data.dst);
 }
 std::string CppEmitterBase::store_arg_expr(const Step *step) {
     if (!can_inline_store_arg(step)) { return show_scalar_operand(step->step_data<StepKind::Store>().what); }
@@ -784,6 +799,7 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
     ScalarDataType sdtype = step->dtype.as_scalar();
     switch (step->kind) {
         SIMJIT_MATCH (StepKind::ScalarIndex) { return cpp_var_decl(step) + "i"; }
+        SIMJIT_MATCH (StepKind::RowCount) { return cpp_var_decl(step) + "nelems"; }
         SIMJIT_MATCH (StepKind::Const) { return cpp_var_decl(step) + const_data_to_cpp(data, step->dtype.as_scalar()); }
         SIMJIT_MATCH (StepKind::Load) {
             const ArgumentDecl &arg = func->args[data.addr.arg];
@@ -797,7 +813,7 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
             size_t size = scalar_dtype_size(step->dtype.as_scalar());
             std::string offset_str =
                 data.addr.offset != 0 ? format(" + %zu * %zu", data.addr.offset / (size * 8), size) : "";
-            return format("%s %s; memcpy(&%s, (char *)arg%zu + i * %zu%s, %zu)", cpp_dtype(step->dtype),
+            return format("%s %s; __builtin_memcpy(&%s, (char *)arg%zu + i * %zu%s, %zu)", cpp_dtype(step->dtype),
                           show_scalar_operand(step), show_scalar_operand(step), data.addr.arg, size, offset_str.c_str(),
                           size);
         }
@@ -814,6 +830,7 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                 return cpp_var_decl(step) +
                        format("*(const uint8_t *)((const char *)arg%zu + %zu) & 1", data.addr.arg, data.byte_offset);
             }
+            // FIXME: Only int128 requires type cast. Other types can be written directly.
             return cpp_var_decl(step) + format("*(const %s *)((const char *)arg%zu + %zu)", cpp_dtype(step->dtype),
                                                data.addr.arg, data.byte_offset);
         }
@@ -839,8 +856,8 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
             }
             size_t size = scalar_dtype_size(step->dtype.as_scalar());
             std::string offset_str = data.addr.offset != 0 ? format(" + %zu", data.addr.offset) : "";
-            return format("memcpy((char *)arg%zu + i * %zu%s, &%s, %zu)", data.addr.arg, size, offset_str.c_str(),
-                          show_scalar_operand(data.what), size);
+            return format("__builtin_memcpy((char *)arg%zu + i * %zu%s, &%s, %zu)", data.addr.arg, size,
+                          offset_str.c_str(), show_scalar_operand(data.what), size);
         }
         SIMJIT_MATCH (StepKind::StoreInterleave) {
             const ArgumentDecl &arg = func->args[data.dst.arg];
@@ -1060,12 +1077,35 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
             return cpp_var_decl(step) +
                    scalar_compare_expr(data, show_scalar_operand(data.left), show_scalar_operand(data.right));
         }
-        SIMJIT_MATCH (StepKind::AggResult) {
-            std::string arg = agg_result_arg_expr(data.arg);
+        SIMJIT_MATCH (StepKind::Store1) {
+            std::string arg = store1_arg_expr(data.arg);
+            // FIXME: Only int128 requires type cast. Other types can be written directly.
             return format("*(%s *)((char *)arg%zu + %zu) = %s", cpp_dtype(step->dtype), data.dst, data.byte_offset,
                           arg.c_str());
         }
+        SIMJIT_MATCH (StepKind::StoreBroadcast) {
+            if (step->dtype == ScalarDataType::I1) { return store_broadcast_bitmask(step); }
+            return format("for (size_t j = 0; j < nelems; ++j) {\n"
+                          "    arg%zu[j] = %s;\n"
+                          "}\n",
+                          data.dst, show_scalar_operand(data.what));
+        }
 
+        SIMJIT_MATCH (StepKind::StoreCopy) {
+            bool bitmask = step->dtype == ScalarDataType::I1;
+            if (bitmask) {
+                return format(
+                    "__builtin_memcpy(arg%zu, arg%zu, nelems / 8);\n"
+                    "{\n"
+                    "    uint8_t store_copy_mask = uint8_t((1u << (nelems %% 8)) - 1u);\n"
+                    "    arg%zu[nelems / 8] = uint8_t((arg%zu[nelems / 8] & uint8_t(~store_copy_mask)) |\n"
+                    "                                 (((const uint8_t *)arg%zu)[nelems / 8] & store_copy_mask));\n"
+                    "}\n",
+                    data.dst, data.src, data.dst, data.dst, data.src);
+            }
+            return format("__builtin_memcpy(arg%zu, arg%zu, nelems * %zu)", data.dst, data.src,
+                          scalar_dtype_size(step->dtype.as_scalar()));
+        }
         SIMJIT_MATCH (StepKind::PredicateNot) { return cpp_var_decl(step) + format("!%s", show_scalar_operand(data)); }
         SIMJIT_MATCH (StepKind::Select) {
             if (auto expr = scalar_select_bool_expr(data)) { return cpp_var_decl(step) + *expr; }
@@ -1177,20 +1217,20 @@ std::string CppEmitterBase::step_to_cpp(const Step *step, const MaskPushdownInfo
     return backend_step_to_cpp(step, nullptr);
 }
 
-std::string CppEmitterBase::compile_steps(nonstd::span<Step *const> step_roots, size_t indent_level, EmitPhase phase,
+std::string CppEmitterBase::compile_steps(std::span<Step *const> step_roots, size_t indent_level, EmitPhase phase,
                                           PrologueRootFilter prologue_filter) {
     std::string body{};
     const char *indent = indent_str(indent_level);
     std::vector<Step *> ordered{};
     std::vector<Step *> filtered_roots{};
-    nonstd::span<Step *const> roots = step_roots;
+    std::span<Step *const> roots = step_roots;
     if (phase == EmitPhase::Prologue && prologue_filter != PrologueRootFilter::All) {
         for (Step *root : step_roots) {
             bool delayed = prologue_root_is_delayed(root);
             if ((prologue_filter == PrologueRootFilter::Delayed) == delayed) { filtered_roots.push_back(root); }
         }
-        roots = filtered_roots.empty() ? nonstd::span<Step *const>(nullptr, 0)
-                                       : nonstd::span<Step *const>(filtered_roots.data(), filtered_roots.size());
+        roots = filtered_roots.empty() ? std::span<Step *const>()
+                                       : std::span<Step *const>(filtered_roots.data(), filtered_roots.size());
     }
     traverse_steps_postorder_unique(func->step_id_count, roots, [&](Step *x) {
         if (!seen[x->id].empty()) { return; }
@@ -1235,7 +1275,7 @@ std::string CppEmitterBase::compile_steps(nonstd::span<Step *const> step_roots, 
         (void)suppress_inlined_acc_store_args(step, suppressed);
     }
     for (Step *step : ordered) {
-        (void)suppress_inlined_agg_result_args(step, suppressed);
+        (void)suppress_inlined_store1_args(step, suppressed);
         (void)suppress_inlined_store_args(step, suppressed);
     }
 

@@ -515,12 +515,19 @@ struct NativeBuilderImpl {
             case ConstPayloadKind::SignedInt: return payload.signed_int;
             case ConstPayloadKind::UnsignedInt:
                 if (payload.unsigned_int > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-                    throw_native_value_error("integer constant does not fit signed target");
+                    throw_native_value_error(simjit::format("integer constant does not fit signed target: %llu",
+                                                            static_cast<unsigned long long>(payload.unsigned_int)));
                 }
                 return static_cast<int64_t>(payload.unsigned_int);
             case ConstPayloadKind::Bool:
+                throw_native_type_error(
+                    simjit::format("integer constant expected, got bool %s", payload.bool_value ? "true" : "false"));
             case ConstPayloadKind::Float:
-            case ConstPayloadKind::None: throw_native_type_error("integer constant expected");
+                throw_native_type_error(simjit::format("integer constant expected, got float %g",
+                                                       static_cast<double>(payload.float_value)));
+            case ConstPayloadKind::None:
+                throw_native_type_error(
+                    simjit::format("integer constant expected, got %s", show_const_payload_kind(payload.kind)));
             }
             SIMJIT_UNREACHABLE();
         };
@@ -528,11 +535,20 @@ struct NativeBuilderImpl {
             switch (payload.kind) {
             case ConstPayloadKind::UnsignedInt: return payload.unsigned_int;
             case ConstPayloadKind::SignedInt:
-                if (payload.signed_int < 0) { throw_native_value_error("negative integer constant for unsigned type"); }
+                if (payload.signed_int < 0) {
+                    throw_native_value_error(simjit::format("negative integer constant for unsigned type: %lld",
+                                                            static_cast<long long>(payload.signed_int)));
+                }
                 return static_cast<uint64_t>(payload.signed_int);
             case ConstPayloadKind::Bool:
+                throw_native_type_error(
+                    simjit::format("integer constant expected, got bool %s", payload.bool_value ? "true" : "false"));
             case ConstPayloadKind::Float:
-            case ConstPayloadKind::None: throw_native_type_error("integer constant expected");
+                throw_native_type_error(simjit::format("integer constant expected, got float %g",
+                                                       static_cast<double>(payload.float_value)));
+            case ConstPayloadKind::None:
+                throw_native_type_error(
+                    simjit::format("integer constant expected, got %s", show_const_payload_kind(payload.kind)));
             }
             SIMJIT_UNREACHABLE();
         };
@@ -542,7 +558,11 @@ struct NativeBuilderImpl {
             case ConstPayloadKind::SignedInt: return static_cast<double>(payload.signed_int);
             case ConstPayloadKind::UnsignedInt: return static_cast<double>(payload.unsigned_int);
             case ConstPayloadKind::Bool:
-            case ConstPayloadKind::None: throw_native_type_error("float constant expected");
+                throw_native_type_error(
+                    simjit::format("float constant expected, got bool %s", payload.bool_value ? "true" : "false"));
+            case ConstPayloadKind::None:
+                throw_native_type_error(
+                    simjit::format("float constant expected, got %s", show_const_payload_kind(payload.kind)));
             }
             SIMJIT_UNREACHABLE();
         };
@@ -674,7 +694,9 @@ struct NativeBuilderImpl {
         SIMJIT_UNREACHABLE();
     }
 
-    sj::Value index_expr(NodeId, const LogicalType &ty) { return builder.index(ty.dtype); }
+    sj::Value numeral_expr(NodeId id, const LogicalType &ty) {
+        return builder.numeral(native_node(id).step_data<DslNodeKind::Numeral>().kind, ty.dtype);
+    }
 
     LoweredValue arith_binary_expr(NodeId id) {
         const DslNode &node = native_node(id);
@@ -1262,7 +1284,7 @@ struct NativeBuilderImpl {
         case DslNodeKind::Load: return load_expr(id, ty);
         case DslNodeKind::LoadSplat: return load_splat_expr(id);
         case DslNodeKind::Gather: return gather_expr(id, ty);
-        case DslNodeKind::Index: return index_expr(id, ty);
+        case DslNodeKind::Numeral: return numeral_expr(id, ty);
         case DslNodeKind::ArithBinary: return arith_binary_expr(id);
         case DslNodeKind::PredicateBinary: return predicate_binary_expr(id);
         case DslNodeKind::ArithUnary: return arith_unary_expr(id);

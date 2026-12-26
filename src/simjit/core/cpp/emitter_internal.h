@@ -113,7 +113,7 @@ protected:
     void mark_main_loop_acc_use(AccId acc);
     void record_main_loop_acc_uses();
     bool prologue_root_is_delayed(const Step *root) const;
-    bool has_delayed_prologue_steps(nonstd::span<Step *const> steps) const;
+    bool has_delayed_prologue_steps(std::span<Step *const> steps) const;
     void init_inline_scalar_exprs();
 
     std::string show_inline_operand(const Step *step, const Step *acc_load, AccId acc);
@@ -134,18 +134,19 @@ protected:
     std::optional<std::string> common_compact_acc_store_to_cpp(const Step *step);
     std::optional<std::string> compact_acc_store_to_cpp(const Step *step);
 
-    bool can_inline_agg_result_arg(const Step *step) const;
+    bool can_inline_store1_arg(const Step *step) const;
     bool can_inline_store_value_arg(const Step *step) const;
     bool can_inline_store_arg(const Step *step) const;
     std::string scalar_output_arg_expr(const Step *step, bool allow_select);
-    bool suppress_inlined_agg_result_args(const Step *step, ArenaBitmap &suppressed) const;
+    bool suppress_inlined_store1_args(const Step *step, ArenaBitmap &suppressed) const;
     bool suppress_inlined_store_args(const Step *step, ArenaBitmap &suppressed) const;
-    std::string agg_result_arg_expr(const Step *step);
+    std::string store1_arg_expr(const Step *step);
     std::string store_arg_expr(const Step *step);
+    std::string store_broadcast_bitmask(const Step *step);
 
     std::string scalar_step_to_cpp(const Step *step);
     std::string step_to_cpp(const Step *step, const MaskPushdownInfo *mask_pushdown = nullptr);
-    std::string compile_steps(nonstd::span<Step *const> step_roots, size_t indent_level, EmitPhase phase,
+    std::string compile_steps(std::span<Step *const> step_roots, size_t indent_level, EmitPhase phase,
                               PrologueRootFilter prologue_filter = PrologueRootFilter::All);
 };
 

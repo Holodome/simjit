@@ -23,7 +23,7 @@
 #endif
 
 simjit::MemoryArena arena{};
-simjit::Context opts{arena, "expr", simjit::CodeTransformations::All, simjit::Arch::Native};
+simjit::CompilationContext opts{arena, "expr", simjit::CodeTransformations::Default, simjit::Arch::Native};
 
 struct CliOptions {
     std::string input{};
@@ -138,9 +138,9 @@ static std::string escape_json(std::string_view src) {
     return result;
 }
 
-static const std::string base64_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                                        "abcdefghijklmnopqrstuvwxyz"
-                                        "0123456789+/";
+static const char *base64_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                  "abcdefghijklmnopqrstuvwxyz"
+                                  "0123456789+/";
 
 static std::string base64_encode(const uint8_t *buf, size_t buf_len) {
     std::string ret;
@@ -224,9 +224,36 @@ static std::string schema_json(const simjit::hir::Function *func) {
     return result;
 }
 
-static std::string make_code_obj(std::string_view name, std::string_view code) {
-    return std::string("{\"name\":\"") + std::string(name) + "\",\"code\":\"" + std::string(code) + "\"}";
+static std::string make_code_obj(std::string_view name, std::string_view code, std::string_view symbols = {}) {
+    std::string result = "{\"name\":\"";
+    result += name;
+    result += "\",\"code\":\"";
+    result += code;
+    result += '\"';
+    if (!symbols.empty()) {
+        result += ",\"symbols\":";
+        result += symbols;
+    }
+    result += '}';
+    return result;
 }
+
+#if SIMJIT_ASMJIT_BACKEND
+static std::string make_symbols_json(const std::vector<simjit::RuntimeSymbolEntry> &symbols) {
+    if (symbols.empty()) { return {}; }
+    std::string result = "[";
+    for (size_t i = 0; i < symbols.size(); ++i) {
+        if (i != 0) { result += ","; }
+        result += "{\"symbol\":\"";
+        result += simjit::runtime_symbol_name(symbols[i].symbol);
+        result += "\",\"offset\":";
+        result += std::to_string(symbols[i].offset);
+        result += '}';
+    }
+    result += ']';
+    return result;
+}
+#endif
 
 static bool wants_any_backend_output() {
     return cli_opts.output_cpp || cli_opts.output_llvm || cli_opts.output_asmjit;
@@ -273,7 +300,8 @@ static void append_codes_json(const simjit::mir::Function *mir, std::vector<std:
         simjit::AsmjitCompileOptions ajopts{true, true};
         simjit::AsmjitCompileResult result{};
         simjit::compile_asmjit(mir, ajopts, result);
-        codes.push_back(make_code_obj(std::string("asmjit") + suffix, make_base64(result.machine_code)));
+        codes.push_back(make_code_obj(std::string("asmjit") + suffix, make_base64(result.machine_code),
+                                      make_symbols_json(result.runtime_symbols)));
         codes.push_back(make_code_obj(std::string("asmjit_asm") + suffix, escape_json(result.asm_code)));
 #endif
     }

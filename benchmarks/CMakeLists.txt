@@ -1,3 +1,5 @@
+add_subdirectory(other)
+
 find_package(Arrow REQUIRED)
 find_package(ArrowCompute REQUIRED)
 find_package(benchmark REQUIRED)

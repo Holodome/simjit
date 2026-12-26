@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "simjit/compiler.h"
 #include "simjit/simjit.h"
 
 namespace simjit::local_runner {
@@ -55,6 +56,7 @@ struct Implementation {
     std::string symbol;
     bool comparison_unstable = false;
     unsigned optimization_level = 1;
+    std::vector<RuntimeSymbolEntry> runtime_symbols{};
     FunctionHandle function{};
 };
 
@@ -116,6 +118,7 @@ struct RunnerOptions {
     std::set<std::string> code_names;
     bool verbose_item = false;
     bool bench = false;
+    bool low_rows = false;
     BenchmarkO3 benchmark_o3 = BenchmarkO3::Scalar;
     bool timings = false;
     size_t workers = 0;

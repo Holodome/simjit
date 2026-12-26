@@ -11,7 +11,7 @@ Generated machine code must execute only on its matching native architecture.
 
 Both runners need:
 
-- Bash, Git, CMake 3.25+, Ninja, Make, rsync, and a C++17/C++20 compiler.
+- Bash, Git, CMake 3.25+, Ninja, Make, rsync, and a C++20 compiler.
 - Clang, LLVM development files and `llvm-config`. Simjit and Gandiva must load
   the same LLVM build; two ABI-compatible-looking LLVM installations in one
   process can still conflict through LLVM's C++ symbols.

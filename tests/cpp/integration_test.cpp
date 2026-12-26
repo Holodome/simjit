@@ -11,6 +11,10 @@
 #include "simjit/core/llvm/emitter.h"
 #include "simjit/jit.h"
 #endif
+#if SIMJIT_ASMJIT_BACKEND
+#include "simjit/asmjit.h"
+#include "simjit/jit.h"
+#endif
 #include "simjit/simjit.h"
 
 #include <algorithm>
@@ -37,10 +41,24 @@ static hir::Step *single_stored_step(hir::Function *fn) {
     return root->step_data<hir::StepKind::Store>().what;
 }
 
+template <typename Fn>
+static void expect_simjit_error(Fn fn, ErrorModule module, ErrorKind kind, ErrorSubKind subkind) {
+    try {
+        fn();
+    } catch (const SimjitException &e) {
+        ErrorInfo info = e.info();
+        SIMJIT_ASSERT(info.module == module);
+        SIMJIT_ASSERT(info.kind == kind);
+        SIMJIT_ASSERT(info.subkind == subkind);
+        return;
+    }
+    SIMJIT_ASSERT(!"expected SimjitException");
+}
+
 static void add_argument_usage_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "argument_usage", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "argument_usage", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument index_input = builder.arg(I32);
         Argument table = builder.arg(I32);
@@ -57,7 +75,7 @@ static void add_argument_usage_tests(std::vector<IntegrationTest> &tests) {
 #if SIMJIT_ENABLE_SERIALIZATION
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder builder{ctx};
         bool rejected = false;
         try {
@@ -71,7 +89,7 @@ static void add_argument_usage_tests(std::vector<IntegrationTest> &tests) {
 static void add_pack_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "expr", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
         FunctionBuilder b{ctx};
         Argument x = b.arg(I32);
         Value idx = b.input_arg(I32);
@@ -92,7 +110,7 @@ static void add_checked_op_shape_tests(std::vector<IntegrationTest> &tests) {
     for (int32_t multiplier : {3, 4}) {
         tests.emplace_back([multiplier] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Value x = builder.input_arg(I32);
@@ -113,7 +131,7 @@ static void add_checked_op_shape_tests(std::vector<IntegrationTest> &tests) {
                              ArithBinaryOp::ShiftLeftLogical, ArithBinaryOp::Div}) {
         tests.emplace_back([op] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Value left = builder.input_arg(I32);
@@ -144,7 +162,7 @@ static void add_checked_op_shape_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "expr", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         builder.arg_safety_check();
         Value checked = builder.trunc_checked(builder.input_arg(I64), I8);
@@ -162,7 +180,7 @@ static void add_checked_op_shape_tests(std::vector<IntegrationTest> &tests) {
     for (bool is_signed : {false, true}) {
         tests.emplace_back([is_signed] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Value left = builder.input_arg(I32);
@@ -199,6 +217,51 @@ template <typename Predicate> static bool mir_has_step(mir::Function *fn, Predic
 static bool mir_has_arith_op(mir::Function *fn, ArithBinaryOp op) {
     return mir_has_step(fn, [op](mir::Step *step) {
         return step->is(mir::StepKind::ArithBinary) && step->step_data<mir::StepKind::ArithBinary>().op == op;
+    });
+}
+
+static void add_fast_mul_overflow_tests(std::vector<IntegrationTest> &tests) {
+    auto has_lzcnt = [](mir::Function *fn) {
+        return mir_has_step(fn, [](mir::Step *step) {
+            return step->is(mir::StepKind::ArithUnary) &&
+                   step->step_data<mir::StepKind::ArithUnary>().op == ArithUnaryOp::Lzcnt;
+        });
+    };
+
+    for (auto dtype : {I32, I64}) {
+        tests.emplace_back([dtype, has_lzcnt] {
+            MemoryArena arena;
+            CompilationContext precise_ctx{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+            FunctionBuilder precise_builder{precise_ctx};
+            precise_builder.arg_safety_check();
+            Value x = precise_builder.input_arg(dtype);
+            Value y = precise_builder.input_arg(dtype);
+            precise_builder.store(precise_builder.mul_checked(x, y), precise_builder.arg(dtype));
+            mir::Function *precise = lower_vectorized(precise_builder.build());
+            SIMJIT_ASSERT(!has_lzcnt(precise));
+
+            CompilationContext fast_ctx{
+                arena, "expr", CodeTransformations::Default | CodeTransformations::FastMulOverflow, Arch::Amd64_AVX512};
+            FunctionBuilder fast_builder{fast_ctx};
+            fast_builder.arg_safety_check();
+            Value fx = fast_builder.input_arg(dtype);
+            Value fy = fast_builder.input_arg(dtype);
+            fast_builder.store(fast_builder.mul_checked(fx, fy), fast_builder.arg(dtype));
+            mir::Function *fast = lower_vectorized(fast_builder.build());
+            SIMJIT_ASSERT(has_lzcnt(fast));
+        });
+    }
+
+    tests.emplace_back([] {
+        MemoryArena arena;
+        CompilationContext precise_ctx{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+        FunctionBuilder builder{precise_ctx};
+        builder.arg_safety_check();
+        Value x = builder.input_arg(I32);
+        Value y = builder.input_arg(I32);
+        builder.store(builder.mul_checked(x, y), builder.arg(I32));
+        mir::Function *precise = lower_vectorized(builder.build());
+        SIMJIT_ASSERT(mir_has_step(precise, [](mir::Step *step) { return step->is(mir::StepKind::VecNarrowCombine); }));
     });
 }
 
@@ -248,7 +311,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         for (ArithBinaryOp op : {ArithBinaryOp::Add, ArithBinaryOp::Sub, ArithBinaryOp::Mul}) {
             tests.emplace_back([policy, op] {
                 MemoryArena arena;
-                Context ctx{arena, "checked_mask", CodeTransformations::All, Arch::Native};
+                CompilationContext ctx{arena, "checked_mask", CodeTransformations::Default, Arch::Native};
                 FunctionBuilder builder{ctx};
                 builder.arg_safety_check();
                 Argument left_arg = builder.arg(I32);
@@ -292,17 +355,16 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
                 check(overflow_left, overflow_right, true, true, wrapped);
                 if (op == ArithBinaryOp::Mul) {
                     check(123, 456, true, false, 56088);
-                    // The vector check uses operand bit widths as a conservative filter. 32768 * 32768 fits in i32,
-                    // but has the same widths as some overflowing products. Exact scalar lowering reports no overflow;
-                    // the vector filter conservatively reports one.
-                    check(32768, 32768, true, policy == jit::CompilePolicy::Vectorized, 1073741824);
+                    // 32768 * 32768 fits in i32 and shares operand bit widths with some overflowing products. The
+                    // precise widening check reports no overflow, matching scalar lowering.
+                    check(32768, 32768, true, false, 1073741824);
                 }
             });
         }
 
         tests.emplace_back([policy] {
             MemoryArena arena;
-            Context ctx{arena, "checked_trunc", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "checked_trunc", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Argument input_arg = builder.arg(I64);
@@ -341,7 +403,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([policy] {
             MemoryArena arena;
-            Context ctx{arena, "checked_rotate", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "checked_rotate", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Argument value_arg = builder.arg(I32);
@@ -377,7 +439,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([policy] {
             MemoryArena arena;
-            Context ctx{arena, "checked_const_div", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "checked_const_div", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             builder.arg_safety_check();
             Argument input_arg = builder.arg(I32);
@@ -412,7 +474,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "checked_runtime_div", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "checked_runtime_div", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         builder.arg_safety_check();
         Argument left_arg = builder.arg(I32);
@@ -452,7 +514,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
     for (LLVMOptLevel level : {LLVMOptLevel::O1, LLVMOptLevel::O3}) {
         tests.emplace_back([level] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             hir::Function *hir = build_llvm_add(builder);
             llvm_backend::LLVMSession session{Arch::Native, level};
@@ -462,7 +524,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([level] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             hir::Function *hir = build_llvm_add(builder);
             llvm_backend::LLVMSession session{Arch::Native, level};
@@ -471,7 +533,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([level] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             mir::Function *mir = lower_scalar(build_llvm_add(builder));
             llvm_backend::LLVMSession session{Arch::Native, level};
@@ -480,7 +542,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
         tests.emplace_back([level] {
             MemoryArena arena;
-            Context ctx{arena, "expr", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             std::string ir = emit_llvm_ir(lower_scalar(build_llvm_add(builder)));
             llvm_backend::LLVMSession session{Arch::Native, level};
@@ -490,7 +552,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "expr", CodeTransformations::All & ~CodeTransformations::AccSplit, Arch::Native};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default & ~CodeTransformations::AccSplit,
+                               Arch::Native};
         FunctionBuilder builder{ctx};
         Argument f64_input = builder.arg(F64);
         Argument f64_output = builder.arg(F64);
@@ -523,7 +586,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_aggregate_shape", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "i128_aggregate_shape", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument dst = builder.arg(I128);
         builder.sum_if(builder.input_arg(I64), builder.input_predicate_arg(), dst);
@@ -540,8 +603,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         SIMJIT_ASSERT(mir->accs.group_offsets[1] == 2);
         size_t i128_result_words = 0;
         for (mir::Step *step : mir->epilogue_roots) {
-            if (!step->is(mir::StepKind::AggResult)) continue;
-            const auto &result = step->step_data<mir::StepKind::AggResult>();
+            if (!step->is(mir::StepKind::Store1)) continue;
+            const auto &result = step->step_data<mir::StepKind::Store1>();
             if (result.dst != dst.idx_ || step->dtype != ScalarDataType::I64) continue;
             SIMJIT_ASSERT(result.byte_offset == i128_result_words * 8);
             ++i128_result_words;
@@ -554,7 +617,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_aggregate_pair_lowering", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "i128_aggregate_pair_lowering", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Value value = builder.input_arg(I128);
         builder.min_agg(value, builder.arg(I128));
@@ -579,7 +642,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_to_float_fma_shape", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "i128_to_float_fma_shape", CodeTransformations::Default, Arch::Native};
         auto has_positive_fma = [](mir::Function *mir) {
             return mir_has_step(mir, [](mir::Step *step) {
                 return step->is(mir::StepKind::FMA) && step->step_data<mir::StepKind::FMA>().kind == mir::FmaKind::FMA;
@@ -663,7 +726,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         for (Op op : {Op::ShiftLeft, Op::ShiftRightLogical, Op::ShiftRightArith, Op::RotateLeft, Op::RotateRight,
                       Op::Multiply}) {
             MemoryArena arena;
-            Context ctx{arena, "i128_rewrite_execution", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "i128_rewrite_execution", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             Argument value_arg = builder.arg(I128);
             Argument count_arg = builder.arg(I128);
@@ -692,7 +755,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_splat_rewrite", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "i128_splat_rewrite", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument src = builder.arg(I128);
         builder.store(builder.load_splat(src, 16), builder.arg(I128));
@@ -724,7 +787,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 #if SIMJIT_ENABLE_SERIALIZATION
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "checked_i128_pair_shape", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "checked_i128_pair_shape", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         builder.arg_safety_check();
         builder.store(builder.add_checked(builder.input_arg(I128), builder.input_arg(I128)), builder.arg(I128));
@@ -750,7 +813,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         SIMJIT_ASSERT(checked_count == 2);
         std::string serialized = serialize(function);
         MemoryArena roundtrip_arena;
-        Context roundtrip_ctx{roundtrip_arena, "checked_i128_pair_shape", CodeTransformations::All, Arch::Native};
+        CompilationContext roundtrip_ctx{roundtrip_arena, "checked_i128_pair_shape", CodeTransformations::Default,
+                                         Arch::Native};
         FunctionBuilder roundtrip{roundtrip_ctx};
         deserialize(serialized, roundtrip);
         (void)roundtrip.build();
@@ -758,7 +822,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena source_arena;
-        Context source_ctx{source_arena, "checked_i128_div_serialize", CodeTransformations::All, Arch::Native};
+        CompilationContext source_ctx{source_arena, "checked_i128_div_serialize", CodeTransformations::Default,
+                                      Arch::Native};
         FunctionBuilder source{source_ctx};
         source.arg_safety_check();
         Argument numerator = source.arg(I128);
@@ -767,7 +832,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         std::string serialized = serialize(source.build());
 
         MemoryArena roundtrip_arena;
-        Context roundtrip_ctx{roundtrip_arena, "checked_i128_div_serialize", CodeTransformations::All, Arch::Native};
+        CompilationContext roundtrip_ctx{roundtrip_arena, "checked_i128_div_serialize", CodeTransformations::Default,
+                                         Arch::Native};
         FunctionBuilder roundtrip{roundtrip_ctx};
         deserialize(serialized, roundtrip);
         hir::Function *function = roundtrip.build();
@@ -800,7 +866,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         double unsigned_f64[count]{};
 
         MemoryArena arena;
-        Context ctx{arena, "i128_float_to_float", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "i128_float_to_float", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument value_arg = builder.arg(I128);
         Argument signed_f32_arg = builder.arg(F32);
@@ -854,7 +920,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         U128 unsigned_f64[count]{};
 
         MemoryArena arena;
-        Context ctx{arena, "float_to_i128", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "float_to_i128", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument signed_f32_input = builder.arg(F32);
         Argument unsigned_f32_input = builder.arg(F32);
@@ -905,7 +971,7 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena, "i128_shift_scalar_lowering", CodeTransformations::All, Arch::Native};
+        CompilationContext ctx{arena, "i128_shift_scalar_lowering", CodeTransformations::Default, Arch::Native};
         FunctionBuilder builder{ctx};
         Argument value_arg = builder.arg(I128);
         Argument dst_arg = builder.arg(I128);
@@ -924,7 +990,8 @@ static void add_llvm_session_execution_tests(std::vector<IntegrationTest> &tests
         SIMJIT_ASSERT(saw_fixed_funnel && fixed_counts_are_valid);
 
         MemoryArena variable_arena;
-        Context variable_ctx{variable_arena, "i128_shift_scalar_lowering", CodeTransformations::All, Arch::Native};
+        CompilationContext variable_ctx{variable_arena, "i128_shift_scalar_lowering", CodeTransformations::Default,
+                                        Arch::Native};
         FunctionBuilder variable_builder{variable_ctx};
         Argument variable_value = variable_builder.arg(I128);
         Argument variable_count = variable_builder.arg(I128);
@@ -977,7 +1044,7 @@ static bool is_const_zero(hir::Step *step) {
 static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -991,7 +1058,7 @@ static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1005,7 +1072,7 @@ static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Predicate x = local.load_predicate(local.arg(I1));
@@ -1019,7 +1086,7 @@ static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1035,7 +1102,7 @@ static void add_commutative_cse_tests(std::vector<IntegrationTest> &tests) {
 static void add_i128_hir_peephole_shape_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.input_arg(I128);
@@ -1066,7 +1133,7 @@ static void add_i128_hir_peephole_shape_tests(std::vector<IntegrationTest> &test
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.input_arg(I128);
@@ -1087,7 +1154,7 @@ static void add_i128_hir_peephole_shape_tests(std::vector<IntegrationTest> &test
     for (bool is_signed : {false, true}) {
         tests.emplace_back([is_signed] {
             MemoryArena arena;
-            Context ctx{arena};
+            CompilationContext ctx{arena};
             FunctionBuilder local{ctx};
 
             Value x = local.input_arg(I64);
@@ -1101,7 +1168,7 @@ static void add_i128_hir_peephole_shape_tests(std::vector<IntegrationTest> &test
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value product = local.mul(local.input_arg(I128), local.con(13, I128));
@@ -1117,7 +1184,7 @@ static void add_const_div_quotient_cache_tests(std::vector<IntegrationTest> &tes
     for (bool vectorized : {false, true}) {
         tests.emplace_back([vectorized] {
             MemoryArena arena;
-            Context ctx{arena, "const_div_quotient_cache", CodeTransformations::All, Arch::Native};
+            CompilationContext ctx{arena, "const_div_quotient_cache", CodeTransformations::Default, Arch::Native};
             FunctionBuilder builder{ctx};
             Value x = builder.load(builder.arg(I32));
             Value y = builder.load(builder.arg(I32));
@@ -1170,7 +1237,7 @@ static void add_const_div_quotient_cache_tests(std::vector<IntegrationTest> &tes
 static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Predicate cond = local.load_predicate(local.arg(I1));
@@ -1188,7 +1255,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value truthy = local.load(local.arg(I32));
@@ -1202,8 +1269,8 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
-        ctx.transformations = CodeTransformations::All & ~CodeTransformations::ConstantConditionPeephole;
+        CompilationContext ctx{arena};
+        ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ConstantConditionPeephole;
         FunctionBuilder local{ctx};
 
         Value truthy = local.load(local.arg(I32));
@@ -1217,7 +1284,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value zero = local.i32(0);
@@ -1234,7 +1301,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value loaded = local.load(local.arg(I32));
@@ -1251,7 +1318,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value zero = local.i32(0);
@@ -1273,7 +1340,7 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Predicate left = local.load_predicate(local.arg(I1));
@@ -1292,19 +1359,26 @@ static void add_logical_peephole_shape_tests(std::vector<IntegrationTest> &tests
 static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
         local.store(local.add(x, local.i32(0)), local.arg(I32));
 
-        SIMJIT_ASSERT(single_stored_step(local.build()) == x.step_);
+        hir::Function *fn = local.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        hir::Step *root = fn->li_roots[0];
+        SIMJIT_ASSERT(root->is(hir::StepKind::StoreLI));
+        const auto &data = root->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(data.what == x.step_);
+        SIMJIT_ASSERT(data.all_rows);
     });
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
-        ctx.transformations = CodeTransformations::All & ~CodeTransformations::BinaryIdentityPeephole;
+        CompilationContext ctx{arena};
+        ctx.transformations = CodeTransformations::Default & ~CodeTransformations::BinaryIdentityPeephole;
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1320,7 +1394,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1333,7 +1407,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(F32));
@@ -1348,7 +1422,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Predicate p = local.load_predicate(local.arg(I1));
@@ -1361,7 +1435,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1373,7 +1447,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value chosen = local.load(local.arg(I32));
@@ -1382,13 +1456,18 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
         Predicate cond = local.and_(local.cmp_uge(cond_input, local.i32(0)), local.true_());
         local.store(local.select(cond, chosen, dead), local.arg(I32));
 
-        SIMJIT_ASSERT(single_stored_step(local.build()) == chosen.step_);
+        hir::Function *fn = local.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &data = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(data.what == chosen.step_);
+        SIMJIT_ASSERT(data.all_rows);
     });
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
-        ctx.transformations = CodeTransformations::All & ~CodeTransformations::BinaryIdentityPeephole;
+        CompilationContext ctx{arena};
+        ctx.transformations = CodeTransformations::Default & ~CodeTransformations::BinaryIdentityPeephole;
         FunctionBuilder local{ctx};
 
         Value chosen = local.load(local.arg(I32));
@@ -1405,7 +1484,7 @@ static void add_binary_identity_peephole_shape_tests(std::vector<IntegrationTest
 static void add_conditional_identity_peephole_shape_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1413,14 +1492,17 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
         Predicate cond = local.cmp_eq(dead_cond_input, dead_cond_input);
         local.cond_store(x, cond, local.arg(I32));
 
-        hir::Step *root = local.build()->step_roots[0];
-        SIMJIT_ASSERT(root->is(hir::StepKind::Store));
-        SIMJIT_ASSERT(root->step_data<hir::StepKind::Store>().cond == nullptr);
+        hir::Function *fn = local.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &data = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(data.what == x.step_);
+        SIMJIT_ASSERT(data.all_rows);
     });
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1436,7 +1518,7 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I64));
@@ -1451,8 +1533,8 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
-        ctx.transformations = CodeTransformations::All & ~CodeTransformations::ConstantConditionPeephole;
+        CompilationContext ctx{arena};
+        ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ConstantConditionPeephole;
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(I32));
@@ -1465,7 +1547,7 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Value chosen = local.load(local.arg(I32));
@@ -1475,10 +1557,12 @@ static void add_conditional_identity_peephole_shape_tests(std::vector<Integratio
         Predicate cond = local.or_(local.cmp_ult(left_input, local.i32(0)), local.cmp_eq(right_input, right_input));
         local.cond_store(local.select(cond, chosen, dead), cond, local.arg(I32));
 
-        hir::Step *root = local.build()->step_roots[0];
-        SIMJIT_ASSERT(root->is(hir::StepKind::Store));
-        SIMJIT_ASSERT(root->step_data<hir::StepKind::Store>().cond == nullptr);
-        SIMJIT_ASSERT(root->step_data<hir::StepKind::Store>().what == chosen.step_);
+        hir::Function *fn = local.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &data = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(data.what == chosen.step_);
+        SIMJIT_ASSERT(data.all_rows);
     });
 }
 
@@ -1492,7 +1576,7 @@ static Value add_f64_constants(FunctionBuilder &b, Value expr, size_t count) {
 static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1506,7 +1590,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -1520,7 +1604,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1535,7 +1619,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -1550,7 +1634,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1566,7 +1650,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -1582,7 +1666,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1595,9 +1679,9 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
-        ctx.transformations = CodeTransformations::All & ~CodeTransformations::ProactiveUnroll;
+        ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll;
         FunctionBuilder local{ctx};
 
         Value x = local.load(local.arg(F64));
@@ -1609,13 +1693,13 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
-        ctx.transformations = CodeTransformations::All & ~CodeTransformations::ProactiveUnroll;
+        ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll;
         FunctionBuilder local{ctx};
 
-        local.store(local.load(local.arg(F64)), local.arg(F64));
-        local.store(local.load(local.arg(I32)), local.arg(I32));
+        local.store(local.add(local.load(local.arg(F64)), local.f64(1.0)), local.arg(F64));
+        local.store(local.add(local.load(local.arg(I32)), local.i32(1)), local.arg(I32));
 
         auto result = vect::try_hir_to_vect(local.build());
         SIMJIT_ASSERT(result);
@@ -1624,13 +1708,13 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
-        ctx.transformations = CodeTransformations::All & ~CodeTransformations::ProactiveUnroll;
+        ctx.transformations = CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll;
         FunctionBuilder local{ctx};
 
         local.store(local.sext(local.input_arg(I8), I32), local.arg(I32));
-        local.store(local.load(local.arg(I16)), local.arg(I16));
+        local.store(local.add(local.load(local.arg(I16)), local.i16(1)), local.arg(I16));
 
         auto result = vect::try_hir_to_vect(local.build());
         SIMJIT_ASSERT(result);
@@ -1651,14 +1735,14 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         ctx.transformations =
-            CodeTransformations::All & ~CodeTransformations::ProactiveUnroll & ~CodeTransformations::Unroll;
+            CodeTransformations::Default & ~CodeTransformations::ProactiveUnroll & ~CodeTransformations::Unroll;
         FunctionBuilder local{ctx};
 
-        local.store(local.load(local.arg(F64)), local.arg(F64));
-        local.store(local.load(local.arg(I32)), local.arg(I32));
+        local.store(local.add(local.load(local.arg(F64)), local.f64(1.0)), local.arg(F64));
+        local.store(local.add(local.load(local.arg(I32)), local.i32(1)), local.arg(I32));
 
         auto result = vect::try_hir_to_vect(local.build());
         SIMJIT_ASSERT(!result);
@@ -1669,16 +1753,16 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena split_arena;
-        Context split_ctx{split_arena};
+        CompilationContext split_ctx{split_arena};
         split_ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder split_builder{split_ctx};
         split_builder.sum(split_builder.load(split_builder.arg(F64)), split_builder.arg(F64));
         mir::Function *split = lower_vectorized(split_builder.build());
 
         MemoryArena shared_arena;
-        Context shared_ctx{shared_arena};
+        CompilationContext shared_ctx{shared_arena};
         shared_ctx.arch = Arch::Amd64_AVX512;
-        shared_ctx.transformations = CodeTransformations::All & ~CodeTransformations::AccSplit;
+        shared_ctx.transformations = CodeTransformations::Default & ~CodeTransformations::AccSplit;
         FunctionBuilder shared_builder{shared_ctx};
         shared_builder.sum(shared_builder.load(shared_builder.arg(F64)), shared_builder.arg(F64));
         mir::Function *shared = lower_vectorized(shared_builder.build());
@@ -1690,16 +1774,16 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena split_arena;
-        Context split_ctx{split_arena};
+        CompilationContext split_ctx{split_arena};
         split_ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder split_builder{split_ctx};
         split_builder.sum(split_builder.load(split_builder.arg(I64)), split_builder.arg(I128));
         mir::Function *split = lower_vectorized(split_builder.build());
 
         MemoryArena shared_arena;
-        Context shared_ctx{shared_arena};
+        CompilationContext shared_ctx{shared_arena};
         shared_ctx.arch = Arch::Amd64_AVX512;
-        shared_ctx.transformations = CodeTransformations::All & ~CodeTransformations::AccSplit;
+        shared_ctx.transformations = CodeTransformations::Default & ~CodeTransformations::AccSplit;
         FunctionBuilder shared_builder{shared_ctx};
         shared_builder.sum(shared_builder.load(shared_builder.arg(I64)), shared_builder.arg(I128));
         mir::Function *shared = lower_vectorized(shared_builder.build());
@@ -1711,7 +1795,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1727,7 +1811,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1741,51 +1825,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
-        ctx.arch = Arch::Amd64_AVX512;
-        FunctionBuilder local{ctx};
-
-        deserialize(R"SIMJIT(
-(func
-  (args
-    (arg 0 i1)
-    (arg 1 i64))
-  (accs
-    (acc 0 i1 (arg 0) (step 3))
-    (acc 1 i64 (arg 1) (step 5)))
-  (steps
-    (step 0 const i32 "0x0")
-    (step 1 index i32)
-    (step 2 cmp i1 ge (step 0) (step 1) t)
-    (step 3 acc-predicate-bin i1 xor (step 2) (acc 0))
-    (step 4 const i1 "0x1")
-    (step 5 countif i64 (step 4) (acc 1)))
-  (roots (step 3) (step 5)))
-)SIMJIT",
-                    local);
-
-        AsmjitCompileResult result{};
-        compile_asmjit(lower_vectorized(local.build()), AsmjitCompileOptions{false, true, nullptr}, result);
-
-        bool saw_spilled_mask_to_gp = false;
-        bool saw_mask_reg_to_gp = false;
-        size_t pos = 0;
-        while (pos < result.asm_code.size()) {
-            size_t end = result.asm_code.find('\n', pos);
-            if (end == std::string::npos) { end = result.asm_code.size(); }
-            std::string_view line{result.asm_code.data() + pos, end - pos};
-            saw_spilled_mask_to_gp |= line.find("kmovw rax, word ptr") != std::string_view::npos;
-            saw_mask_reg_to_gp |= line.find("kmovw rax, k") != std::string_view::npos;
-            pos = end + 1;
-        }
-
-        SIMJIT_ASSERT(!saw_spilled_mask_to_gp);
-        SIMJIT_ASSERT(saw_mask_reg_to_gp);
-    });
-
-    tests.emplace_back([] {
-        MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1804,7 +1844,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1822,7 +1862,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1838,7 +1878,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1854,7 +1894,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1872,7 +1912,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1886,7 +1926,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1901,7 +1941,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1914,7 +1954,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1927,7 +1967,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1941,7 +1981,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -1958,7 +1998,7 @@ static void add_vectorizer_heuristic_tests(std::vector<IntegrationTest> &tests) 
 static void add_float_index_lowering_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -1998,7 +2038,7 @@ static void add_float_index_lowering_tests(std::vector<IntegrationTest> &tests) 
 static void add_small_gather_scatter_index_tests(std::vector<IntegrationTest> &tests) {
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         Argument data = local.arg(I32);
@@ -2021,7 +2061,7 @@ static void add_small_gather_scatter_index_tests(std::vector<IntegrationTest> &t
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         FunctionBuilder local{ctx};
 
         local.scatter(local.input_arg(I32), local.input_arg(I16), local.arg(I32));
@@ -2079,7 +2119,7 @@ static void add_llvm_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 #if SIMJIT_LLVM_BACKEND
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2094,7 +2134,7 @@ static void add_llvm_emitter_format_tests(std::vector<IntegrationTest> &tests) {
     });
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2108,7 +2148,7 @@ static void add_llvm_emitter_format_tests(std::vector<IntegrationTest> &tests) {
     });
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2127,7 +2167,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 #if SIMJIT_CPP_BACKEND
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2142,7 +2182,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2155,7 +2195,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2173,7 +2213,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2188,7 +2228,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2203,7 +2243,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2218,7 +2258,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2232,7 +2272,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2247,7 +2287,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2263,7 +2303,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2278,7 +2318,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2291,7 +2331,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder local{ctx};
 
@@ -2305,7 +2345,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2321,7 +2361,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512_YMM;
         FunctionBuilder local{ctx};
 
@@ -2337,7 +2377,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2351,7 +2391,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2366,7 +2406,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2383,7 +2423,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2399,7 +2439,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2416,7 +2456,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2431,7 +2471,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2446,7 +2486,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2462,7 +2502,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2479,7 +2519,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2497,7 +2537,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2512,7 +2552,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2526,7 +2566,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2541,7 +2581,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2556,7 +2596,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2571,7 +2611,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2587,7 +2627,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2602,7 +2642,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2619,7 +2659,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2635,7 +2675,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2652,7 +2692,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2670,7 +2710,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2688,7 +2728,7 @@ static void add_cpp_emitter_format_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2714,7 +2754,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 #if SIMJIT_ASMJIT_BACKEND_X86
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2745,7 +2785,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2777,7 +2817,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2808,7 +2848,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2864,7 +2904,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2896,7 +2936,7 @@ static void add_asmjit_x86_peephole_tests(std::vector<IntegrationTest> &tests) {
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Amd64_AVX512;
         FunctionBuilder local{ctx};
 
@@ -2951,7 +2991,7 @@ static void add_asmjit_a64_interleave_tests(std::vector<IntegrationTest> &tests)
 #if SIMJIT_ASMJIT_BACKEND_ARM
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder builder{ctx};
 
@@ -2978,7 +3018,7 @@ static void add_asmjit_a64_interleave_tests(std::vector<IntegrationTest> &tests)
 
     tests.emplace_back([] {
         MemoryArena arena;
-        Context ctx{arena};
+        CompilationContext ctx{arena};
         ctx.arch = Arch::Arm64_NEON;
         FunctionBuilder builder{ctx};
 
@@ -3018,11 +3058,1065 @@ static void add_asmjit_a64_interleave_tests(std::vector<IntegrationTest> &tests)
 #endif
 }
 
+static void interleave_and_i128_shapes() {
+    using hir::SpecialOp;
+
+    // Repeated calls share lane steps (CSE), and the carrier keeps its explicit
+    // interleaved-half declaration.
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg_interleaved(I32);
+        DeinterleavedPair first = builder.load2(src);
+        DeinterleavedPair second = builder.load2(src);
+        SIMJIT_ASSERT(first.even.step_ == second.even.step_);
+        SIMJIT_ASSERT(first.odd.step_ == second.odd.step_);
+        SIMJIT_ASSERT(first.even.step_ != first.odd.step_);
+        builder.store(builder.add(first.even, builder.i32(1)), builder.arg(I32));
+        builder.store(second.odd, builder.arg(I32));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->args[src.idx_].dtype == I64 && fn->args[src.idx_].interleaved &&
+                      fn->args[src.idx_].interleaved_half_dtype == I32);
+        size_t lane_count = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                if (!step->is(hir::StepKind::LoadDeinterleave)) { return; }
+                auto &data = step->step_data<hir::StepKind::LoadDeinterleave>();
+                SIMJIT_ASSERT(data.lane_count == 2);
+                SIMJIT_ASSERT(data.lane < data.lane_count);
+                ++lane_count;
+            });
+        }
+        SIMJIT_ASSERT(lane_count == 2);
+    }
+
+    // x86 vectorizes deinterleave through vpermi2var.
+    {
+        SpecialOp x86_ops = hir::supported_vector_special_ops_for_arch(Arch::Amd64_AVX512);
+        SIMJIT_ASSERT(bool(x86_ops & SpecialOp::SmallDeinterleave));
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+        FunctionBuilder builder{context};
+        DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
+        builder.store(pair.even, builder.arg(I32));
+        builder.store(pair.odd, builder.arg(I32));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(!fn->is_scalar_only());
+    }
+
+    // i8 lanes require VBMI; hosts without it stage them to scalar while wider lanes stay vectorized.
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+        context.host_supported_vector_special_ops =
+            hir::supported_vector_special_ops_for_arch(Arch::Amd64_AVX512) & ~SpecialOp::SmallDeinterleave;
+        FunctionBuilder builder{context};
+        DeinterleavedPair i8_pair = builder.load2(builder.arg_interleaved(I8));
+        builder.store(i8_pair.even, builder.arg(I8));
+        builder.store(i8_pair.odd, builder.arg(I8));
+        builder.store(builder.load2(builder.arg_interleaved(I32)).even, builder.arg(I32));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(bool(fn->special_ops & SpecialOp::SmallDeinterleave));
+        SIMJIT_ASSERT(fn->is_scalar_only());
+        SIMJIT_ASSERT(bool(fn->unsupported_vector_special_ops() & SpecialOp::SmallDeinterleave));
+    }
+
+    // A gather fed by a deinterleave lane marks the interleaved input as a bounded index source.
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument pairs = builder.arg_interleaved(I32);
+        DeinterleavedPair lanes = builder.load2(pairs);
+        builder.store(builder.gather(lanes.even, builder.arg(I32)), builder.arg(I32));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(bool(fn->argument_usage[pairs.idx_] & hir::ArgumentUsage::BoundedIndex));
+        SIMJIT_ASSERT(fn->args[pairs.idx_].interleaved);
+    }
+
+    // The single-lane API produces the same leaves as the pair API (cross-API CSE).
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg_interleaved(I32);
+        Value single = builder.load2_1(src);
+        DeinterleavedPair pair = builder.load2(src);
+        SIMJIT_ASSERT(single.step_ == pair.odd.step_);
+        SIMJIT_ASSERT(pair.even.step_ != nullptr);
+        builder.store(single, builder.arg(I32));
+        hir::Function *fn = builder.build();
+        size_t lane_count = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                if (step->is(hir::StepKind::LoadDeinterleave)) { ++lane_count; }
+            });
+        }
+        SIMJIT_ASSERT(lane_count == 1);
+    }
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            builder.load_deinterleave(builder.arg_interleaved(I32), 2, 2);
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::InvalidConfiguration);
+    // N-way interleaving is not implemented yet: the general API is restricted to pairs.
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            builder.load_deinterleave(builder.arg_interleaved(I32), 3, 0);
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::InvalidConfiguration);
+
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            builder.load2(builder.arg(I32));
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError);
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument arg = builder.arg(I128);
+        builder.mark_arg_interleave(arg, I64);
+        DeinterleavedPair pair = builder.load2(arg);
+        SIMJIT_ASSERT(pair.even.dtype() == I64 && pair.odd.dtype() == I64);
+    }
+
+    // store_interleave: pair operations use explicit declarations, while ordinary
+    // carrier accesses remain legal on the same argument.
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument dst = builder.arg_interleaved(I32);
+        DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
+        builder.store_interleave(dst, pair.even, pair.odd);
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(bool(fn->argument_usage[dst.idx_] & hir::ArgumentUsage::SequentialWrite));
+        SIMJIT_ASSERT(fn->args[dst.idx_].interleaved);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument dst = builder.arg_interleaved(I32);
+        DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
+        Predicate cond = builder.input_predicate_arg();
+        builder.cond_store_interleave(pair.even, pair.odd, cond, dst, LoadStoreKind::Aligned);
+        hir::Function *fn = builder.build();
+        hir::Step *root = fn->step_roots[0];
+        SIMJIT_ASSERT(root->is(hir::StepKind::StoreInterleave));
+        SIMJIT_ASSERT(root->step_data<hir::StepKind::StoreInterleave>().cond == cond.step_);
+        SIMJIT_ASSERT(root->step_data<hir::StepKind::StoreInterleave>().kind == LoadStoreKind::Aligned);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument dst = builder.arg_interleaved(I32);
+        DeinterleavedPair pair = builder.load2(builder.arg_interleaved(I32));
+        builder.cond_store_interleave(pair.even, pair.odd, builder.true_(), dst);
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots[0]->step_data<hir::StepKind::StoreInterleave>().cond == nullptr);
+    }
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            builder.store_interleave(builder.arg(I32), builder.i32(0), builder.i32(1));
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError);
+    expect_simjit_error(
+        [&] {
+            MemoryArena arena{};
+            CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+            FunctionBuilder builder{context};
+            Argument dst = builder.arg_interleaved(I64);
+            builder.store_interleave(dst, builder.i32(0), builder.i32(1));
+        },
+        ErrorModule::HIR, ErrorKind::InvalidInput, ErrorSubKind::TypeError);
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument mixed_src = builder.arg_interleaved(I32);
+        Argument raw_dst = builder.arg(I64);
+        Argument pair_dst = builder.arg_interleaved(I32);
+        Value raw = builder.load(mixed_src);
+        DeinterleavedPair pair = builder.load2(mixed_src);
+        builder.store(raw, raw_dst);
+        builder.store_interleave(pair_dst, pair.even, pair.odd);
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots.size() == 1);
+        SIMJIT_ASSERT(fn->step_roots[0]->is(hir::StepKind::StoreInterleave));
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &copy = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(copy.what == raw.step_);
+        SIMJIT_ASSERT(copy.all_rows);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument left = builder.arg(I128);
+        Argument right = builder.arg(I128);
+        Argument dst = builder.arg(I128);
+        Predicate cond = builder.input_predicate_arg();
+        builder.cond_store(builder.add(builder.load(left), builder.load(right)), cond, dst, LoadStoreKind::Aligned);
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->args[left.idx_].interleaved && fn->args[left.idx_].interleaved_half_dtype == I64);
+        hir::Step *root = fn->step_roots[0];
+        SIMJIT_ASSERT(root->is(hir::StepKind::StoreInterleave));
+        const auto &store = root->step_data<hir::StepKind::StoreInterleave>();
+        SIMJIT_ASSERT(store.cond == cond.step_ && store.kind == LoadStoreKind::Aligned);
+        size_t pair_loads = 0;
+        size_t i64_adds = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *step_root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(step_root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (step->is(hir::StepKind::LoadDeinterleave)) { ++pair_loads; }
+                if (step->is(hir::StepKind::ArithBinary) && step->dtype == I64) { ++i64_adds; }
+            });
+        }
+        SIMJIT_ASSERT(pair_loads == 4);
+        SIMJIT_ASSERT(i64_adds == 3);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument left = builder.arg(I128);
+        Argument right = builder.arg(I128);
+        builder.store(builder.umod(builder.load(left), builder.load(right)), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->is_scalar_only());
+        size_t i128_div_words = 0;
+        hir::Step *first_word = nullptr;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        hir::traverse_steps_postorder_unique(fn->step_roots[0], traversal_state, [&](hir::Step *step) {
+            SIMJIT_ASSERT(step->dtype != I128);
+            if (!step->is(hir::StepKind::I128Div)) { return; }
+            ++i128_div_words;
+            SIMJIT_ASSERT(step->dtype == I64);
+            SIMJIT_ASSERT(step->step_data<hir::StepKind::I128Div>().op == ArithBinaryOp::UMod);
+            if (first_word == nullptr) {
+                first_word = step;
+            } else {
+                SIMJIT_ASSERT(step->step_data<hir::StepKind::I128Div>().partner == first_word);
+            }
+        });
+        SIMJIT_ASSERT(i128_div_words == 2);
+        mir::Function *mir_fn = lower_scalar(fn);
+        size_t mir_i128_div_words = 0;
+        std::vector<uint8_t> mir_traversal_state(mir_fn->step_id_count, 0);
+        for (mir::Step *root : mir_fn->remainder_roots) {
+            mir::traverse_steps_postorder_unique(root, mir_traversal_state, [&](mir::Step *step) {
+                if (step->is(mir::StepKind::I128Div)) { ++mir_i128_div_words; }
+            });
+        }
+        SIMJIT_ASSERT(mir_i128_div_words == 2);
+#if SIMJIT_LLVM_BACKEND
+        SIMJIT_ASSERT(emit_llvm_ir(mir_fn).find("urem i128") != std::string::npos);
+#endif
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.store(builder.udiv(builder.input_arg(I128), builder.con(7, I128)), builder.arg(I128));
+        SIMJIT_ASSERT(builder.build()->is_scalar_only());
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::I128Rewrite,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.store(builder.div(builder.input_arg(I128), builder.input_arg(I128)), builder.arg(I128));
+        expect_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
+                            ErrorSubKind::UnsupportedFeature);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Value value = builder.input_arg(I128);
+        Predicate cond = builder.input_predicate_arg();
+        builder.min_agg(value, builder.arg(I128));
+        builder.umax_agg_if(value, cond, builder.arg(I128));
+        builder.andnot_agg(value, builder.arg(I128));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots.size() == 3);
+        for (hir::Step *root : fn->step_roots) {
+            SIMJIT_ASSERT(root->is(hir::StepKind::AccI128));
+            const auto &agg = root->step_data<hir::StepKind::AccI128>();
+            SIMJIT_ASSERT(agg.low->dtype == I64 && agg.high->dtype == I64);
+        }
+        const auto &conditional = fn->step_roots[1]->step_data<hir::StepKind::AccI128>();
+        SIMJIT_ASSERT(conditional.cond == cond.step_);
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->is(hir::StepKind::AccI128) || step->dtype != I128);
+            });
+        }
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::I128Rewrite,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.min_agg(builder.input_arg(I128), builder.arg(I128));
+        expect_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
+                            ErrorSubKind::UnsupportedFeature);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.sum(builder.input_arg(I8), builder.arg(I16));
+        builder.sum(builder.input_arg(I16), builder.arg(I32));
+        builder.sum(builder.input_arg(I32), builder.arg(I64));
+        Value i64 = builder.input_arg(I64);
+        builder.sum(i64, builder.arg(I128));
+
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots.size() == 4);
+        for (size_t i = 0; i < 3; ++i) {
+            const auto &sum = fn->step_roots[i]->step_data<hir::StepKind::AccArithBinary>();
+            SIMJIT_ASSERT(sum.arg->is(hir::StepKind::IntCast) &&
+                          sum.arg->step_data<hir::StepKind::IntCast>().kind == IntCastKind::Sext);
+        }
+        const auto &i128_sum = fn->step_roots[3]->step_data<hir::StepKind::AccI128>();
+        SIMJIT_ASSERT(i128_sum.low == i64.step_);
+        SIMJIT_ASSERT(i128_sum.high->is(hir::StepKind::ArithBinary) &&
+                      i128_sum.high->step_data<hir::StepKind::ArithBinary>().op == ArithBinaryOp::ShiftRightArith);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::SumAutoSext,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        expect_simjit_error([&] { builder.sum(builder.input_arg(I32), builder.arg(I64)); }, ErrorModule::HIR,
+                            ErrorKind::Unsupported, ErrorSubKind::UnsupportedFeature);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::SumAutoSext,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        builder.sum(builder.sext(builder.input_arg(I32), I64), builder.arg(I64));
+        SIMJIT_ASSERT(builder.build()->step_roots[0]->is(hir::StepKind::AccArithBinary));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(I128);
+        builder.store(builder.rotl(builder.load(src), builder.con(64, I128)), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        size_t arith_count = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (step->is(hir::StepKind::ArithBinary)) { ++arith_count; }
+            });
+        }
+        SIMJIT_ASSERT(arith_count == 0);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(I128);
+        Argument count = builder.arg(I128);
+        builder.store(builder.sll(builder.load(src), builder.load(count)), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        size_t i64_funnels = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (step->is(hir::StepKind::FunnelShift)) { ++i64_funnels; }
+            });
+        }
+        SIMJIT_ASSERT(i64_funnels == 1);
+        SIMJIT_ASSERT(bool(fn->special_ops & SpecialOp::FunnelShift));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument left = builder.arg(I128);
+        Argument right = builder.arg(I128);
+        builder.store(builder.mul(builder.load(left), builder.load(right)), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        size_t mul32_count = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (step->is(hir::StepKind::ArithBinary) &&
+                    step->step_data<hir::StepKind::ArithBinary>().op == ArithBinaryOp::Mul64ZE) {
+                    ++mul32_count;
+                }
+            });
+        }
+        SIMJIT_ASSERT(mul32_count == 10);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(I128);
+        builder.store(builder.float_cast(builder.load(src), F64, true), builder.arg(F64));
+        hir::Function *fn = builder.build();
+        size_t casts = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (!step->is(hir::StepKind::FloatCast)) { return; }
+                const auto &cast = step->step_data<hir::StepKind::FloatCast>();
+                SIMJIT_ASSERT(cast.arg->dtype == I64 && step->dtype == F64);
+                ++casts;
+            });
+        }
+        SIMJIT_ASSERT(casts == 2);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(F32);
+        builder.store(builder.float_cast(builder.load(src), I128), builder.arg(I128));
+        hir::Function *fn = builder.build();
+        SIMJIT_ASSERT(fn->step_roots[0]->is(hir::StepKind::StoreInterleave));
+        size_t casts = 0;
+        std::vector<uint8_t> traversal_state(fn->step_id_count, 0);
+        for (hir::Step *root : fn->step_roots) {
+            hir::traverse_steps_postorder_unique(root, traversal_state, [&](hir::Step *step) {
+                SIMJIT_ASSERT(step->dtype != I128);
+                if (!step->is(hir::StepKind::FloatCast)) { return; }
+                const auto &cast = step->step_data<hir::StepKind::FloatCast>();
+                SIMJIT_ASSERT(
+                    (cast.arg->dtype == F32 && step->dtype == F64) || (cast.arg->dtype == F64 && step->dtype == F32) ||
+                    (cast.arg->dtype == F64 && step->dtype == I64) || (cast.arg->dtype == I64 && step->dtype == F64));
+                ++casts;
+            });
+        }
+        SIMJIT_ASSERT(casts == 6);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext context{arena, "expr", CodeTransformations::Default & ~CodeTransformations::I128Rewrite,
+                                   Arch::Arm64_NEON};
+        FunctionBuilder builder{context};
+        Argument src = builder.arg(I128);
+        builder.store(builder.float_cast(builder.load(src), F64), builder.arg(F64));
+        expect_simjit_error([&] { (void)builder.build(); }, ErrorModule::HIR, ErrorKind::Unsupported,
+                            ErrorSubKind::UnsupportedFeature);
+    }
+}
+
+static void row_count_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I64);
+        b.store(b.sub(b.row_count(I64), b.index(I64)), dst);
+        hir::Function *hir = b.build();
+        mir::Function *mir = lower_vectorized(hir);
+        bool in_prologue = false;
+        for (const mir::Step *step : mir->prologue_roots) {
+            if (step->is(mir::StepKind::RowCount)) { in_prologue = step->dtype.is_vec(); }
+        }
+        SIMJIT_ASSERT(in_prologue);
+        for (const mir::Step *step : mir->main_loop_roots) {
+            SIMJIT_ASSERT(!step->is(mir::StepKind::RowCount));
+        }
+        bool scalar_row_count_in_remainder = false;
+        traverse_steps_postorder_unique(
+            mir->step_id_count, std::span<mir::Step *const>{mir->remainder_roots}, [&](mir::Step *step) {
+                if (step->is(mir::StepKind::RowCount)) {
+                    scalar_row_count_in_remainder = step->dtype.is_scalar() && step->dtype.as_scalar() == I64;
+                }
+            });
+        SIMJIT_ASSERT(scalar_row_count_in_remainder);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I64);
+        b.store(b.row_count(I64), dst);
+        hir::Function *hir = b.build();
+        SIMJIT_ASSERT(hir->step_roots.empty());
+        SIMJIT_ASSERT(hir->li_roots.size() == 1);
+        const auto &li = hir->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows);
+        SIMJIT_ASSERT(li.what->is(hir::StepKind::Numeral));
+        mir::Function *mir = mir::hir_to_mir(hir);
+        SIMJIT_ASSERT(mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        const auto &all = mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>();
+        SIMJIT_ASSERT(all.what->is(mir::StepKind::RowCount));
+        SIMJIT_ASSERT(all.dst == dst.idx_);
+    }
+}
+
+static void store_to_store_li_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I32);
+        b.store(b.i32(7), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty());
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows);
+        SIMJIT_ASSERT(li.dst == dst.idx_);
+        SIMJIT_ASSERT(li.what->is(hir::StepKind::Const));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::Const));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument src = b.arg(I64);
+        Argument dst = b.arg(I64);
+        b.store(b.load_splat(src), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::LoadSplat));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument src = b.arg(I32);
+        Argument dst = b.arg(I32);
+        b.store(b.load(src), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::Load));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I64);
+        b.store(b.row_count(I64), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::Numeral));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::RowCount));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Argument dst = b.arg(I32);
+        b.store(b.input_arg(I32), dst);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &li = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(li.all_rows && li.what->is(hir::StepKind::Load));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Value x = b.input_arg(I32);
+        b.store(b.add(x, b.i32(1)), b.arg(I32));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.size() == 1 && fn->step_roots[0]->is(hir::StepKind::Store));
+        SIMJIT_ASSERT(fn->li_roots.empty());
+    }
+}
+
+static void store_li_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.con(42, I32), b.arg(I32));
+        b.store(b.add(b.input_arg(I32), b.i32(1)), b.arg(I32));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        SIMJIT_ASSERT(fn->step_roots.size() == 1);
+        SIMJIT_ASSERT(fn->li_roots[0]->is(hir::StepKind::StoreLI));
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+        const auto &result = mir->epilogue_roots[0]->step_data<mir::StepKind::Store1>();
+        SIMJIT_ASSERT(result.dst == 0);
+        SIMJIT_ASSERT(result.arg->is(mir::StepKind::Const));
+        SIMJIT_ASSERT(!mir->main_loop_roots.empty());
+        for (const mir::Step *step : mir->main_loop_roots) {
+            SIMJIT_ASSERT(!step->is(mir::StepKind::Store1));
+        }
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1);
+        SIMJIT_ASSERT(scalar->epilogue_roots[0]->step_data<mir::StepKind::Store1>().arg->is(mir::StepKind::Const));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.load_splat(b.arg(I64)), b.arg(I64));
+        hir::Function *fn = b.build();
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::Store1>().arg->is(mir::StepKind::LoadSplat));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.con(0, I32), b.arg(I32), true);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        SIMJIT_ASSERT(fn->li_roots[0]->step_data<hir::StepKind::StoreLI>().all_rows);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().dst == 0);
+        SIMJIT_ASSERT(
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::Const));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->dtype.as_scalar() == I32);
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 &&
+                      scalar->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.i64(-1), b.arg(I64), true);
+        hir::Function *fn = b.build();
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]
+                          ->step_data<mir::StepKind::StoreBroadcast>()
+                          .what->step_data<mir::StepKind::Const>()
+                          .as_unsigned() == uint64_t(-1));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.load_splat(b.arg(I32)), b.arg(I32), true);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        SIMJIT_ASSERT(fn->li_roots[0]->step_data<hir::StepKind::StoreLI>().all_rows);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().dst == 1);
+        SIMJIT_ASSERT(
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::LoadSplat));
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 &&
+                      scalar->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(
+            scalar->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::LoadSplat));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.load(b.arg(I32)), b.arg(I32), true);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        SIMJIT_ASSERT(fn->li_roots[0]->step_data<hir::StepKind::StoreLI>().all_rows);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreCopy>().src == 0);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->step_data<mir::StepKind::StoreCopy>().dst == 1);
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.load_predicate(b.arg(I1)), b.arg(I1), true);
+        hir::Function *fn = b.build();
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->dtype.as_scalar() == I1);
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 && scalar->epilogue_roots[0]->is(mir::StepKind::StoreCopy));
+        SIMJIT_ASSERT(scalar->epilogue_roots[0]->dtype.as_scalar() == I1);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.load_predicate_splat(b.arg(I1)), b.arg(I1), true);
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->li_roots.size() == 1);
+        SIMJIT_ASSERT(fn->li_roots[0]->step_data<hir::StepKind::StoreLI>().all_rows);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->main_loop_roots.empty() && mir->remainder_roots.empty());
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->dtype.as_scalar() == I1);
+        SIMJIT_ASSERT(
+            mir->epilogue_roots[0]->step_data<mir::StepKind::StoreBroadcast>().what->is(mir::StepKind::LoadSplat));
+        mir::Function *scalar = mir::hir_to_mir(fn);
+        SIMJIT_ASSERT(scalar->epilogue_roots.size() == 1 &&
+                      scalar->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store_li(b.con(0, I32), b.arg(I32), true);
+        b.store_li(b.con(7, I64), b.arg(I64));
+        hir::Function *fn = b.build();
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 2);
+        SIMJIT_ASSERT(mir->epilogue_roots[0]->is(mir::StepKind::StoreBroadcast));
+        SIMJIT_ASSERT(mir->epilogue_roots[1]->is(mir::StepKind::Store1));
+    }
+}
+
+static void const_bool_rewrite_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.countif(b.false_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &zero = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(zero.what->is(hir::StepKind::Const) && zero.what->step_data<hir::StepKind::Const>().is_zero());
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.countif(b.true_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+    }
+    for (PredicateBinaryOp op : {PredicateBinaryOp::And, PredicateBinaryOp::Or, PredicateBinaryOp::AndNot}) {
+        for (bool v : {false, true}) {
+            MemoryArena arena{};
+            CompilationContext ctx{arena};
+            FunctionBuilder b{ctx};
+            b.predicate_agg(b.i1(v), op, b.arg(I1));
+            hir::Function *fn = b.build();
+            SIMJIT_ASSERT(fn->accs.empty());
+            SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+            const auto &cv = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+            if (op == PredicateBinaryOp::AndNot) v = !v;
+            SIMJIT_ASSERT(cv.what->is(hir::StepKind::Const) &&
+                          cv.what->step_data<hir::StepKind::Const>().as_unsigned() == v);
+            mir::Function *mir = lower_vectorized(fn);
+            SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+        }
+    }
+}
+
+static void const_arith_rewrite_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum_if(b.i64(1), b.false_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &zero = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(zero.what->is(hir::StepKind::Const) && zero.what->step_data<hir::StepKind::Const>().is_zero());
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum(b.i64(1), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+        mir::Function *mir = lower_vectorized(fn);
+        SIMJIT_ASSERT(mir->epilogue_roots.size() == 1 && mir->epilogue_roots[0]->is(mir::StepKind::Store1));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum(b.i32(1), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum_if(b.i64(1), b.true_(), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Value x = b.input_arg(I64);
+        b.sum_if(b.i64(1), b.cmp_gt(x, b.i64(0)), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.size() == 1);
+        SIMJIT_ASSERT(fn->step_roots.size() == 1 && fn->step_roots[0]->is(hir::StepKind::Countif));
+        SIMJIT_ASSERT(fn->step_roots[0]->step_data<hir::StepKind::Countif>().arg->is(hir::StepKind::Compare));
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        Value x = b.input_arg(I32);
+        b.sum_if(b.i32(1), b.cmp_gt(x, b.i32(0)), b.arg(I32));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.size() == 1);
+        SIMJIT_ASSERT(fn->step_roots.size() == 1 && fn->step_roots[0]->is(hir::StepKind::Countif));
+    }
+}
+
+static void const_cast_shapes() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store(b.sext(b.i8(-1), I64), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &store = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(store.what->is(hir::StepKind::Const));
+        SIMJIT_ASSERT(store.what->step_data<hir::StepKind::Const>().as_signed() == -1);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store(b.zext(b.i8(-1), I64), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &store = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(store.what->is(hir::StepKind::Const));
+        SIMJIT_ASSERT(store.what->step_data<hir::StepKind::Const>().as_unsigned() == 255);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.store(b.trunc(b.i64(0x123456789abcdef0), I8), b.arg(I8));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &store = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(store.what->is(hir::StepKind::Const));
+        SIMJIT_ASSERT(store.what->step_data<hir::StepKind::Const>().as_unsigned() == 0xf0);
+    }
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena};
+        FunctionBuilder b{ctx};
+        b.sum(b.i32(1), b.arg(I64));
+        hir::Function *fn = b.build();
+        SIMJIT_ASSERT(fn->accs.empty());
+        SIMJIT_ASSERT(fn->step_roots.empty() && fn->li_roots.size() == 1);
+        const auto &count = fn->li_roots[0]->step_data<hir::StepKind::StoreLI>();
+        SIMJIT_ASSERT(count.what->is(hir::StepKind::Numeral) &&
+                      count.what->step_data<hir::StepKind::Numeral>().kind == NumeralKind::RowCount);
+    }
+}
+
+static void runtime_symbol_offsets() {
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Amd64_AVX512};
+        FunctionBuilder b{ctx};
+        Value x = b.load_splat(b.arg(I128));
+        Value d = b.load_splat(b.arg(I128));
+        b.store(b.div(x, d), b.arg(I128));
+        mir::Function *mir = mir::hir_to_mir(b.build());
+        AsmjitCompileResult result{};
+        compile_asmjit_x86(mir, {}, result);
+        SIMJIT_ASSERT(result.runtime_symbols.size() == 1);
+        SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::I128Div);
+        uint32_t offset = result.runtime_symbols[0].offset;
+        SIMJIT_ASSERT(offset + sizeof(void *) <= result.machine_code.size());
+        uintptr_t baked = 0;
+        std::memcpy(&baked, result.machine_code.data() + offset, sizeof(baked));
+        SIMJIT_ASSERT(baked == runtime_symbol_address(RuntimeSymbol::I128Div));
+    }
+#if SIMJIT_ASMJIT_BACKEND_ARM
+    {
+        MemoryArena arena{};
+        CompilationContext ctx{arena, "expr", CodeTransformations::Default, Arch::Arm64_NEON};
+        FunctionBuilder b{ctx};
+        Value x = b.load_splat(b.arg(I128));
+        Value d = b.load_splat(b.arg(I128));
+        b.store(b.div(x, d), b.arg(I128));
+        mir::Function *mir = mir::hir_to_mir(b.build());
+        AsmjitCompileResult result{};
+        compile_asmjit_arm(mir, {}, result);
+        SIMJIT_ASSERT(result.runtime_symbols.size() == 1);
+        SIMJIT_ASSERT(result.runtime_symbols[0].symbol == RuntimeSymbol::I128Div);
+        uint32_t offset = result.runtime_symbols[0].offset;
+        SIMJIT_ASSERT(offset + sizeof(void *) <= result.machine_code.size());
+        uintptr_t baked = 0;
+        std::memcpy(&baked, result.machine_code.data() + offset, sizeof(baked));
+        SIMJIT_ASSERT(baked == runtime_symbol_address(RuntimeSymbol::I128Div));
+    }
+#endif
+}
+
+#if SIMJIT_ASMJIT_BACKEND
+static void bitmask_roundtrip() {
+    using namespace simjit::jit;
+    JitContext ctx{};
+    ctx.set_policy(CompilePolicy::Scalar);
+
+    auto isnan_func =
+        vectorized_function<void(size_t, InputArr<F32>, OutputArr<I1>)>(ctx, "api-rt-isnan", [](FunctionBuilder &b) {
+            Value x = b.input_arg(F32);
+            Argument dst = b.arg(I1);
+            b.store(b.isnan(x), dst);
+        });
+
+    auto count_func = vectorized_function<void(size_t, InputArr<I1>, OutputScalar<I64>)>(
+        ctx, "api-rt-count-bits", [](FunctionBuilder &b) {
+            Predicate x = b.input_predicate_arg();
+            Argument dst = b.arg(I64);
+            b.countif(x, dst);
+        });
+
+    float input[1000];
+    for (int i = 0; i < 1000; ++i) {
+        input[i] = (i % 2 == 0) ? static_cast<float>(i) : std::numeric_limits<float>::quiet_NaN();
+    }
+
+    uint8_t bits[(1000 + 7) / 8] = {};
+    isnan_func(1000, input, reinterpret_cast<Bitmask *>(bits));
+
+    int64_t count = 0;
+    count_func(1000, reinterpret_cast<Bitmask *>(bits), &count);
+    SIMJIT_ASSERT(count == 500);
+}
+
+static void transform_and_aggregate() {
+    using namespace simjit::jit;
+    JitContext ctx{};
+    ctx.set_policy(CompilePolicy::Scalar);
+
+    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputArr<I32>, OutputScalar<I64>, OutputScalar<I32>,
+                                         OutputScalar<I32>)>(ctx, "api-rt-transform-aggregate", [](FunctionBuilder &b) {
+        Value x = b.input_arg(I32);
+        Argument transformed_out = b.arg(I32);
+        Argument sum_out = b.arg(I64);
+        Argument min_out = b.arg(I32);
+        Argument max_out = b.arg(I32);
+
+        Predicate cond = b.cmp_gt(x, b.i32(100));
+        Value transformed = b.select(cond, b.add(b.mul(x, b.i32(3)), b.i32(10)), b.sub(b.mul(x, b.i32(2)), b.i32(5)));
+
+        b.store(transformed, transformed_out);
+        b.sum_if(b.sext(transformed, I64), b.cmp_gt(transformed, b.i32(50)), sum_out);
+        b.min_agg(transformed, min_out);
+        b.max_agg_if(transformed, b.cmp_lt(transformed, b.i32(200)), max_out);
+    });
+
+    constexpr int N = 1000;
+    int32_t input[N];
+    int32_t transformed[N] = {};
+    int64_t sum = 0;
+    int32_t min_value = 0;
+    int32_t max_value = 0;
+
+    for (int i = 0; i < N; ++i) {
+        input[i] = i;
+    }
+
+    func(N, input, transformed, &sum, &min_value, &max_value);
+
+    int64_t expected_sum = 0;
+    int32_t expected_min = std::numeric_limits<int32_t>::max();
+    int32_t expected_max = std::numeric_limits<int32_t>::min();
+    for (int i = 0; i < N; ++i) {
+        int32_t expected = input[i] > 100 ? input[i] * 3 + 10 : input[i] * 2 - 5;
+        SIMJIT_ASSERT(transformed[i] == expected);
+        if (expected > 50) { expected_sum += expected; }
+        if (expected < expected_min) { expected_min = expected; }
+        if (expected < 200 && expected > expected_max) { expected_max = expected; }
+    }
+
+    SIMJIT_ASSERT(sum == expected_sum);
+    SIMJIT_ASSERT(min_value == expected_min);
+    SIMJIT_ASSERT(max_value == expected_max);
+}
+#endif
+
 static std::vector<IntegrationTest> make_integration_tests() {
     std::vector<IntegrationTest> tests;
     add_argument_usage_tests(tests);
     add_pack_tests(tests);
     add_checked_op_shape_tests(tests);
+    add_fast_mul_overflow_tests(tests);
     add_commutative_cse_tests(tests);
     add_i128_hir_peephole_shape_tests(tests);
     add_const_div_quotient_cache_tests(tests);
@@ -3039,6 +4133,18 @@ static std::vector<IntegrationTest> make_integration_tests() {
     add_cpp_emitter_format_tests(tests);
     add_asmjit_x86_peephole_tests(tests);
     add_asmjit_a64_interleave_tests(tests);
+    tests.emplace_back(interleave_and_i128_shapes);
+    tests.emplace_back(row_count_shapes);
+    tests.emplace_back(store_li_shapes);
+    tests.emplace_back(store_to_store_li_shapes);
+    tests.emplace_back(const_bool_rewrite_shapes);
+    tests.emplace_back(const_arith_rewrite_shapes);
+    tests.emplace_back(const_cast_shapes);
+    tests.emplace_back(runtime_symbol_offsets);
+#if SIMJIT_ASMJIT_BACKEND
+    tests.emplace_back(bitmask_roundtrip);
+    tests.emplace_back(transform_and_aggregate);
+#endif
     return tests;
 }
 

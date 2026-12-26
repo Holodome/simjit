@@ -316,9 +316,9 @@ enum class ArithUnaryOp : uint8_t {
     RoundDown,     // round to -inf
     RoundUp,       // round to +inf
     RoundTruncate, // round to lower abs value
-    Rcp,           // 1 / x, 0.5 ULP
-    Sqrt,          // sqrt(x), 0.5 ULP
-    Rsqrt,         // 1 / sqrt(x), 0.5 ULP
+    Rcp,           // 1 / x; error within 3 ULP
+    Sqrt,          // sqrt(x); error within 0.5 ULP
+    Rsqrt,         // 1 / sqrt(x); error within 3 ULP
 };
 
 enum class ArithBinaryOp : uint8_t {
@@ -375,6 +375,14 @@ enum class CmpOp : uint8_t {
     GreaterEqual,
     Equal,
     NotEqual,
+};
+
+enum class NumeralKind : uint8_t {
+    Index,
+    RowCount,
+    IterationWidth,
+    ElemCount,
+    BitCount,
 };
 
 enum class IntCastKind : uint8_t {
@@ -441,11 +449,16 @@ enum class CodeTransformations : uint32_t {
     I128Rewrite = 0x8000,
     // Automatically sign-extend narrower integer inputs for widening sums, including i64-to-i128.
     SumAutoSext = 0x10000,
+    // Use the approximate leading-zero-sum vectorized multiplication overflow check. Without this, vector checked mul
+    // computes wider products and the overflow flag is exact.
+    FastMulOverflow = 0x20000,
+    // Replace per-row stores of loop-invariant values with broadcast StoreLI roots (fill or copy).
+    StoreLiRewrite = 0x40000,
 
-    All = MuldqInst | MulConstPeephole | LogicalPeephole | BetweenPeephole | Unroll | AccSplit | MaskCombine |
+    Default = MuldqInst | MulConstPeephole | LogicalPeephole | BetweenPeephole | Unroll | AccSplit | MaskCombine |
         TernarylogicInst | FmaInst | CastPeephole | ProactiveUnroll | CastDecomposition | BinaryIdentityPeephole |
-        ConstantConditionPeephole | I128Rewrite |
-        SumAutoSext
+        ConstantConditionPeephole | I128Rewrite | SumAutoSext |
+        StoreLiRewrite
 #if SIMJIT_USE_LIBDIVIDE
         // Actually we can just set it always, but I want to make it clear that libdivide is required.
         | ConstDiv
@@ -547,12 +560,12 @@ struct DeinterleavedPair {
 };
 
 // compiler.h
-struct Context;
+struct CompilationContext;
 
 class FunctionBuilder {
 public:
     FunctionBuilder() = delete;
-    explicit FunctionBuilder(Context &ctx);
+    explicit FunctionBuilder(CompilationContext &ctx);
     FunctionBuilder(const FunctionBuilder &) = delete;
     FunctionBuilder(FunctionBuilder &&other) noexcept;
     FunctionBuilder &operator=(const FunctionBuilder &) = delete;
@@ -584,6 +597,8 @@ public:
     void store_interleave(Argument dst, Value even, Value odd, LoadStoreKind kind = LoadStoreKind::Unaligned);
     void cond_store_interleave(Value even, Value odd, MaybePredicate cond, Argument dst,
                                LoadStoreKind kind = LoadStoreKind::Unaligned);
+    void store_li(Value value, Argument dst, bool all_rows = false);
+    void store_li(Predicate value, Argument dst, bool all_rows = false);
 
     // Aggregates
 
@@ -635,7 +650,12 @@ public:
     //
 
     Value permute(Value a, uint64_t permute_idxs, bool is_bit);
-    Value index(ScalarDataType dtype);
+    Value numeral(NumeralKind kind, ScalarDataType dtype);
+    Value index(ScalarDataType dtype) { return numeral(NumeralKind::Index, dtype); }
+    Value row_count(ScalarDataType dtype) { return numeral(NumeralKind::RowCount, dtype); }
+    Value iteration_width(ScalarDataType dtype) { return numeral(NumeralKind::IterationWidth, dtype); }
+    Value elem_count(ScalarDataType dtype) { return numeral(NumeralKind::ElemCount, dtype); }
+    Value bit_count(ScalarDataType dtype) { return numeral(NumeralKind::BitCount, dtype); }
 
     //
     // High-level stuff

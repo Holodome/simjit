@@ -81,7 +81,7 @@ reject_include() {
   local object="$base_dir/negative-${include_name//\//_}.o"
 
   printf '#include <%s>\nint main() { return 0; }\n' "$include_name" > "$source"
-  if "$cxx_bin" -std=c++17 -I "$install_dir/include" -c "$source" -o "$object" >/dev/null 2>&1; then
+  if "$cxx_bin" -std=c++20 -I "$install_dir/include" -c "$source" -o "$object" >/dev/null 2>&1; then
     printf 'unexpectedly compiled forbidden include: %s\n' "$include_name" >&2
     exit 1
   fi
@@ -116,6 +116,7 @@ CMAKE
 #include <simjit/dynamic_value.h>
 #include <simjit/jit.h>
 #include <simjit/nullable.h>
+#include <simjit/tsjit.h>
 
 #include <cstdint>
 
@@ -133,7 +134,7 @@ int main() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto func = vectorized_function<InputArr<I32>, OutputScalar<I32>>(ctx, "install-smoke-sum", build_sum_i32);
+    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "install-smoke-sum", build_sum_i32);
 
     int32_t input[1000];
     for (int32_t i = 0; i < 1000; ++i) {
@@ -145,6 +146,15 @@ int main() {
 
     if (output != 499500) {
         return 1;
+    }
+
+    simjit::tsjit::context().init();
+    auto ts_func = simjit::tsjit::vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(
+        simjit::tsjit::context(), "install-smoke-tsjit-sum", build_sum_i32);
+    output = 0;
+    ts_func(1000, input, &output);
+    if (output != 499500) {
+        return 3;
     }
 
     DynamicValue dynamic{};
@@ -204,7 +214,7 @@ int main() {
     JitContext ctx{};
     ctx.set_policy(CompilePolicy::Scalar);
 
-    auto func = vectorized_function<InputArr<I32>, OutputScalar<I32>>(ctx, "toolkit-install-smoke-sum", build_sum_i32);
+    auto func = vectorized_function<void(size_t, InputArr<I32>, OutputScalar<I32>)>(ctx, "toolkit-install-smoke-sum", build_sum_i32);
 
     int32_t input[1000];
     for (int32_t i = 0; i < 1000; ++i) {
@@ -271,7 +281,6 @@ require_file "$jit_install/include/simjit/jit.h"
 require_file "$jit_install/include/simjit/nullable.h"
 require_file "$jit_install/include/simjit/dynamic_value.h"
 require_file "$jit_install/include/simjit/detail/arena.h"
-require_file "$jit_install/include/simjit/detail/span.h"
 require_file "$jit_install/include/simjit/detail/expected.h"
 check_cmake_package_metadata "$jit_install"
 require_file "$jit_install/share/doc/simjit/LICENSE"

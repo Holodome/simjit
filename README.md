@@ -9,7 +9,7 @@ Simjit is a low-latency JIT compiler for column expressions.
 Required for the C++ library:
 
 - CMake 3.20 or newer
-- C++17 compiler
+- C++20 compiler
 - make (optional; used by the project build wrappers)
 - git submodules checked out
 
@@ -30,7 +30,7 @@ cmake -S . -B build/install-jit \
   -DCMAKE_INSTALL_PREFIX=/path/to/prefix
 
 cmake --build build/install-jit --target install
-````
+```
 
 Consumers can use the installed package through CMake:
 
@@ -84,7 +84,7 @@ int main() {
     JitContext ctx{};
 
     auto func =
-        vectorized_function<InputArr<F64>, InputArr<F64>, OutputArr<F64>>(
+        vectorized_function<void(size_t, InputArr<F64>, InputArr<F64>, OutputArr<F64>)>(
             ctx, "readme-revenue", build_revenue);
 
     double price[] = {10.0, 20.0, 30.0};

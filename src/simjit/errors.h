@@ -11,7 +11,7 @@
 #include <utility>
 
 #ifndef SIMJIT_ERROR_SOURCE_LOCATION
-#define SIMJIT_ERROR_SOURCE_LOCATION 1
+#define SIMJIT_ERROR_SOURCE_LOCATION 0
 #endif
 
 namespace simjit {
@@ -76,6 +76,7 @@ enum class ErrorSubKind : uint8_t {
     RootWidthsMismatch,                    // vector roots have incompatible widths
     MaskDTypeTooWide,                      // mask dtype exceeds target range
     WidthMismatch,                         // vector item width mismatch
+    EmptyFunction,                         // optimization removed every root of the function
 };
 
 struct ErrorInfo {
@@ -83,10 +84,10 @@ struct ErrorInfo {
     ErrorKind kind = ErrorKind::InternalInvariant;
     ErrorSubKind subkind = ErrorSubKind::None;
     std::string message{};
-#if SIMJIT_ERROR_SOURCE_LOCATION
-    const char *file = "";
+
+    // These two fields are always present, but filled only under SIMJIT_ERROR_SOURCE_LOCATION
+    const char *file = nullptr;
     int line = 0;
-#endif
 
     std::string verbose() const;
 };
@@ -101,7 +102,7 @@ public:
     constexpr ErrorKind kind() const noexcept { return info_.kind; }
     constexpr ErrorSubKind subkind() const noexcept { return info_.subkind; }
     constexpr ErrorSubKind vectorization_failure() const noexcept { return info_.subkind; }
-    std::string verbose() const noexcept { return info_.verbose(); }
+    std::string verbose() const { return info_.verbose(); }
 
     const char *what() const noexcept override { return info_.message.c_str(); }
 
@@ -116,7 +117,7 @@ private:
 #else
 
 #define simjit_exception(_module, _kind, _subkind, ...) \
-    throw ::simjit::SimjitException(::simjit::ErrorInfo{_module, _kind, _subkind, simjit::format(__VA_ARGS__)})
+    throw ::simjit::SimjitException(::simjit::ErrorInfo{_module, _kind, _subkind, ::simjit::format(__VA_ARGS__)})
 #endif
 
 } // namespace simjit

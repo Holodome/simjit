@@ -35,12 +35,19 @@
 #define SIMJIT_ALWAYS_INLINE inline
 #endif
 
-#if defined(__clang__)
-#define SIMJIT_NO_ASAN __attribute__((no_sanitize("address")))
-#elif defined(__GNUC__)
-#define SIMJIT_NO_ASAN __attribute__((no_sanitize_address))
+// Easy to do, no tradeoffs. The effect is marginal, however.
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 15)
+#define SIMJIT_MUSTTAIL [[clang::musttail]]
 #else
-#define SIMJIT_NO_ASAN
+#define SIMJIT_MUSTTAIL
+#endif
+
+// Used to mark function that I don't like seeing in backtraces. Clang only: GCC (tested on 16) ignores nodebug, so
+// wrappers stay visible in backtraces there.
+#if defined(__clang__)
+#define SIMJIT_NODEBUG __attribute__((nodebug))
+#else
+#define SIMJIT_NODEBUG
 #endif
 
 namespace simjit {

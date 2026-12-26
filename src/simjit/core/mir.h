@@ -85,10 +85,20 @@ struct AccStoreData {
     Step *arg;
 };
 
-struct AggResultData {
+struct Store1Data {
     Step *arg;
     ArgumentIdx dst{};
     size_t byte_offset{};
+};
+
+struct StoreBroadcastData {
+    Step *what;
+    ArgumentIdx dst{};
+};
+
+struct StoreCopyData {
+    ArgumentIdx src{};
+    ArgumentIdx dst{};
 };
 
 struct ArithReduceData {
@@ -120,6 +130,8 @@ struct IndexData {
     AccId acc;
     Step *inc;
 };
+
+struct RowCountData {};
 
 struct StoreInterleaveData {
     Step *even{};
@@ -288,7 +300,9 @@ enum class StepKind : uint8_t {
     FloatCast,
     BitCast,
     Compare,
-    AggResult,
+    Store1,
+    StoreBroadcast,
+    StoreCopy,
     VecReduce,
     MaskReduce,
     AccLoad,
@@ -309,6 +323,7 @@ enum class StepKind : uint8_t {
     Ternarylogic,
     CondStore,
     ScalarIndex,
+    RowCount,
     ScalarArithBinaryOverflow,
     VecConst,
     VecPermute,
@@ -355,12 +370,15 @@ private:
         LoadData load;
         LoadDeinterleaveData load_deinterleave;
         AccStoreData acc_store;
-        AggResultData agg_result;
+        Store1Data store1;
+        StoreBroadcastData store_broadcast;
+        StoreCopyData store_copy;
         ArithReduceData ab_reduce;
         PredicateReduceData lb_reduce;
         CombineMaskData combine_mask;
         VecConstData vec_const;
         IndexData index;
+        RowCountData row_count;
         ScatterData scatter;
         PackData pack;
         Pack128Data pack128;
@@ -412,7 +430,9 @@ enum class AllowedDataTypes : uint8_t {
     X(count_mask, MaskCount, arg, Scalar)                                         \
     X(cmp, Compare, cmp, ScalarOrMask)                                            \
     X(acc_load, AccLoad, acc_move, Any)                                           \
-    X(agg_result, AggResult, agg_result, Scalar)                                  \
+    X(store1, Store1, store1, Scalar)                                             \
+    X(store_broadcast, StoreBroadcast, store_broadcast, Scalar)                   \
+    X(store_copy, StoreCopy, store_copy, Scalar)                                  \
     X(vec_reduce, VecReduce, ab_reduce, Scalar)                                   \
     X(mask_reduce, MaskReduce, lb_reduce, Scalar)                                 \
     X(acc_store, AccStore, acc_store, Any)                                        \
@@ -426,6 +446,7 @@ enum class AllowedDataTypes : uint8_t {
     X(ternarylogic, Ternarylogic, ternarylogic, Vec)                              \
     X(cond_store, CondStore, cond_store, ScalarOrVec)                             \
     X(scalar_index, ScalarIndex, index, Scalar)                                   \
+    X(row_count, RowCount, row_count, Any)                                        \
     X(ab_overflow, ScalarArithBinaryOverflow, ab_overflow, Scalar)                \
     X(vec_const, VecConst, vec_const, Vec)                                        \
     X(vec_permute, VecPermute, vec_permute, Vec)                                  \
@@ -479,7 +500,7 @@ MIR_STEP_DATA_LIST(STEP_DATA)
 
 #undef STEP_DATA
 
-template <typename Fn> SIMJIT_NO_ASAN void step_recurse(Step *step, Fn process) {
+template <typename Fn> void step_recurse(Step *step, Fn process) {
     switch (step->kind) {
     case StepKind::Const:
     case StepKind::VecConst:
@@ -488,6 +509,7 @@ template <typename Fn> SIMJIT_NO_ASAN void step_recurse(Step *step, Fn process) 
     case StepKind::AccLoad:
     case StepKind::LoadSplat:
     case StepKind::ScalarIndex:
+    case StepKind::RowCount:
         break;
 
         SIMJIT_MATCH (StepKind::VecIndex) {
@@ -578,10 +600,15 @@ template <typename Fn> SIMJIT_NO_ASAN void step_recurse(Step *step, Fn process) 
             process(data.right);
             break;
         }
-        SIMJIT_MATCH (StepKind::AggResult) {
+        SIMJIT_MATCH (StepKind::Store1) {
             process(data.arg);
             break;
         }
+        SIMJIT_MATCH (StepKind::StoreBroadcast) {
+            process(data.what);
+            break;
+        }
+        SIMJIT_MATCH (StepKind::StoreCopy) { break; }
         SIMJIT_MATCH (StepKind::Select) {
             process(data.cond);
             process(data.truthy);
@@ -677,34 +704,32 @@ inline bool step_is_zero(const Step *step) noexcept {
     return step->is(StepKind::Const) && step->step_data<StepKind::Const>().is_zero();
 }
 
-template <typename Fn> SIMJIT_NO_ASAN void traverse_steps_postorder_impl(Step *step, Fn &fn);
-template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state);
+template <typename Fn> void traverse_steps_postorder_impl(Step *step, Fn &fn);
+template <typename Fn> void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state);
 
 template <typename Fn> struct PostorderRecurse {
     Fn &fn;
 
-    SIMJIT_NO_ASAN void operator()(Step *s) { traverse_steps_postorder_impl(s, fn); }
+    void operator()(Step *s) { traverse_steps_postorder_impl(s, fn); }
 };
 
 template <typename Fn> struct UniquePostorderRecurse {
     Fn &fn;
     std::vector<uint8_t> &state;
 
-    SIMJIT_NO_ASAN void operator()(Step *s) { traverse_steps_postorder_unique_impl(s, fn, state); }
+    void operator()(Step *s) { traverse_steps_postorder_unique_impl(s, fn, state); }
 };
 
-template <typename Fn> SIMJIT_NO_ASAN void traverse_steps_postorder_impl(Step *step, Fn &fn) {
+template <typename Fn> void traverse_steps_postorder_impl(Step *step, Fn &fn) {
     step_recurse(step, PostorderRecurse<Fn>{fn});
     fn(step);
 }
 
-template <typename Fn> SIMJIT_NO_ASAN void traverse_steps_postorder(Step *step, Fn &&fn) {
+template <typename Fn> void traverse_steps_postorder(Step *step, Fn &&fn) {
     traverse_steps_postorder_impl(step, fn);
 }
 
-template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state) {
+template <typename Fn> void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std::vector<uint8_t> &state) {
     enum : uint8_t {
         White = 0,
         Gray = 1,
@@ -721,13 +746,11 @@ SIMJIT_NO_ASAN void traverse_steps_postorder_unique_impl(Step *step, Fn &fn, std
     fn(step);
 }
 
-template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique(Step *step, std::vector<uint8_t> &state, Fn &&fn) {
+template <typename Fn> void traverse_steps_postorder_unique(Step *step, std::vector<uint8_t> &state, Fn &&fn) {
     traverse_steps_postorder_unique_impl(step, fn, state);
 }
 
-template <typename Fn>
-SIMJIT_NO_ASAN void traverse_steps_postorder_unique(size_t step_count, nonstd::span<Step *const> roots, Fn fn) {
+template <typename Fn> void traverse_steps_postorder_unique(size_t step_count, std::span<Step *const> roots, Fn fn) {
     std::vector<uint8_t> state(step_count, 0);
     for (Step *s : roots) {
         traverse_steps_postorder_unique(s, state, fn);
@@ -779,7 +802,7 @@ struct InterleaveInfo {
 };
 
 struct Function {
-    Context *ctx;
+    CompilationContext *ctx;
     const hir::Function *source_hir = nullptr;
     ArenaArray<ArgumentDecl> args;
     AccumulatorInfo accs;
@@ -812,12 +835,15 @@ constexpr bool is_scalar_step(StepKind kind) noexcept {
     case StepKind::IntCast:
     case StepKind::FloatCast:
     case StepKind::Compare:
-    case StepKind::AggResult:
+    case StepKind::Store1:
+    case StepKind::StoreBroadcast:
+    case StepKind::StoreCopy:
     case StepKind::PredicateNot:
     case StepKind::Select:
     case StepKind::AccLoad:
     case StepKind::AccStore:
     case StepKind::ScalarIndex:
+    case StepKind::RowCount:
     case StepKind::Scatter:
     case StepKind::Pack:
     case StepKind::Pack128:
@@ -837,9 +863,6 @@ constexpr bool is_scalar_step(StepKind kind) noexcept {
 }
 
 std::vector<uint8_t> generate_bit_permute_lut(uint64_t func);
-
-const char *i128_div_helper_symbol(ArithBinaryOp op);
-void *i128_div_helper_address(ArithBinaryOp op);
 
 } // namespace mir
 } // namespace simjit
