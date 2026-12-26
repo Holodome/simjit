@@ -667,6 +667,15 @@ struct CompileState {
         return result;
     }
 
+    // Needed to be called after signed arithmetic operations
+    void maybe_sext_small_int(const GpR &x, ScalarDataType sdtype) {
+        if (sdtype == ScalarDataType::I16) {
+            cc.sxth(x, x);
+        } else if (sdtype == ScalarDataType::I8) {
+            cc.sxtb(x, x);
+        }
+    }
+
     GpR create_int_reg(ScalarDataType scalar) {
         SIMJIT_ASSERT(is_simple_int_dtype(scalar));
         return cc.new_gp(scalar_dtype_to_asmjit(scalar));
@@ -1261,14 +1270,6 @@ struct CompileState {
     AnyR scalar_arith_binary(const Step *step, SuggestedReg *suggested_dst) {
         auto &data = step->step_data<StepKind::ArithBinary>();
         ScalarDataType sdtype = step->dtype.as_scalar();
-        auto handle_i8_i16 = [&](const GpR &result) {
-            if (sdtype == ScalarDataType::I16) {
-                cc.sxth(result, result);
-            } else if (sdtype == ScalarDataType::I8) {
-                cc.sxtb(result, result);
-            }
-        };
-
         if (is_float_dtype(sdtype)) {
             VecR left = float_subexpr(data.left);
             VecR right = float_subexpr(data.right);
@@ -1291,30 +1292,16 @@ struct CompileState {
 
         GpR left = int_subexpr(data.left);
         GpR result = create_int_reg(sdtype);
-        auto sign_extend_i8_i16_left = [&]() {
-            if (sdtype == ScalarDataType::I16) {
-                cc.sxth(result, left);
-                left = result;
-            } else if (sdtype == ScalarDataType::I8) {
-                cc.sxtb(result, left);
-                left = result;
-            }
-        };
-        auto sign_extend_i8_i16_left_in_place = [&]() {
-            if (sdtype == ScalarDataType::I16) {
-                cc.sxth(left, left);
-            } else if (sdtype == ScalarDataType::I8) {
-                cc.sxtb(left, left);
-            }
-        };
-        auto mask_i8_i16_shift_right_into_result = [&](GpR &value) {
+        auto mask_i8_i16_shift_right_into_result = [this, sdtype](const GpR &result, const GpR &value) -> GpR {
             if (sdtype == ScalarDataType::I16) {
                 cc.and_(result, value, 15);
-                value = result;
-            } else if (sdtype == ScalarDataType::I8) {
-                cc.and_(result, value, 7);
-                value = result;
+                return result;
             }
+            if (sdtype == ScalarDataType::I8) {
+                cc.and_(result, value, 7);
+                return result;
+            }
+            return value;
         };
         if (SIMJIT_A64_ASMJIT_CONST_OPS && data.right->is(StepKind::Const)) {
             ConstData right_const = data.right->step_data<StepKind::Const>();
@@ -1323,11 +1310,11 @@ struct CompileState {
                 switch (data.op) {
                 case ArithBinaryOp::Add:
                     cc.add(result, left, imm);
-                    handle_i8_i16(result);
+                    maybe_sext_small_int(result, sdtype);
                     break;
                 case ArithBinaryOp::Sub:
                     cc.sub(result, left, imm);
-                    handle_i8_i16(result);
+                    maybe_sext_small_int(result, sdtype);
                     break;
                 default: SIMJIT_UNREACHABLE();
                 }
@@ -1357,7 +1344,13 @@ struct CompileState {
                              data.op == ArithBinaryOp::RotateRight)) {
                 switch (data.op) {
                 case ArithBinaryOp::ShiftRightArith:
-                    sign_extend_i8_i16_left();
+                    if (sdtype == ScalarDataType::I16) {
+                        cc.sxth(result, left);
+                        left = result;
+                    } else if (sdtype == ScalarDataType::I8) {
+                        cc.sxtb(result, left);
+                        left = result;
+                    }
                     cc.asr(result, left, imm);
                     break;
                 case ArithBinaryOp::ShiftRightLogical:
@@ -1370,11 +1363,11 @@ struct CompileState {
                         left = result;
                     }
                     cc.lsr(result, left, imm);
-                    handle_i8_i16(result);
+                    maybe_sext_small_int(result, sdtype);
                     break;
                 case ArithBinaryOp::ShiftLeftLogical:
                     cc.lsl(result, left, imm);
-                    handle_i8_i16(result);
+                    maybe_sext_small_int(result, sdtype);
                     break;
                 case ArithBinaryOp::RotateLeft: cc.ror(result, left, scalar_dtype_bits(sdtype) - imm); break;
                 case ArithBinaryOp::RotateRight: cc.ror(result, left, imm); break;
@@ -1388,15 +1381,15 @@ struct CompileState {
         switch (data.op) {
         case ArithBinaryOp::Add:
             cc.add(result, left, right);
-            handle_i8_i16(result);
+            maybe_sext_small_int(result, sdtype);
             break;
         case ArithBinaryOp::Sub:
             cc.sub(result, left, right);
-            handle_i8_i16(result);
+            maybe_sext_small_int(result, sdtype);
             break;
         case ArithBinaryOp::Mul:
             cc.mul(result, left, right);
-            handle_i8_i16(result);
+            maybe_sext_small_int(result, sdtype);
             break;
         case ArithBinaryOp::Mul64SE: cc.smull(result, left.w(), right.w()); break;
         case ArithBinaryOp::Mul64ZE: cc.umull(result, left.w(), right.w()); break;
@@ -1419,15 +1412,6 @@ struct CompileState {
             cc.csel(result, left, right, aja64::CondCode::kGT);
             break;
         case ArithBinaryOp::UMin:
-            if (sdtype == ScalarDataType::I8 || sdtype == ScalarDataType::I16) {
-                GpR cmp_left = zero_extend_small_int_for_unsigned_cmp(left, sdtype);
-                GpR cmp_right = zero_extend_small_int_for_unsigned_cmp(right, sdtype);
-                cc.cmp(cmp_left, cmp_right);
-            } else {
-                cc.cmp(left, right);
-            }
-            cc.csel(result, left, right, aja64::CondCode::kLO);
-            break;
         case ArithBinaryOp::UMax:
             if (sdtype == ScalarDataType::I8 || sdtype == ScalarDataType::I16) {
                 GpR cmp_left = zero_extend_small_int_for_unsigned_cmp(left, sdtype);
@@ -1436,19 +1420,23 @@ struct CompileState {
             } else {
                 cc.cmp(left, right);
             }
-            cc.csel(result, left, right, aja64::CondCode::kHI);
+            cc.csel(result, left, right, data.op == ArithBinaryOp::UMax ? aja64::CondCode::kHI : aja64::CondCode::kLO);
             break;
         case ArithBinaryOp::And: cc.and_(result, left, right); break;
         case ArithBinaryOp::Or: cc.orr(result, left, right); break;
         case ArithBinaryOp::Xor: cc.eor(result, left, right); break;
         case ArithBinaryOp::AndNot: cc.bic(result, right, left); break;
         case ArithBinaryOp::ShiftRightArith:
-            mask_i8_i16_shift_right_into_result(right);
-            sign_extend_i8_i16_left_in_place();
+            right = mask_i8_i16_shift_right_into_result(result, right);
+            if (sdtype == ScalarDataType::I16) {
+                cc.sxth(left, left);
+            } else if (sdtype == ScalarDataType::I8) {
+                cc.sxtb(left, left);
+            }
             cc.asr(result, left, right);
             break;
         case ArithBinaryOp::ShiftRightLogical:
-            mask_i8_i16_shift_right_into_result(right);
+            right = mask_i8_i16_shift_right_into_result(result, right);
             if (sdtype == ScalarDataType::I16) {
                 if (refcounts[data.left->id] <= 1) {
                     cc.uxth(left, left);
@@ -1467,21 +1455,21 @@ struct CompileState {
                 }
             }
             cc.lsr(result, left, right);
-            handle_i8_i16(result);
+            maybe_sext_small_int(result, sdtype);
             break;
         case ArithBinaryOp::ShiftLeftLogical:
-            mask_i8_i16_shift_right_into_result(right);
+            right = mask_i8_i16_shift_right_into_result(result, right);
             cc.lsl(result, left, right);
-            handle_i8_i16(result);
+            maybe_sext_small_int(result, sdtype);
             break;
         case ArithBinaryOp::RotateLeft: {
-            mask_i8_i16_shift_right_into_result(right);
+            right = mask_i8_i16_shift_right_into_result(result, right);
             cc.neg(result, right);
             cc.ror(result, left, result);
             break;
         }
         case ArithBinaryOp::RotateRight:
-            mask_i8_i16_shift_right_into_result(right);
+            right = mask_i8_i16_shift_right_into_result(result, right);
             cc.ror(result, left, right);
             break;
         }
@@ -1723,23 +1711,17 @@ struct CompileState {
 
         GpR arg = int_subexpr(data.arg);
         GpR result = create_int_reg(sdtype);
-        auto handle_i8_i16 = [&]() {
-            if (sdtype == ScalarDataType::I16) {
-                cc.sxth(result, result);
-            } else if (sdtype == ScalarDataType::I8) {
-                cc.sxtb(result, result);
-            }
-        };
+
         switch (data.op) {
         case ArithUnaryOp::Not: cc.mvn(result, arg); break;
         case ArithUnaryOp::Negate:
             cc.neg(result, arg);
-            handle_i8_i16();
+            maybe_sext_small_int(result, sdtype);
             break;
         case ArithUnaryOp::Abs:
             cc.cmp(arg, 0);
             cc.csneg(result, arg, arg, aja64::CondCode::kGE);
-            handle_i8_i16();
+            maybe_sext_small_int(result, sdtype);
             break;
         case ArithUnaryOp::Lzcnt:
             if (sdtype == ScalarDataType::I8) {
