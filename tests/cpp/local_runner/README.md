@@ -2,7 +2,9 @@
 
 `build/debug/local_runner` executes existing native `tests.jsonl` bundles without temporary source files, object files,
 shared libraries, subprocess compilation, or `dlopen`. It is a developer-only target and requires the C++, LLVM, and
-AsmJit backends plus Clang headers, `libclang-cpp`, and Google Benchmark.
+AsmJit backends plus Clang headers, `libclang-cpp`, and Google Benchmark >= 1.8: benchmark registration passes
+`std::string` names to `benchmark::RegisterBenchmark`, an overload that only exists from 1.8.0 onward (older releases
+take `const char*` only, and the build fails with a `no matching function` error).
 
 ```sh
 make local-runner

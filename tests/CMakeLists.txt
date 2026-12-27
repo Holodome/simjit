@@ -67,7 +67,9 @@ if(SIMJIT_ENABLE_LLVM)
     NAMES clang/CodeGen/CodeGenAction.h
     HINTS "${LOCAL_RUNNER_LLVM_INCLUDEDIR}"
     NO_DEFAULT_PATH)
-  find_package(benchmark QUIET CONFIG)
+  # run_registered_benchmarks passes std::string names to RegisterBenchmark; that overload exists only in
+  # Google Benchmark >= 1.8 (1.7 and older take const char* only).
+  find_package(benchmark 1.8 QUIET CONFIG)
 
   if(NOT LOCAL_RUNNER_CLANG)
     list(APPEND LOCAL_RUNNER_MISSING_DEPENDENCIES "${LOCAL_RUNNER_CLANG_DIAGNOSTICS}")
@@ -81,7 +83,8 @@ if(SIMJIT_ENABLE_LLVM)
       "LLVM ${SIMJIT_LLVM_MAJOR} Clang CodeGen headers in ${LOCAL_RUNNER_LLVM_INCLUDEDIR}")
   endif()
   if(NOT TARGET benchmark::benchmark)
-    list(APPEND LOCAL_RUNNER_MISSING_DEPENDENCIES "Google Benchmark CMake package (benchmark::benchmark)")
+    list(APPEND LOCAL_RUNNER_MISSING_DEPENDENCIES
+      "Google Benchmark CMake package >= 1.8 (benchmark::benchmark)")
   endif()
 endif()
 
