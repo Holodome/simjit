@@ -2089,7 +2089,8 @@ static void rewrite_stores_to_store_li(FunctionBuilderImpl *impl) {
                 if (kind == StepKind::Load && what->step_data<StepKind::Load>().idx == store.addr) {
                     supported = false;
                 }
-                if (supported && what->dtype != ScalarDataType::I128) {
+                if (what->dtype == ScalarDataType::I128 && kind != StepKind::Load) { supported = false; }
+                if (supported) {
                     impl->li_roots.push_back(impl->sm.store_li({what, store.addr, true}, what->dtype));
                     continue;
                 }
@@ -2205,7 +2206,9 @@ void FunctionBuilder::store_li(Value value, Argument dst, bool all_rows) {
         invalid_type("StoreLI value cannot be index numeral");
     }
     if (kind == StepKind::Load && !all_rows) { invalid_type("StoreLI load value requires broadcast"); }
-    if (value.step_->dtype == ScalarDataType::I128) { invalid_type("StoreLI does not support i128"); }
+    if (value.step_->dtype == ScalarDataType::I128 && kind != StepKind::Load) {
+        invalid_type("StoreLI supports i128 only for load copies");
+    }
 
     const ArgumentDecl &func_arg = impl_->get_arg(dst.idx_);
     check_store_dst(func_arg, value.step_, StepKind::StoreLI);

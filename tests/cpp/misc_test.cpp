@@ -306,6 +306,11 @@ static void add_store_li_tests(std::vector<Test> &tests) {
         Argument src = b.arg(I1);
         b.store_li(b.load_predicate(src), b.arg(I1), true);
     });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Argument src = b.arg(I128);
+        b.store_li(b.load(src), b.arg(I128), true);
+    });
+    add_valid(tests, [](FunctionBuilder &b) { b.store(b.input_arg(I128), b.arg(I128)); });
     add_valid(tests, [](FunctionBuilder &b) { b.store(b.i64(0x1122334455667788), b.arg(I64)); });
     add_valid(tests, [](FunctionBuilder &b) { b.store(b.i32(7), b.arg(I32)); });
     add_valid(tests, [](FunctionBuilder &b) { b.store(b.true_(), b.arg(I1)); });

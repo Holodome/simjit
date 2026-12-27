@@ -431,8 +431,8 @@ def func(n, src, dst):
                          },
                          PASS_ALL});
 
-    // Public i128 values desugar during build into i64 pair accesses. The
-    // test harness treats the marked i128 carriers as two i64 values per row.
+    // Whole-column i128 copies lower to StoreCopy (one memcpy), leaving both
+    // carriers unmarked, so the harness generates whole __int128 values per row.
     tests.push_back(Test{[](FunctionBuilder &b) {
                              Argument src = b.arg(I128);
                              Argument dst = b.arg(I128);
