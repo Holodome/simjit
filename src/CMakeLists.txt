@@ -18,6 +18,8 @@ option(SIMJIT_ENABLE_ERROR_SOURCE_LOCATION "Embed source file and line into stru
 option(SIMJIT_ENABLE_TSAN "Enable TSAN" OFF)
 option(SIMJIT_ENABLE_LTO "Enable LTO/IPO for release-style builds" ON)
 set(SIMJIT_LTO_MODE "AUTO" CACHE STRING "LTO mode: AUTO, THIN, or FULL")
+set(SIMJIT_LLVM_SYSTEM_LIBS "" CACHE STRING
+  "Override llvm-config --system-libs for the LLVM backend (linker items, e.g. -lz;libzstd.a)")
 set_property(CACHE SIMJIT_LTO_MODE PROPERTY STRINGS AUTO THIN FULL)
 if(CMAKE_SOURCE_DIR STREQUAL SIMJIT_SOURCE_ROOT)
   set(SIMJIT_ENABLE_INSTALL_DEFAULT ON)
@@ -412,12 +414,36 @@ function(simjit_query_llvm_config prefix)
     OUTPUT_VARIABLE libs
     OUTPUT_STRIP_TRAILING_WHITESPACE
     COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(
+    COMMAND "${llvm_config}" --system-libs ${SIMJIT_LLVM_COMPONENTS}
+    OUTPUT_VARIABLE system_libs
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
 
   separate_arguments(cxxflags_list NATIVE_COMMAND "${cxxflags}")
   separate_arguments(ldflags_list NATIVE_COMMAND "${ldflags}")
   separate_arguments(libs_list NATIVE_COMMAND "${libs}")
+  separate_arguments(system_libs_list NATIVE_COMMAND "${system_libs}")
   list(FILTER cxxflags_list EXCLUDE REGEX "^-fno-exceptions$")
   list(FILTER cxxflags_list EXCLUDE REGEX "^-std\=c\\+\\+17$")
+
+  # Static-component LLVM distributions need the transitive system libraries recorded by --system-libs (zlib,
+  # zstd, terminfo, libxml2); shared libLLVM builds resolve them through DT_NEEDED and print nothing here.
+  # Release tarball llvm-config binaries bake build-host paths for static system libraries, for example
+  # /usr/lib/<triplet>/libzstd.a, so drop path entries that do not exist on this host. Set
+  # SIMJIT_LLVM_SYSTEM_LIBS to override the detection entirely.
+  if(SIMJIT_LLVM_SYSTEM_LIBS)
+    separate_arguments(system_libs_list NATIVE_COMMAND "${SIMJIT_LLVM_SYSTEM_LIBS}")
+  else()
+    set(existing_system_libs "")
+    foreach(entry IN LISTS system_libs_list)
+      if(entry MATCHES "/" AND NOT EXISTS "${entry}")
+        continue()
+      endif()
+      list(APPEND existing_system_libs "${entry}")
+    endforeach()
+    set(system_libs_list "${existing_system_libs}")
+  endif()
 
   set(${prefix}_VERSION "${version}" PARENT_SCOPE)
   set(${prefix}_BINDIR "${bindir}" PARENT_SCOPE)
@@ -425,7 +451,7 @@ function(simjit_query_llvm_config prefix)
   set(${prefix}_INCLUDEDIR "${includedir}" PARENT_SCOPE)
   set(${prefix}_CXXFLAGS "${cxxflags_list}" PARENT_SCOPE)
   set(${prefix}_LDFLAGS "${ldflags_list}" PARENT_SCOPE)
-  set(${prefix}_LIBS "${libs_list}" PARENT_SCOPE)
+  set(${prefix}_LIBS "${libs_list};${system_libs_list}" PARENT_SCOPE)
 endfunction()
 
 simjit_configure_lto()
