@@ -187,14 +187,44 @@ static std::string exception_message(const std::exception &e, std::optional<Erro
     return e.what();
 }
 
+// Pack defines only elements [0, packed_count) of its destination buffer, so the bundle marks each packed
+// destination with the index of the argument that receives the packed count.
+static std::vector<size_t> pack_dst_size_args(const hir::Function *func) {
+    std::vector<size_t> dst_size_args(func->args.size(), SIZE_MAX);
+    std::vector<uint8_t> state(func->step_id_count, 0);
+    for (hir::Step *root : func->step_roots) {
+        hir::traverse_steps_postorder_unique(root, state, [&](hir::Step *step) {
+            ArgumentIdx dst;
+            AccIdx acc_idx;
+            switch (step->kind) {
+            case hir::StepKind::Pack:
+                dst = step->step_data<hir::StepKind::Pack>().dst;
+                acc_idx = step->step_data<hir::StepKind::Pack>().dst_size_acc;
+                break;
+            case hir::StepKind::Pack128:
+                dst = step->step_data<hir::StepKind::Pack128>().dst;
+                acc_idx = step->step_data<hir::StepKind::Pack128>().dst_size_acc;
+                break;
+            default: return;
+            }
+            dst_size_args[dst] = func->accs[acc_idx].dst_arg;
+        });
+    }
+    return dst_size_args;
+}
+
 static std::string schema_json(const hir::Function *func) {
     const auto &args = func->args;
     const auto &usages = func->argument_usage;
+    std::vector<size_t> pack_dst_sizes = pack_dst_size_args(func);
     std::string result = "{ \"args\": [";
     for (size_t i = 0; i < args.size(); ++i) {
         const auto &arg = args[i];
+        size_t dst_size_arg = pack_dst_sizes[arg.idx];
         std::string kind;
-        if (bool(usages[i] & hir::ArgumentUsage::BoundedIndex)) {
+        if (dst_size_arg != SIZE_MAX) {
+            kind = "packed";
+        } else if (bool(usages[i] & hir::ArgumentUsage::BoundedIndex)) {
             kind = "sv";
         } else if (bool(usages[i] & hir::ArgumentUsage::SafetyCheck)) {
             kind = "safety";
@@ -206,7 +236,10 @@ static std::string schema_json(const hir::Function *func) {
         } else {
             kind = "in";
         }
-        result += std::format("{{ \"dtype\": \"{}\", \"kind\": \"{}\"}}", show_scalar_dtype(arg.dtype), kind);
+        std::string pack_size;
+        if (dst_size_arg != SIZE_MAX) { pack_size = std::format(", \"dst_size\": {}", dst_size_arg); }
+        result +=
+            std::format("{{ \"dtype\": \"{}\", \"kind\": \"{}\"{}}}", show_scalar_dtype(arg.dtype), kind, pack_size);
         if (i + 1 != args.size()) { result += ','; }
     }
     result += "]}";

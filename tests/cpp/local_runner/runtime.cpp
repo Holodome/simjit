@@ -362,13 +362,28 @@ size_t run_registered_benchmarks(const std::vector<BenchmarkInvocationPtr> &invo
 }
 
 bool is_output(BundleArgumentKind kind) {
-    return kind == BundleArgumentKind::Output || kind == BundleArgumentKind::OutputScalar ||
-           kind == BundleArgumentKind::SafetyCheck;
+    return kind == BundleArgumentKind::Output || kind == BundleArgumentKind::PackedOutput ||
+           kind == BundleArgumentKind::OutputScalar || kind == BundleArgumentKind::SafetyCheck;
 }
 
 std::string_view lowering_kind(const BundleCase &item, const Implementation &implementation) {
     if (item.variant.ends_with("-scalar") || implementation.bundle_name.ends_with("_s")) return "scalar";
     return "vector";
+}
+
+// Pack defines only elements [0, packed_count) of its destination; the count is read from the dst_size argument
+// output of the same implementation run. Values beyond the count are undefined and must not participate in
+// cross-backend comparison.
+size_t packed_count_of(const std::vector<std::byte> &count_output, ScalarDataType dtype, size_t rows) {
+    int64_t count = 0;
+    if (dtype == ScalarDataType::I64) {
+        std::memcpy(&count, count_output.data(), sizeof(count));
+    } else {
+        int32_t narrow = 0;
+        std::memcpy(&narrow, count_output.data(), sizeof(narrow));
+        count = narrow;
+    }
+    return static_cast<size_t>(std::clamp<int64_t>(count, 0, static_cast<int64_t>(rows)));
 }
 
 CaseResult execute_case(const BundleCase &item, const RunnerOptions &options) {
@@ -420,6 +435,12 @@ CaseResult execute_case(const BundleCase &item, const RunnerOptions &options) {
             return result;
         }
 
+        std::vector<size_t> output_slots(item.args.size(), SIZE_MAX);
+        size_t next_output_slot = 0;
+        for (size_t i = 0; i < item.args.size(); ++i) {
+            if (is_output(item.args[i].kind)) { output_slots[i] = next_output_slot++; }
+        }
+
         size_t baseline = stable.front();
         for (size_t implementation_index : std::span(stable).subspan(1)) {
             size_t output_index = 0;
@@ -432,7 +453,16 @@ CaseResult execute_case(const BundleCase &item, const RunnerOptions &options) {
                 ScalarDataType value_dtype =
                     item.args[arg_index].interleaved_half_dtype.value_or(item.args[arg_index].dtype);
                 size_t value_count = options.rows * (item.args[arg_index].interleaved_half_dtype ? 2 : 1);
-                for (size_t row = 0; row < value_count; ++row) {
+                size_t compare_count = value_count;
+                if (item.args[arg_index].kind == BundleArgumentKind::PackedOutput) {
+                    size_t size_arg_index = *item.args[arg_index].dst_size_arg;
+                    compare_count = std::min(
+                        packed_count_of(implementation_outputs[implementation_index][output_slots[size_arg_index]],
+                                        item.args[size_arg_index].dtype, options.rows),
+                        packed_count_of(implementation_outputs[baseline][output_slots[size_arg_index]],
+                                        item.args[size_arg_index].dtype, options.rows));
+                }
+                for (size_t row = 0; row < compare_count; ++row) {
                     if (row_value_equal(value_dtype, left.data(), right.data(), row)) continue;
                     ++mismatch_count;
                     if (mismatch_count <= 40) {

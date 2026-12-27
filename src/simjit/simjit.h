@@ -591,6 +591,12 @@ public:
     void store(Predicate a, Argument dst);
     void cond_store(Value a, MaybePredicate cond, Argument dst, LoadStoreKind kind = LoadStoreKind::Unaligned);
     void cond_store(Predicate a, MaybePredicate cond, Argument dst);
+    // Appends elements of `a` where `cond` is true to `dst` in row order and writes the number of appended elements
+    // to `dst_size`.
+    //
+    // `dst` must have capacity for at least row_count elements: the worst case where every row passes `cond`. Only
+    // elements [0, packed_count) of `dst` are defined after the call, where packed_count is the value written to
+    // `dst_size`. Elements [packed_count, row_count) are undefined.
     void pack(Value a, Predicate cond, Argument dst, Argument dst_size);
     void scatter(Value a, Value idx, Argument dst);
     void cond_scatter(Value a, Value idx, MaybePredicate cond, Argument dst);

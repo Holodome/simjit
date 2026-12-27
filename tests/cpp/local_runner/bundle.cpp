@@ -71,6 +71,7 @@ static ScalarDataType parse_dtype(llvm::StringRef text, size_t line) {
 static BundleArgumentKind parse_kind(llvm::StringRef text, size_t line) {
     if (text == "in") return BundleArgumentKind::Input;
     if (text == "out") return BundleArgumentKind::Output;
+    if (text == "packed") return BundleArgumentKind::PackedOutput;
     if (text == "outs") return BundleArgumentKind::OutputScalar;
     if (text == "safety") return BundleArgumentKind::SafetyCheck;
     if (text == "sv") return BundleArgumentKind::Sequence;
@@ -217,9 +218,26 @@ BundleCasePtr parse_bundle_line(std::string_view line, size_t line_number, size_
         if (auto value = arg->getString("interleaved_dtype")) {
             interleaved_half_dtype = parse_dtype(*value, line_number);
         }
-        item->args.push_back(ArgumentInfo{parse_dtype(required_string(*arg, "dtype", line_number), line_number),
-                                          parse_kind(required_string(*arg, "kind", line_number), line_number),
-                                          interleaved_half_dtype});
+        BundleArgumentKind kind = parse_kind(required_string(*arg, "kind", line_number), line_number);
+        std::optional<size_t> dst_size_arg{};
+        if (auto value = arg->getInteger("dst_size")) { dst_size_arg = static_cast<size_t>(*value); }
+        if (kind == BundleArgumentKind::PackedOutput && !dst_size_arg) {
+            throw std::runtime_error(std::format("bundle line {} has a packed output without dst_size", line_number));
+        }
+        if (kind != BundleArgumentKind::PackedOutput && dst_size_arg) {
+            throw std::runtime_error(std::format("bundle line {} has dst_size on a non-packed argument", line_number));
+        }
+        item->args.push_back(ArgumentInfo{parse_dtype(required_string(*arg, "dtype", line_number), line_number), kind,
+                                          interleaved_half_dtype, dst_size_arg});
+    }
+    for (size_t i = 0; i < item->args.size(); ++i) {
+        const ArgumentInfo &arg = item->args[i];
+        if (arg.kind != BundleArgumentKind::PackedOutput) { continue; }
+        if (*arg.dst_size_arg >= item->args.size() ||
+            item->args[*arg.dst_size_arg].kind != BundleArgumentKind::OutputScalar) {
+            throw std::runtime_error(std::format(
+                "bundle line {} packed output {} does not reference an output scalar argument", line_number, i));
+        }
     }
 
     for (const auto &code_value : *codes) {

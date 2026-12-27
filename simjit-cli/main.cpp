@@ -195,9 +195,35 @@ static const char *bundle_variant_name() {
     return cli_opts.is_scalar ? "arm-scalar" : "arm-vector";
 }
 
+// Pack defines only elements [0, packed_count) of its destination buffer, so the bundle marks each packed
+// destination with the index of the argument that receives the packed count.
+static std::vector<size_t> pack_dst_size_args(const simjit::hir::Function *func) {
+    std::vector<size_t> dst_size_args(func->args.size(), SIZE_MAX);
+    std::vector<uint8_t> state(func->step_id_count, 0);
+    for (simjit::hir::Step *root : func->step_roots) {
+        simjit::hir::traverse_steps_postorder_unique(root, state, [&](simjit::hir::Step *step) {
+            simjit::ArgumentIdx dst;
+            simjit::AccIdx acc_idx;
+            switch (step->kind) {
+            case simjit::hir::StepKind::Pack:
+                dst = step->step_data<simjit::hir::StepKind::Pack>().dst;
+                acc_idx = step->step_data<simjit::hir::StepKind::Pack>().dst_size_acc;
+                break;
+            case simjit::hir::StepKind::Pack128:
+                dst = step->step_data<simjit::hir::StepKind::Pack128>().dst;
+                acc_idx = step->step_data<simjit::hir::StepKind::Pack128>().dst_size_acc;
+                break;
+            default: return;
+            }
+            dst_size_args[dst] = func->accs[acc_idx].dst_arg;
+        });
+    }
+    return dst_size_args;
+}
+
 static const char *bundle_arg_kind(simjit::hir::ArgumentUsage usage) {
     if (bool(usage & simjit::hir::ArgumentUsage::BoundedIndex)) { return "sv"; }
-    if (bool(usage & simjit::hir::ArgumentUsage::SafetyCheck)) { return "checked"; }
+    if (bool(usage & simjit::hir::ArgumentUsage::SafetyCheck)) { return "safety"; }
     if (bool(usage & simjit::hir::ArgumentUsage::AggregateWrite)) { return "outs"; }
     if (bool(usage & (simjit::hir::ArgumentUsage::SequentialWrite | simjit::hir::ArgumentUsage::RandomWrite |
                       simjit::hir::ArgumentUsage::AppendWrite))) {
@@ -209,6 +235,7 @@ static const char *bundle_arg_kind(simjit::hir::ArgumentUsage usage) {
 static std::string schema_json(const simjit::hir::Function *func) {
     const auto &args = func->args;
     const auto &usages = func->argument_usage;
+    std::vector<size_t> pack_dst_sizes = pack_dst_size_args(func);
     std::string result = "{\"args\":[";
     for (size_t i = 0; i < args.size(); ++i) {
         const auto &arg = args[i];
@@ -216,8 +243,17 @@ static std::string schema_json(const simjit::hir::Function *func) {
         result += "{\"dtype\":\"";
         result += simjit::show_scalar_dtype(arg.dtype);
         result += "\",\"kind\":\"";
-        result += bundle_arg_kind(usages[i]);
+        size_t dst_size_arg = pack_dst_sizes[arg.idx];
+        if (dst_size_arg != SIZE_MAX) {
+            result += "packed";
+        } else {
+            result += bundle_arg_kind(usages[i]);
+        }
         result += "\"";
+        if (dst_size_arg != SIZE_MAX) {
+            result += ",\"dst_size\":";
+            result += std::to_string(dst_size_arg);
+        }
         result += "}";
     }
     result += "]}";

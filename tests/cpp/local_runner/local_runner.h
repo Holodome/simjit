@@ -28,6 +28,7 @@ namespace simjit::local_runner {
 enum class BundleArgumentKind : uint8_t {
     Input,
     Output,
+    PackedOutput,
     OutputScalar,
     SafetyCheck,
     Sequence
@@ -42,6 +43,9 @@ struct ArgumentInfo {
     ScalarDataType dtype{};
     BundleArgumentKind kind{};
     std::optional<ScalarDataType> interleaved_half_dtype{};
+    // PackedOutput only: index of the OutputScalar argument receiving the packed element count. Pack defines only
+    // elements [0, packed_count) of its destination buffer, so comparisons must stop at that count.
+    std::optional<size_t> dst_size_arg{};
 };
 
 struct FunctionHandle {
