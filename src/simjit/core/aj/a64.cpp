@@ -2375,11 +2375,8 @@ struct CompileState {
         AnyR arg = subexpr(data.arg);
         GpR cond = int_subexpr(data.cond);
         aja64::Mem mem = mem_offset(arg_info.gp, acc, sdtype);
-        aj::Label skip_label = cc.new_anonymous_label("skip");
-        cc.cbz(cond, skip_label);
         store(cc, arg, mem, sdtype);
-        cc.add(acc, acc, 1);
-        cc.bind(skip_label);
+        cc.add(acc.x(), acc.x(), cond.x());
         return {};
     }
 
@@ -2390,13 +2387,10 @@ struct CompileState {
         GpR low = int_subexpr(data.low);
         GpR high = int_subexpr(data.high);
         GpR cond = int_subexpr(data.cond);
-        aj::Label skip_label = cc.new_anonymous_label("skip");
-        cc.cbz(cond, skip_label);
         GpR addr = cc.new_gp64();
         cc.add(addr, arg_info.gp, acc, aja64::lsl(4));
         cc.stp(low, high, aja64::ptr(addr));
-        cc.add(acc, acc, 1);
-        cc.bind(skip_label);
+        cc.add(acc.x(), acc.x(), cond.x());
         return {};
     }
 

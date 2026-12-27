@@ -1134,15 +1134,15 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                           show_scalar_operand(data.idx), show_scalar_operand(data.arg));
         }
         SIMJIT_MATCH (StepKind::Pack) {
-            return format("if(%s) arg%zu[acc%zu++] = %s", show_scalar_operand(data.cond), data.dst,
-                          func->accs.index(data.acc), show_scalar_operand(data.arg));
+            return format("arg%zu[acc%zu] = %s; acc%zu += (%s != 0)", data.dst, func->accs.index(data.acc),
+                          show_scalar_operand(data.arg), func->accs.index(data.acc), show_scalar_operand(data.cond));
         }
         SIMJIT_MATCH (StepKind::Pack128) {
-            return format("if(%s) { size_t pack_pos%zu = acc%zu++; ((int64_t *)arg%zu)[2 * pack_pos%zu] = %s; "
-                          "((int64_t *)arg%zu)[2 * pack_pos%zu + 1] = %s; }",
-                          show_scalar_operand(data.cond), size_t(step->id), func->accs.index(data.acc), data.dst,
-                          size_t(step->id), show_scalar_operand(data.low), data.dst, size_t(step->id),
-                          show_scalar_operand(data.high));
+            return format("((int64_t *)arg%zu)[2 * acc%zu] = %s; ((int64_t *)arg%zu)[2 * acc%zu + 1] = %s; "
+                          "acc%zu += (%s != 0)",
+                          data.dst, func->accs.index(data.acc), show_scalar_operand(data.low), data.dst,
+                          func->accs.index(data.acc), show_scalar_operand(data.high), func->accs.index(data.acc),
+                          show_scalar_operand(data.cond));
         }
         SIMJIT_MATCH (StepKind::CondStore) {
             return format("if (%s) arg%zu[i] = %s", show_scalar_operand(data.cond), data.addr.arg,

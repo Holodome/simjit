@@ -664,42 +664,28 @@ struct LLVMBuilder {
             }
             SIMJIT_MATCH (StepKind::Pack) {
                 ArgInfo &info = func_args[data.dst];
-                llvm::BasicBlock *then = llvm::BasicBlock::Create(*context, "then", function);
-                llvm::BasicBlock *merge = llvm::BasicBlock::Create(*context, "merge", function);
                 V *arg = step_to_llvm(data.arg);
                 V *cond = b->CreateIntCast(step_to_llvm(data.cond), b->getInt1Ty(), false);
-
-                b->CreateCondBr(cond, then, merge);
-                b->SetInsertPoint(then);
 
                 AccInfo &acc = accs[func->accs.index(data.acc)];
                 V *acc_value = b->CreateLoad(acc.type, acc.val_ptr);
                 b->CreateStore(arg, index_arg(info, acc_value));
-                V *new_acc_value = b->CreateAdd(acc_value, llvm::ConstantInt::get(acc_value->getType(), 1));
+                V *new_acc_value = b->CreateAdd(acc_value, b->CreateZExt(cond, acc.type));
                 b->CreateStore(new_acc_value, acc.val_ptr);
-                b->CreateBr(merge);
-
-                b->SetInsertPoint(merge);
                 return nullptr;
             }
             SIMJIT_MATCH (StepKind::Pack128) {
                 ArgInfo &info = func_args[data.dst];
-                llvm::BasicBlock *then = llvm::BasicBlock::Create(*context, "then", function);
-                llvm::BasicBlock *merge = llvm::BasicBlock::Create(*context, "merge", function);
                 V *low = step_to_llvm(data.low);
                 V *high = step_to_llvm(data.high);
                 V *cond = b->CreateIntCast(step_to_llvm(data.cond), b->getInt1Ty(), false);
-                b->CreateCondBr(cond, then, merge);
-                b->SetInsertPoint(then);
                 AccInfo &acc = accs[func->accs.index(data.acc)];
                 V *acc_value = b->CreateLoad(acc.type, acc.val_ptr);
                 V *word_index = b->CreateShl(acc_value, b->getInt64(1));
                 V *low_ptr = index_arg(info, word_index, b->getInt64Ty());
                 b->CreateStore(low, low_ptr);
                 b->CreateStore(high, b->CreateInBoundsGEP(b->getInt64Ty(), low_ptr, b->getInt64(1)));
-                b->CreateStore(b->CreateAdd(acc_value, b->getInt64(1)), acc.val_ptr);
-                b->CreateBr(merge);
-                b->SetInsertPoint(merge);
+                b->CreateStore(b->CreateAdd(acc_value, b->CreateZExt(cond, acc.type)), acc.val_ptr);
                 return nullptr;
             }
             SIMJIT_MATCH (StepKind::CondStore) {

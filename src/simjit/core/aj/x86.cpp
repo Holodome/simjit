@@ -2961,12 +2961,14 @@ struct CompileState {
         AnyR arg = subexpr(data.arg);
         GpR cond = int_subexpr(data.cond);
         ax86::Mem mem = mem_offset(arg_info.gp, acc, sdtype);
-        aj::Label skip_label = cc.new_anonymous_label("skip");
-        cc.test(cond, cond);
-        cc.jz(skip_label);
         scalar_mov(cc, mem, arg, sdtype);
-        cc.inc(acc);
-        cc.bind(skip_label);
+        GpR advance = cc.new_gp64();
+        cc.movzx(advance, cond.r8());
+        if (acc.size() == 8) {
+            cc.add(acc, advance.r64());
+        } else {
+            cc.add(acc, advance.r32());
+        }
         return {};
     }
 
@@ -2978,15 +2980,17 @@ struct CompileState {
         GpR low = int_subexpr(data.low);
         GpR high = int_subexpr(data.high);
         GpR cond = int_subexpr(data.cond);
-        aj::Label skip_label = cc.new_anonymous_label("skip");
-        cc.test(cond, cond);
-        cc.jz(skip_label);
         GpR word_index = cc.new_gp64();
         cc.lea(word_index, ax86::ptr(acc, acc, 0));
         cc.mov(mem_offset(arg_info.gp, word_index, ScalarDataType::I64), low);
         cc.mov(mem_offset(arg_info.gp, word_index, ScalarDataType::I64, 8), high);
-        cc.inc(acc);
-        cc.bind(skip_label);
+        GpR advance = cc.new_gp64();
+        cc.movzx(advance, cond.r8());
+        if (acc.size() == 8) {
+            cc.add(acc, advance.r64());
+        } else {
+            cc.add(acc, advance.r32());
+        }
         return {};
     }
 
