@@ -1418,7 +1418,7 @@ struct CompileState {
         }
     }
 
-    void do_float_cmp(const MaskR &result, const VecR &left, const VecR &right, CmpOp op, ScalarDataType sdtype) {
+    void do_float_cmp(const MaskR &result, const VecR &left, const Step *right_step, CmpOp op, ScalarDataType sdtype) {
         ax86::VCmpImm cmp_imm{};
         switch (op) {
         case CmpOp::Less: cmp_imm = ax86::VCmpImm::kLT_OQ; break;
@@ -1429,6 +1429,18 @@ struct CompileState {
         case CmpOp::NotEqual: cmp_imm = ax86::VCmpImm::kNEQ_UQ; break;
         }
 
+        if (right_step->is(StepKind::Load) && should_inline_mem(right_step)) {
+            const auto &right_data = right_step->step_data<StepKind::Load>();
+            ax86::Mem mem = scalar_load_mem(args[right_data.addr.arg], right_step->dtype.as_scalar());
+            switch (sdtype) {
+            case ScalarDataType::F32: cc.vcmpss(result, left, mem, cmp_imm); break;
+            case ScalarDataType::F64: cc.vcmpsd(result, left, mem, cmp_imm); break;
+            default: messed_up("scalar float compare requires float type, got %s", show_scalar_dtype(sdtype));
+            }
+            return;
+        }
+
+        VecR right = float_subexpr(right_step);
         switch (sdtype) {
         case ScalarDataType::F32: cc.vcmpss(result, left, right, cmp_imm); break;
         case ScalarDataType::F64: cc.vcmpsd(result, left, right, cmp_imm); break;
@@ -1503,8 +1515,7 @@ struct CompileState {
             ScalarDataType cdtype = cd.left->dtype.as_scalar();
             if (is_float_dtype(cdtype)) {
                 VecR left = float_subexpr(cd.left);
-                VecR right = float_subexpr(cd.right);
-                do_float_cmp(k, left, right, cd.op, cdtype);
+                do_float_cmp(k, left, cd.right, cd.op, cdtype);
                 return k;
             }
             GpR cmp_left = int_subexpr(cd.left);

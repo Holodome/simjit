@@ -357,6 +357,15 @@ static void add_cross_domain_select_tests(std::vector<Test> &tests) {
                                                simjit::ErrorSubKind::CoefficientRangeNeedsNormalization));
 }
 
+static void add_float_select_mem_operand_tests(std::vector<Test> &tests) {
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(b.select(b.cmp_gt(b.input_arg(F32), b.input_arg(F32)), b.input_arg(F32), b.input_arg(F32)));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(b.select(b.cmp_ge(b.input_arg(F64), b.input_arg(F64)), b.input_arg(F64), b.input_arg(F64)));
+    });
+}
+
 static void add_empty_function_tests(std::vector<Test> &tests) {
     add_valid(tests, [](FunctionBuilder &b) { (void)b.arg(I32); });
     add_valid(tests, [](FunctionBuilder &b) {
@@ -419,6 +428,7 @@ static std::vector<Test> make_misc_tests() {
     add_row_count_tests(tests);
     add_store_li_tests(tests);
     add_cross_domain_select_tests(tests);
+    add_float_select_mem_operand_tests(tests);
     add_empty_function_tests(tests);
     add_countif_constant_condition_tests(tests);
     add_constant_one_sum_tests(tests);
