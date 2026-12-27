@@ -1470,39 +1470,29 @@ struct CompileState {
         }
     }
 
-    void flags2cmov(const GpR &dst, const GpR &right, CmpOp op, bool is_unsigned) {
+    static ax86::CondCode compare_to_cc(CmpOp op, bool is_unsigned) {
         switch (op) {
-        case CmpOp::Less:
-            if (is_unsigned) {
-                cc.cmovb(dst, right);
-            } else {
-                cc.cmovl(dst, right);
-            }
-            break;
-        case CmpOp::Greater:
-            if (is_unsigned) {
-                cc.cmova(dst, right);
-            } else {
-                cc.cmovg(dst, right);
-            }
-            break;
-        case CmpOp::LessEqual:
-            if (is_unsigned) {
-                cc.cmovbe(dst, right);
-            } else {
-                cc.cmovle(dst, right);
-            }
-            break;
-        case CmpOp::GreaterEqual:
-            if (is_unsigned) {
-                cc.cmovae(dst, right);
-            } else {
-                cc.cmovge(dst, right);
-            }
-            break;
-        case CmpOp::Equal: cc.cmove(dst, right); break;
-        case CmpOp::NotEqual: cc.cmovne(dst, right); break;
+        case CmpOp::Less: return is_unsigned ? ax86::CondCode::kB : ax86::CondCode::kL;
+        case CmpOp::Greater: return is_unsigned ? ax86::CondCode::kA : ax86::CondCode::kG;
+        case CmpOp::LessEqual: return is_unsigned ? ax86::CondCode::kBE : ax86::CondCode::kLE;
+        case CmpOp::GreaterEqual: return is_unsigned ? ax86::CondCode::kAE : ax86::CondCode::kGE;
+        case CmpOp::Equal: return ax86::CondCode::kE;
+        case CmpOp::NotEqual: return ax86::CondCode::kNE;
         }
+        SIMJIT_UNREACHABLE();
+    }
+
+    ax86::CondCode cond_to_flags(const Step *cond) {
+        if (SIMJIT_X64_ASMJIT_INLINE_SCALAR_COND && cond->is(StepKind::Compare) &&
+            !is_float_dtype(cond->step_data<StepKind::Compare>().left->dtype.as_scalar())) {
+            auto &cd = cond->step_data<StepKind::Compare>();
+            GpR cmp_left = int_subexpr(cd.left);
+            do_int_cmp(cmp_left, cd.right, cd.op);
+            return compare_to_cc(cd.op, cd.is_unsigned);
+        }
+        GpR c = int_subexpr(cond);
+        cc.test(c, c);
+        return ax86::CondCode::kNE;
     }
 
     bool should_inline_mem(const Step *step) const noexcept {
@@ -2811,19 +2801,7 @@ struct CompileState {
         GpR truthy = int_subexpr(data.truthy);
         GpR result = create_int_reg(sdtype);
         cc.mov(result, falsy);
-
-        if (SIMJIT_X64_ASMJIT_INLINE_SCALAR_COND && data.cond->is(StepKind::Compare)) {
-            auto &cond_data = data.cond->step_data<StepKind::Compare>();
-            if (!is_float_dtype(cond_data.left->dtype.as_scalar())) {
-                GpR cmp_left = int_subexpr(cond_data.left);
-                do_int_cmp(cmp_left, cond_data.right, cond_data.op);
-                flags2cmov(result, truthy, cond_data.op, cond_data.is_unsigned);
-                return result;
-            }
-        }
-        GpR cond = int_subexpr(data.cond);
-        cc.test(cond, cond);
-        cc.cmovne(result, truthy);
+        cc.cmov(cond_to_flags(data.cond), result, truthy);
         return result;
     }
 

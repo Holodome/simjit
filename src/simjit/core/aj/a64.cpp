@@ -2111,6 +2111,76 @@ struct CompileState {
         return result;
     }
 
+    aja64::CondCode float_cond_to_flags(const Step *cond) {
+        auto &cd = cond->step_data<StepKind::Compare>();
+        if (SIMJIT_A64_ASMJIT_CONST_OPS && step_is_zero(cd.right)) {
+            cc.fcmp(vec_subexpr(cd.left), 0);
+        } else {
+            cc.fcmp(vec_subexpr(cd.left), vec_subexpr(cd.right));
+        }
+        switch (cd.op) {
+        case CmpOp::Less: return aja64::CondCode::kMI;
+        case CmpOp::Greater: return aja64::CondCode::kGT;
+        case CmpOp::LessEqual: return aja64::CondCode::kLS;
+        case CmpOp::GreaterEqual: return aja64::CondCode::kGE;
+        default: return aja64::CondCode::kEQ;
+        }
+    }
+
+    aja64::CondCode int_cond_to_flags(const Step *cond) {
+        auto &cond_data = cond->step_data<StepKind::Compare>();
+        const ConstData *right_const =
+            cond_data.right->is(StepKind::Const) ? &cond_data.right->step_data<StepKind::Const>() : nullptr;
+        ScalarDataType cmp_dtype = cond_data.left->dtype.as_scalar();
+        bool can_cmp_imm = false;
+        uint64_t cmp_imm = 0;
+        if (SIMJIT_A64_ASMJIT_CONST_OPS && right_const != nullptr) {
+            if (cond_data.is_unsigned) {
+                cmp_imm = right_const->retag(cmp_dtype).as_unsigned();
+                can_cmp_imm = aja64::Utils::is_add_sub_imm(cmp_imm);
+            } else {
+                int64_t signed_imm = right_const->retag(cmp_dtype).as_signed();
+                can_cmp_imm = can_cmp_signed_imm(signed_imm);
+                cmp_imm = (uint64_t)signed_imm;
+            }
+        }
+        GpR cmp_left = int_subexpr(cond_data.left);
+        if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
+            cmp_left = zero_extend_small_int_for_unsigned_cmp(cmp_left, cmp_dtype);
+        }
+        if (can_cmp_imm) {
+            cc.cmp(cmp_left, cmp_imm);
+        } else if (right_const != nullptr) {
+            GpR right = create_int_reg(cmp_dtype);
+            init_int_const(right, *right_const, cmp_dtype);
+            if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
+                right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
+            }
+            cc.cmp(cmp_left, right);
+        } else {
+            GpR right = int_subexpr(cond_data.right);
+            if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
+                right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
+            }
+            cc.cmp(cmp_left, right);
+        }
+        return cond_data.is_unsigned ? map_cmp_op_unsigned(cond_data.op) : map_cmp_op_signed(cond_data.op);
+    }
+
+    aja64::CondCode cond_to_flags(const Step *cond) {
+        if (SIMJIT_A64_ASMJIT_INLINE_SCALAR_COND && cond->is(StepKind::Compare)) {
+            auto &cd = cond->step_data<StepKind::Compare>();
+            if (is_float_dtype(cd.left->dtype.as_scalar())) {
+                if (cd.op != CmpOp::NotEqual) { return float_cond_to_flags(cond); }
+            } else {
+                return int_cond_to_flags(cond);
+            }
+        }
+        GpR c = int_subexpr(cond);
+        cc.cmp(c, 0);
+        return aja64::CondCode::kNE;
+    }
+
     AnyR scalar_select(const Step *step, SuggestedReg *) {
         auto &data = step->step_data<StepKind::Select>();
         ScalarDataType sdtype = step->dtype.as_scalar();
@@ -2118,83 +2188,13 @@ struct CompileState {
             VecR falsy = float_subexpr(data.falsy);
             VecR truthy = float_subexpr(data.truthy);
             VecR result = create_float_reg(sdtype);
-            if (SIMJIT_A64_ASMJIT_INLINE_SCALAR_COND && data.cond->is(StepKind::Compare) &&
-                is_float_dtype(data.cond->step_data<StepKind::Compare>().left->dtype.as_scalar())) {
-                const auto &cond_data = data.cond->step_data<StepKind::Compare>();
-                if (cond_data.op == CmpOp::Less || cond_data.op == CmpOp::LessEqual || cond_data.op == CmpOp::Greater ||
-                    cond_data.op == CmpOp::GreaterEqual || cond_data.op == CmpOp::Equal) {
-                    if (SIMJIT_A64_ASMJIT_CONST_OPS && step_is_zero(cond_data.right)) {
-                        cc.fcmp(vec_subexpr(cond_data.left), 0);
-                    } else {
-                        cc.fcmp(vec_subexpr(cond_data.left), vec_subexpr(cond_data.right));
-                    }
-                    aja64::CondCode cond;
-                    switch (cond_data.op) {
-                    case CmpOp::Less: cond = aja64::CondCode::kMI; break;
-                    case CmpOp::Greater: cond = aja64::CondCode::kGT; break;
-                    case CmpOp::LessEqual: cond = aja64::CondCode::kLS; break;
-                    case CmpOp::GreaterEqual: cond = aja64::CondCode::kGE; break;
-                    case CmpOp::Equal: cond = aja64::CondCode::kEQ; break;
-                    default: SIMJIT_UNREACHABLE();
-                    }
-                    cc.fcsel(result, truthy, falsy, cond);
-                    return result;
-                }
-            }
-            GpR cond = int_subexpr(data.cond);
-            cc.cmp(cond, 0);
-            cc.fcsel(result, truthy, falsy, aja64::CondCode::kNE);
+            cc.fcsel(result, truthy, falsy, cond_to_flags(data.cond));
             return result;
         }
         GpR falsy = int_subexpr(data.falsy);
         GpR truthy = int_subexpr(data.truthy);
         GpR result = create_int_reg(sdtype);
-        if (SIMJIT_A64_ASMJIT_INLINE_SCALAR_COND && data.cond->is(StepKind::Compare) &&
-            !is_float_dtype(data.cond->step_data<StepKind::Compare>().left->dtype.as_scalar())) {
-            auto &cond_data = data.cond->step_data<StepKind::Compare>();
-            const ConstData *right_const =
-                cond_data.right->is(StepKind::Const) ? &cond_data.right->step_data<StepKind::Const>() : nullptr;
-            ScalarDataType cmp_dtype = cond_data.left->dtype.as_scalar();
-            bool can_cmp_imm = false;
-            uint64_t cmp_imm = 0;
-            if (SIMJIT_A64_ASMJIT_CONST_OPS && right_const != nullptr) {
-                if (cond_data.is_unsigned) {
-                    cmp_imm = right_const->retag(cmp_dtype).as_unsigned();
-                    can_cmp_imm = aja64::Utils::is_add_sub_imm(cmp_imm);
-                } else {
-                    int64_t signed_imm = right_const->retag(cmp_dtype).as_signed();
-                    can_cmp_imm = can_cmp_signed_imm(signed_imm);
-                    cmp_imm = (uint64_t)signed_imm;
-                }
-            }
-            GpR cmp_left = int_subexpr(cond_data.left);
-            if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                cmp_left = zero_extend_small_int_for_unsigned_cmp(cmp_left, cmp_dtype);
-            }
-            if (can_cmp_imm) {
-                cc.cmp(cmp_left, cmp_imm);
-            } else if (right_const != nullptr) {
-                GpR right = create_int_reg(cmp_dtype);
-                init_int_const(right, *right_const, cmp_dtype);
-                if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                    right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
-                }
-                cc.cmp(cmp_left, right);
-            } else {
-                GpR right = int_subexpr(cond_data.right);
-                if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                    right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
-                }
-                cc.cmp(cmp_left, right);
-            }
-            aja64::CondCode code =
-                cond_data.is_unsigned ? map_cmp_op_unsigned(cond_data.op) : map_cmp_op_signed(cond_data.op);
-            cc.csel(result, truthy, falsy, code);
-            return result;
-        }
-        GpR cond = int_subexpr(data.cond);
-        cc.cmp(cond, 0);
-        cc.csel(result, truthy, falsy, aja64::CondCode::kNE);
+        cc.csel(result, truthy, falsy, cond_to_flags(data.cond));
         return result;
     }
 

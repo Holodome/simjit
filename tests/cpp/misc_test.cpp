@@ -318,6 +318,45 @@ static void add_store_li_tests(std::vector<Test> &tests) {
     add_valid(tests, [](FunctionBuilder &b) { b.store(b.load(b.arg(I32)), b.arg(I32)); });
 }
 
+static void add_cross_domain_select_tests(std::vector<Test> &tests) {
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(b.select(b.cmp_gt(b.input_arg(F32), b.input_arg(F32)), b.input_arg(I32), b.input_arg(I32)));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(b.select(b.cmp_le(b.input_arg(F64), b.input_arg(F64)), b.input_arg(I64), b.input_arg(I64)));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(b.select(b.cmp_eq(b.input_arg(F32), b.input_arg(F32)), b.input_arg(I32), b.input_arg(I32)));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(b.select(b.cmp_ne(b.input_arg(F32), b.input_arg(F32)), b.input_arg(I32), b.input_arg(I32)));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(b.select(b.cmp_gt(b.input_arg(I32), b.input_arg(I32)), b.input_arg(F32), b.input_arg(F32)));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(b.select(b.cmp_ne(b.input_arg(I64), b.input_arg(I64)), b.input_arg(F64), b.input_arg(F64)));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(b.select(b.cmp(b.input_arg(I32), b.input_arg(I32), CmpOp::Greater, true), b.input_arg(F32),
+                              b.input_arg(F32)));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        b.output_arg(
+            b.select(b.cmp(b.input_arg(I64), b.input_arg(I64), CmpOp::Less, true), b.input_arg(F64), b.input_arg(F64)));
+    });
+    add_valid(
+        tests,
+        [](FunctionBuilder &b) {
+            Predicate fcond = b.cmp_lt(b.input_arg(F64), b.input_arg(F64));
+            Predicate icond = b.cmp_ge(b.input_arg(I64), b.input_arg(I64));
+            b.output_arg(b.select(fcond, b.input_arg(I32), b.input_arg(I32)));
+            b.output_arg(b.select(icond, b.input_arg(F32), b.input_arg(F32)));
+        },
+        LIMIT_ARM_VECTOR.vectorization_failure(TestVariant::ArmVector,
+                                               simjit::ErrorSubKind::CoefficientRangeNeedsNormalization));
+}
+
 static void add_empty_function_tests(std::vector<Test> &tests) {
     add_valid(tests, [](FunctionBuilder &b) { (void)b.arg(I32); });
     add_valid(tests, [](FunctionBuilder &b) {
@@ -379,6 +418,7 @@ static std::vector<Test> make_misc_tests() {
     add_constant_false_condition_store_tests(tests);
     add_row_count_tests(tests);
     add_store_li_tests(tests);
+    add_cross_domain_select_tests(tests);
     add_empty_function_tests(tests);
     add_countif_constant_condition_tests(tests);
     add_constant_one_sum_tests(tests);
