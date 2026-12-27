@@ -8,7 +8,6 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <ctime>
@@ -22,21 +21,6 @@
 
 namespace simjit::local_runner {
 namespace {
-
-class CancellationState {
-public:
-    void cancel(size_t input_index) {
-        size_t current = earliest_failure_.load(std::memory_order_relaxed);
-        while (input_index < current &&
-               !earliest_failure_.compare_exchange_weak(current, input_index, std::memory_order_release,
-                                                        std::memory_order_relaxed)) {}
-    }
-    bool cancelled() const { return earliest_failure_.load(std::memory_order_acquire) != static_cast<size_t>(-1); }
-    size_t earliest_failure() const { return earliest_failure_.load(std::memory_order_acquire); }
-
-private:
-    std::atomic<size_t> earliest_failure_{static_cast<size_t>(-1)};
-};
 
 enum class TaskQueue : size_t {
     Parse,
@@ -230,21 +214,9 @@ static bool host_variant(std::string_view variant) {
 #endif
 }
 
-static void schedule_execute(TaskPool &pool, const BundleCasePtr &item, const RunnerOptions &options,
-                             const std::shared_ptr<CancellationState> &control) {
-    if (control->cancelled()) {
-        std::lock_guard lock(item->mutex);
-        if (!item->result.failed) item->result = CaseResult::make_cancelled();
-        return;
-    }
-    pool.submit(TaskQueue::Execute, [&pool, item, &options, control] {
-        if (control->cancelled()) {
-            std::lock_guard lock(item->mutex);
-            if (!item->result.failed) item->result = CaseResult::make_cancelled();
-            return;
-        }
+static void schedule_execute(TaskPool &pool, const BundleCasePtr &item, const RunnerOptions &options) {
+    pool.submit(TaskQueue::Execute, [&pool, item, &options] {
         CaseResult result = execute_case(*item, options);
-        if (result.failed) control->cancel(item->input_index);
         pool.submit(TaskQueue::Report, [item, result = std::move(result)]() mutable {
             std::lock_guard lock(item->mutex);
             item->result = std::move(result);
@@ -255,21 +227,14 @@ static void schedule_execute(TaskPool &pool, const BundleCasePtr &item, const Ru
 using BenchmarkSlots = std::vector<std::vector<BenchmarkInvocationPtr>>;
 
 static void schedule_benchmark_prepare(TaskPool &pool, const BundleCasePtr &item, const RunnerOptions &options,
-                                       const std::shared_ptr<CancellationState> &control,
                                        const std::shared_ptr<BenchmarkSlots> &slots) {
-    if (control->cancelled()) {
-        std::lock_guard lock(item->mutex);
-        if (!item->result.failed) item->result = CaseResult::make_cancelled();
-        return;
-    }
     auto &case_slots = slots->at(item->input_index);
     if (case_slots.empty()) {
         item->result.complete = true;
         return;
     }
     for (size_t implementation_index = 0; implementation_index < case_slots.size(); ++implementation_index) {
-        pool.submit(TaskQueue::BenchmarkPrepare, [item, implementation_index, &options, control, slots] {
-            if (control->cancelled()) return;
+        pool.submit(TaskQueue::BenchmarkPrepare, [item, implementation_index, &options, slots] {
             try {
                 slots->at(item->input_index)[implementation_index] =
                     prepare_benchmark(*item, implementation_index, options);
@@ -282,36 +247,30 @@ static void schedule_benchmark_prepare(TaskPool &pool, const BundleCasePtr &item
                         item->result.message = error.what();
                     }
                 }
-                control->cancel(item->input_index);
             }
         });
     }
 }
 
 void compilation_done(TaskPool &pool, const CompileRef &ref, const RunnerOptions &options,
-                      const std::shared_ptr<CancellationState> &control,
                       const std::shared_ptr<BenchmarkSlots> &benchmark_slots) {
     if (ref.item->pending_compilations.fetch_sub(1, std::memory_order_acq_rel) == 1) {
         if (options.bench)
-            schedule_benchmark_prepare(pool, ref.item, options, control, benchmark_slots);
+            schedule_benchmark_prepare(pool, ref.item, options, benchmark_slots);
         else
-            schedule_execute(pool, ref.item, options, control);
+            schedule_execute(pool, ref.item, options);
     }
 }
 
 template <typename CompileFn>
 void submit_compile_group(TaskPool &pool, TaskQueue queue, std::vector<CompileRef> group, const RunnerOptions &options,
-                          const std::shared_ptr<CancellationState> &control,
                           const std::shared_ptr<BenchmarkSlots> &benchmark_slots, CompileFn compile) {
-    pool.submit(queue,
-                [&pool, group = std::move(group), &options, control, benchmark_slots, compile = std::move(compile)] {
-                    compile(group);
-                    for (const auto &ref : group) {
-                        if (ref.item->compilation_failed.load(std::memory_order_relaxed))
-                            control->cancel(ref.item->input_index);
-                        compilation_done(pool, ref, options, control, benchmark_slots);
-                    }
-                });
+    pool.submit(queue, [&pool, group = std::move(group), &options, benchmark_slots, compile = std::move(compile)] {
+        compile(group);
+        for (const auto &ref : group) {
+            compilation_done(pool, ref, options, benchmark_slots);
+        }
+    });
 }
 
 void print_timings(const TaskPool &pool, const CompilationTimings &compilation,
@@ -400,7 +359,6 @@ int run(int argc, char **argv) {
         throw std::runtime_error(std::format("no bundle item found for n={}", *options.only_n));
 
     auto compiler = std::make_shared<CompilerPipeline>();
-    auto control = std::make_shared<CancellationState>();
     auto benchmark_slots = std::make_shared<BenchmarkSlots>(lines.size());
     std::vector<CompileRef> clang_refs;
     std::vector<CompileRef> clang_o3_refs;
@@ -430,7 +388,6 @@ int run(int argc, char **argv) {
                            .failed = true,
                            .message = std::format("foreign architecture variant '{}' is not runnable on this host",
                                                   item->variant)};
-            control->cancel(item->input_index);
             continue;
         }
         if (!options.code_names.empty()) {
@@ -460,9 +417,9 @@ int run(int argc, char **argv) {
         item->pending_compilations = item->implementations.size();
         if (item->implementations.empty()) {
             if (options.bench)
-                schedule_benchmark_prepare(pool, item, options, control, benchmark_slots);
+                schedule_benchmark_prepare(pool, item, options, benchmark_slots);
             else
-                schedule_execute(pool, item, options, control);
+                schedule_execute(pool, item, options);
             continue;
         }
         for (size_t i = 0; i < item->implementations.size(); ++i) {
@@ -484,19 +441,19 @@ int run(int argc, char **argv) {
 
     size_t clang_minimum = clang_refs.size() >= 2 ? 2 : clang_refs.size();
     for (auto &group : balance_compile_groups(std::move(clang_refs), size_t(512) * 1024, clang_minimum)) {
-        submit_compile_group(pool, TaskQueue::Clang, std::move(group), options, control, benchmark_slots,
+        submit_compile_group(pool, TaskQueue::Clang, std::move(group), options, benchmark_slots,
                              [compiler](const auto &refs) { compiler->compile_clang_group(refs); });
     }
     for (auto &group : balance_compile_groups(std::move(clang_o3_refs), size_t(512) * 1024, 1)) {
-        submit_compile_group(pool, TaskQueue::Clang, std::move(group), options, control, benchmark_slots,
+        submit_compile_group(pool, TaskQueue::Clang, std::move(group), options, benchmark_slots,
                              [compiler](const auto &refs) { compiler->compile_clang_group(refs, 3); });
     }
     for (auto &group : balance_compile_groups(std::move(llvm_refs), size_t(1024) * 1024, 1)) {
-        submit_compile_group(pool, TaskQueue::Llvm, std::move(group), options, control, benchmark_slots,
+        submit_compile_group(pool, TaskQueue::Llvm, std::move(group), options, benchmark_slots,
                              [compiler](const auto &refs) { compiler->compile_llvm_group(refs); });
     }
     for (auto &group : balance_compile_groups(std::move(llvm_o3_refs), size_t(1024) * 1024, 1)) {
-        submit_compile_group(pool, TaskQueue::Llvm, std::move(group), options, control, benchmark_slots,
+        submit_compile_group(pool, TaskQueue::Llvm, std::move(group), options, benchmark_slots,
                              [compiler](const auto &refs) { compiler->compile_llvm_group(refs, 3); });
     }
     auto asm_groups = balance_compile_groups(std::move(asmjit_refs), size_t(256) * 1024, 1);
@@ -505,7 +462,7 @@ int run(int argc, char **argv) {
         size_t chunk_bytes = 0;
         auto submit_chunk = [&] {
             if (chunk.empty()) return;
-            submit_compile_group(pool, TaskQueue::Asmjit, std::move(chunk), options, control, benchmark_slots,
+            submit_compile_group(pool, TaskQueue::Asmjit, std::move(chunk), options, benchmark_slots,
                                  [compiler](const auto &refs) { compiler->materialize_asmjit_group(refs); });
             chunk = {};
             chunk_bytes = 0;
@@ -525,7 +482,6 @@ int run(int argc, char **argv) {
     size_t skipped_python = 0;
     size_t comparison_skipped = 0;
     size_t failures = 0;
-    const BundleCase *earliest_failure = nullptr;
     for (const auto &item : selected) {
         skipped_python += item->skipped_python;
         if (item->structured_error) {
@@ -537,12 +493,8 @@ int run(int argc, char **argv) {
         if (item->result.comparison_skipped) ++comparison_skipped;
         if (item->result.failed) {
             ++failures;
-            if (!earliest_failure) earliest_failure = item.get();
+            llvm::errs() << item->label() << ": " << item->result.message << '\n';
         }
-    }
-
-    if (earliest_failure) {
-        llvm::errs() << earliest_failure->label() << ": " << earliest_failure->result.message << '\n';
     }
 
     size_t benchmarked = 0;

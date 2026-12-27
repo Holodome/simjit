@@ -63,16 +63,8 @@ struct Implementation {
 struct CaseResult {
     bool complete = false;
     bool failed = false;
-    bool cancelled = false;
     bool comparison_skipped = false;
     std::string message;
-
-    static constexpr CaseResult make_cancelled() {
-        CaseResult x{};
-        x.cancelled = true;
-        x.complete = true;
-        return x;
-    }
 };
 
 struct BundleCase {

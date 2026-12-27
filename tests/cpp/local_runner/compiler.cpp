@@ -94,7 +94,12 @@ std::string clang_source(const std::vector<CompileRef> &group) {
                 std::format("{} {} does not contain exactly one C++ expr declaration", item.label(), impl.bundle_name));
         }
         code.replace(position, declaration.size(), std::format("extern \"C\" void {}(", impl.symbol));
-        source += std::format("\n#line 1 \"bundle-line-{}-{}\"\n", item.line_number, impl.bundle_name);
+        // Locate each case's code at its test registration site, so Clang diagnostics name the test file and line.
+        if (!item.file.empty() && item.source_line != 0) {
+            source += std::format("\n#line {} \"{}\"\n", item.source_line, item.file);
+        } else {
+            source += std::format("\n#line 1 \"bundle-line-{}-{}\"\n", item.line_number, impl.bundle_name);
+        }
         source += std::format("namespace simjit_case_{}_{} {{\n", item.input_index, ref.implementation_index);
         source += code;
         source += "\n}\n";
@@ -130,8 +135,18 @@ public:
         if (level < clang::DiagnosticsEngine::Warning) return;
         llvm::SmallString<256> message;
         info.FormatDiagnostic(message);
+        // Presumed locations follow #line directives, so errors generated from per-case code are reported at the
+        // case's test registration site.
+        std::string prefix;
+        if (clang::FullSourceLoc location(info.getLocation(), info.getSourceManager()); location.hasManager()) {
+            clang::PresumedLoc presumed = location.getPresumedLoc();
+            if (presumed.isValid()) {
+                prefix = std::format("{}:{}:{}: ", presumed.getFilename(), presumed.getLine(), presumed.getColumn());
+            }
+        }
+        const char *severity = level >= clang::DiagnosticsEngine::Error ? "error" : "warning";
         if (!output_.empty()) output_ += '\n';
-        output_.append(message.begin(), message.end());
+        output_ += std::format("{}{}: {}", prefix, severity, std::string_view(message.data(), message.size()));
     }
 
 private:
@@ -280,9 +295,16 @@ void CompilerPipeline::compile_clang_group(const std::vector<CompileRef> &group,
         auto module = compile_cpp_source(clang_source(group), optimization_level);
         session->add_module(std::move(module));
         assign_functions(group, session);
-    } catch (const std::exception &error) {
-        for (const auto &ref : group)
-            fail_compilation(ref, error.what());
+    } catch (const std::exception &) {
+        // Group compilation failed. Retry every case on its own, so only the cases that genuinely fail are marked
+        // and their diagnostics cannot be attributed to the wrong bundle item.
+        for (const CompileRef &ref : group) {
+            try {
+                auto module = compile_cpp_source(clang_source({ref}), optimization_level);
+                session->add_module(std::move(module));
+                assign_functions({ref}, session);
+            } catch (const std::exception &error) { fail_compilation(ref, error.what()); }
+        }
     }
     auto path = optimization_level >= 3 ? CompilationPath::CppO3 : CompilationPath::CppO1;
     record_timing(path, group.size(), std::chrono::steady_clock::now() - wall_start, thread_cpu_time() - cpu_start);
@@ -292,36 +314,54 @@ void CompilerPipeline::compile_llvm_group(const std::vector<CompileRef> &group, 
     auto session = llvm_->current_worker(optimization_level);
     auto wall_start = std::chrono::steady_clock::now();
     auto cpu_start = thread_cpu_time();
+    std::vector<CompileRef> compiled;
+    auto link_and_assign = [&](std::unique_ptr<llvm::LLVMContext> context, std::unique_ptr<llvm::Module> combined) {
+        llvm_backend::LLVMModuleOwner owner{std::move(context), std::move(combined)};
+        session->optimize_module(owner);
+        session->add_module(std::move(owner));
+        assign_functions(compiled, session);
+    };
     try {
-        auto context = std::make_unique<llvm::LLVMContext>();
+        std::unique_ptr<llvm::LLVMContext> context;
         std::unique_ptr<llvm::Module> combined;
         for (const CompileRef &ref : group) {
             const auto &impl = ref.item->implementations[ref.implementation_index];
             llvm::SMDiagnostic diagnostic;
-            auto module = llvm::parseAssemblyString(impl.code, diagnostic, *context);
+            std::unique_ptr<llvm::Module> module;
+            try {
+                if (!context) { context = std::make_unique<llvm::LLVMContext>(); }
+                module = llvm::parseAssemblyString(impl.code, diagnostic, *context);
+            } catch (const std::exception &error) {
+                fail_compilation(ref, error.what());
+                continue;
+            }
             if (!module) {
                 std::string text;
                 llvm::raw_string_ostream stream(text);
                 diagnostic.print("local_runner", stream);
-                throw std::runtime_error(text);
+                fail_compilation(ref, text);
+                continue;
             }
             auto *function = module->getFunction("expr");
-            if (!function) { throw std::runtime_error(std::format("{} has no @expr function", impl.bundle_name)); }
+            if (!function) {
+                fail_compilation(ref, std::format("{} has no @expr function", impl.bundle_name));
+                continue;
+            }
             function->setName(impl.symbol);
             if (!combined) {
                 combined = std::move(module);
             } else if (llvm::Linker(*combined).linkInModule(std::move(module))) {
                 throw std::runtime_error("failed to link LLVM expression group");
             }
+            compiled.push_back(ref);
         }
         if (!combined) return;
-        llvm_backend::LLVMModuleOwner owner{std::move(context), std::move(combined)};
-        session->optimize_module(owner);
-        session->add_module(std::move(owner));
-        assign_functions(group, session);
+        link_and_assign(std::move(context), std::move(combined));
     } catch (const std::exception &error) {
-        for (const auto &ref : group)
+        // Linking or optimization failed for the group as a whole; every compiled case shares the failure.
+        for (const CompileRef &ref : compiled) {
             fail_compilation(ref, error.what());
+        }
     }
     auto path = optimization_level >= 3 ? CompilationPath::LlvmIrO3 : CompilationPath::LlvmIrO1;
     record_timing(path, group.size(), std::chrono::steady_clock::now() - wall_start, thread_cpu_time() - cpu_start);
