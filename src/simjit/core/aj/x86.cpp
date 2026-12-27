@@ -34,6 +34,7 @@
 /* This one does not have performance impact, just makes code smaller */
 #define SIMJIT_X64_ASMJIT_INLINE_ACC_BIN 1
 #define SIMJIT_X64_ASMJIT_INLINE_SCALAR_COND 1
+#define SIMJIT_X64_ASMJIT_SCALAR_AVX512 1
 #define SIMJIT_X64_ASMJIT_INLINE_VEC_CAST 1
 /* Some comparisons with zero can be rewritten. This is not synonym of SIMJIT_X64_ASMJIT_CONST_OPS */
 #define SIMJIT_X64_ASMJIT_ZERO_CMP 1
@@ -1495,6 +1496,34 @@ struct CompileState {
         return ax86::CondCode::kNE;
     }
 
+    MaskR cond_to_kmask(const Step *cond) {
+        MaskR k = cc.new_k8();
+        if (SIMJIT_X64_ASMJIT_SCALAR_AVX512 && SIMJIT_X64_ASMJIT_INLINE_SCALAR_COND && cond->is(StepKind::Compare)) {
+            auto &cd = cond->step_data<StepKind::Compare>();
+            ScalarDataType cdtype = cd.left->dtype.as_scalar();
+            if (is_float_dtype(cdtype)) {
+                VecR left = float_subexpr(cd.left);
+                VecR right = float_subexpr(cd.right);
+                do_float_cmp(k, left, right, cd.op, cdtype);
+                return k;
+            }
+            GpR cmp_left = int_subexpr(cd.left);
+            do_int_cmp(cmp_left, cd.right, cd.op);
+            flags_to_kmask(k, cd.op, cd.is_unsigned);
+            return k;
+        }
+        GpR c = int_subexpr(cond);
+        cc.test(c, c);
+        flags_to_kmask(k, CmpOp::NotEqual, false);
+        return k;
+    }
+
+    void flags_to_kmask(const MaskR &k, CmpOp op, bool is_unsigned) {
+        GpR bit = cc.new_gp8();
+        flags2bool(bit, op, is_unsigned);
+        gp_to_mask(MaskDataType::M8, k, bit);
+    }
+
     bool should_inline_mem(const Step *step) const noexcept {
         if (!SIMJIT_X64_ASMJIT_INLINE_MEM) return false;
         if (!step->is(StepKind::Load)) return false;
@@ -2782,6 +2811,17 @@ struct CompileState {
         auto &data = step->step_data<StepKind::Select>();
         ScalarDataType sdtype = step->dtype.as_scalar();
         if (is_float_dtype(sdtype)) {
+            if (SIMJIT_X64_ASMJIT_SCALAR_AVX512) {
+                VecR falsy = float_subexpr(data.falsy);
+                VecR truthy = float_subexpr(data.truthy);
+                MaskR k = cond_to_kmask(data.cond);
+                if (sdtype == ScalarDataType::F32) {
+                    cc.k(k).vmovss(falsy, falsy, truthy);
+                } else {
+                    cc.k(k).vmovsd(falsy, falsy, truthy);
+                }
+                return falsy;
+            }
             VecR falsy = float_subexpr(data.falsy);
             VecR truthy = float_subexpr(data.truthy);
             GpR cond = int_subexpr(data.cond);
