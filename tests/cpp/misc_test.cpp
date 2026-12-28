@@ -24,6 +24,11 @@ static void add_binary_identity_peephole_runtime_tests(std::vector<Test> &tests)
         Predicate cond = b.and_(b.cmp_uge(x, b.i32(0)), b.true_());
         b.store(b.or_(b.xor_(cond, b.false_()), b.andnot(cond, b.false_())), b.arg(I1));
     }});
+
+    tests.push_back(Test{[](FunctionBuilder &b) {
+        Value x = b.input_arg(I32);
+        b.store(b.sub(b.i32(0), x), b.arg(I32));
+    }});
 }
 
 static void add_input_output_alias_tests(std::vector<Test> &tests) {

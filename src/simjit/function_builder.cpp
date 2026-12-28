@@ -455,6 +455,9 @@ struct FunctionBuilderImpl {
             return nullptr;
         case ArithBinaryOp::Sub:
             if (right_class == ConstClass::Zero) return left;
+            if (left_class == ConstClass::Zero && is_int_dtype(left->dtype)) {
+                return sm.arith_un({ArithUnaryOp::Negate, right}, right->dtype);
+            }
             return nullptr;
         case ArithBinaryOp::Mul:
             if (left_class == ConstClass::One) return right;
@@ -1375,7 +1378,7 @@ struct I128RewriteState {
 
     I128Pair negate_i128(I128Pair arg) {
         // lo = 0-al; hi = ~ah + (al == 0)
-        Step *low = sm.arith_bin({ArithBinaryOp::Sub, get_i64_zero(), arg.low}, I64);
+        Step *low = sm.arith_un({ArithUnaryOp::Negate, arg.low}, I64);
         Step *high = sm.arith_un({ArithUnaryOp::Not, arg.high}, I64);
         Step *carry_i64 =
             sm.select({sm.cmp({CmpOp::Equal, arg.low, get_i64_zero()}, I1), get_i64_one(), get_i64_zero()}, I64);
