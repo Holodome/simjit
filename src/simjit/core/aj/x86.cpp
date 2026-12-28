@@ -2182,7 +2182,7 @@ struct CompileState {
         ScalarDataType sdtype = step->dtype.as_scalar();
         if (is_float_dtype(sdtype)) {
             VecR left = float_subexpr(data.left);
-            VecR result = cc.new_vec128_f32x1();
+            VecR result = create_float_reg(sdtype);
             scalar_float_arith_binary(sdtype, data.op, result, left, data.right, data.right != data.left);
             return result;
         }
@@ -2238,7 +2238,7 @@ struct CompileState {
         VecR x1 = float_subexpr(data.x1);
         VecR x2 = float_subexpr(data.x2);
         VecR x3 = float_subexpr(data.x3);
-        VecR result = cc.new_vec128_f32x1();
+        VecR result = create_float_reg(sdtype);
         if (sdtype == ScalarDataType::F32)
             cc.vmovaps(result, x1);
         else
@@ -2438,7 +2438,7 @@ struct CompileState {
         }
 
         VecR arg = float_subexpr(data.arg);
-        VecR result = cc.new_vec128_f32x1();
+        VecR result = create_float_reg(sdtype);
         switch (data.op) {
         case ArithUnaryOp::Abs:
         case ArithUnaryOp::Lzcnt:
@@ -2826,12 +2826,16 @@ struct CompileState {
                 VecR falsy = float_subexpr(data.falsy);
                 VecR truthy = float_subexpr(data.truthy);
                 MaskR k = cond_to_kmask(data.cond);
+                VecR result = create_float_reg(sdtype);
                 if (sdtype == ScalarDataType::F32) {
-                    cc.k(k).vmovss(falsy, falsy, truthy);
+                    // xor because otherwise asmjit liveness analysis goes crazy, it is not actually needed
+                    cc.vxorps(result, result, result);
+                    cc.k(k).vmovss(result, falsy, truthy);
                 } else {
-                    cc.k(k).vmovsd(falsy, falsy, truthy);
+                    cc.vxorpd(result, result, result);
+                    cc.k(k).vmovsd(result, falsy, truthy);
                 }
-                return falsy;
+                return result;
             }
             VecR falsy = float_subexpr(data.falsy);
             VecR truthy = float_subexpr(data.truthy);
@@ -3119,9 +3123,13 @@ struct CompileState {
         return reg;
     }
 
-    AnyR create_scalar_reg(ScalarDataType scalar) {
+    VecR create_float_reg(ScalarDataType scalar) {
         if (scalar == ScalarDataType::F32) { return cc.new_vec128_f32x1(); }
         if (scalar == ScalarDataType::F64) { return cc.new_vec128_f64x1(); }
+        messed_up("...");
+    }
+    AnyR create_scalar_reg(ScalarDataType scalar) {
+        if (is_float_dtype(scalar)) return create_float_reg(scalar);
         return cc.new_gp(scalar_dtype_to_asmjit(scalar));
     }
     GpR create_int_reg(ScalarDataType scalar) { return cc.new_gp(scalar_dtype_to_asmjit(scalar)); }
