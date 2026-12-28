@@ -21,7 +21,7 @@ The main code generation backends are:
    optimized reference when run through `clang -O3`; a typical inspection flow is:
 
    ```sh
-   build/debug/simjit-cli -s "$HIR" --llvm > /tmp/case.ll
+   build/debug/simjit-cli -s "$HIR" --backends llvm > /tmp/case.ll
    clang -march=native -O3 -c /tmp/case.ll -o /tmp/case.o
    objdump -d -j .text /tmp/case.o
    ```
@@ -154,22 +154,22 @@ Test runner options:
   `int,float,nullable,tpcds,general,libdivide,agg,invalid_type,invalid_builder,misc,ternarylogic,interleaved,all`.
 - `--arch <native|x86|x86-ymm|arm|all>`
 - `--mode <auto|scalar|novect|all>`
-- `--emit <csv>` supports `cpp,llvm,asmjit,all`.
+- `--backends <csv>` supports `cpp,llvm,asmjit,all`.
 - `--validate-serialization`
 - `--dump-json <path>`
 - `--arena-stats`
 - `--log-failures`
 - `--log <csv>` supports `hir,vectorizer,mir,all`.
-- `--test-id <suite:idx>`, `--test-num <n>`, `--test-at <file:line>`
+- `--test-id <suite:idx>`, `--test-at <file:line>`
 - `--iterations <n>`
 
 Useful focused runs:
 
 - Single suite: `build/debug/test --suite=int --arch=x86 --mode=auto`
 - Native smoke: `build/debug/test --suite=general --arch=native --mode=auto`
-- One backend: `build/debug/test --suite=float --emit=asmjit --arch=arm --mode=scalar`
+- One backend: `build/debug/test --suite=float --backends=asmjit --arch=arm --mode=scalar`
 - Serialization validation: `build/debug/test --suite=nullable --validate-serialization`
-- Debug lowering logs: `build/debug/test --suite=int --test-num 0 --log=hir,vectorizer,mir`
+- Debug lowering logs: `build/debug/test --suite=int --test-id int:0 --log=hir,vectorizer,mir`
 
 ### Generated-Code Execution Correctness
 
@@ -183,12 +183,12 @@ For codegen correctness, build the native local runner, dump a native JSONL bund
 
 ```sh
 build/debug/test --suite=int --arch=native --mode=all \
-  --test-num 0 --dump-json /tmp/simjit-case.jsonl
+  --test-id int:0 --dump-json /tmp/simjit-case.jsonl
 make local-runner
 build/debug/local_runner --file /tmp/simjit-case.jsonl
 ```
 
-Use `--test-id`, `--test-num`, or `--test-at` to select one test. `--mode=all` dumps both auto/vectorized
+Use `--test-id` or `--test-at` to select one test. `--mode=all` dumps both auto/vectorized
 and scalar variants. Confirm that `local_runner` exits successfully and prints `Testing complete!`; that is the
 execution check. Use `make run-local-runner` for the full native bundle or follow the equivalent dump-and-run steps in
 `tests/scripts/run-all-tests.sh`.
@@ -284,8 +284,8 @@ Coverage intentionally excludes:
   `ErrorSubKind` expectations where applicable.
 - If you change vectorization, run vector tests for both x86 and Arm metadata paths where possible.
 - If you change backend instruction selection, prefer focused backend runs first, for example:
-  - `build/debug/test --suite=int,float --emit=asmjit --arch=x86 --mode=auto`
-  - `build/debug/test --suite=int,float --emit=asmjit --arch=arm --mode=auto`
+  - `build/debug/test --suite=int,float --backends=asmjit --arch=x86 --mode=auto`
+  - `build/debug/test --suite=int,float --backends=asmjit --arch=arm --mode=auto`
 - If you change serialization, run `build/debug/test ... --validate-serialization` and the JSON/grammar validation path.
 - If you change Python bindings/runtime, run at least `make py-test`; use `make py-e2e` for execution semantics.
 - If you change CLI parsing, emitted text, Python package behavior, or cross-cutting build flags, run `make run-all-tests`
@@ -354,9 +354,9 @@ processing.
    `make debug`
 2. Inspect the generated forms. Enable only the backend you want to inspect; if lowering or emission fails,
    `simjit-cli` reports the failing enabled backend:
-   `build/debug/simjit-cli --serialized-file /tmp/case.simjit --arch x86 --asmjit --print-hir --print-mir`
+   `build/debug/simjit-cli --serialized-file /tmp/case.simjit --arch x86 --backends asmjit --show-hir --show-mir`
 3. Inspect generated assembly first for obvious inconsistencies:
-   `build/debug/simjit-cli --serialized-file /tmp/case.simjit --arch x86 --asmjit`
+   `build/debug/simjit-cli --serialized-file /tmp/case.simjit --arch x86 --backends asmjit`
 4. Generate a one-line `tests.jsonl`-compatible bundle for the local runner and disassembly tools:
    `build/debug/simjit-cli --serialized-file /tmp/case.simjit --arch x86 --dump-json /tmp/case-x86.jsonl`
 5. Run runtime comparison only on matching hardware:

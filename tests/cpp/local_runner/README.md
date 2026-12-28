@@ -32,16 +32,16 @@ workflow. `--rows` overrides the benchmark row count. Standard Google Benchmark 
 when written in `--option=value` form, for example:
 
 ```sh
-build/debug/local_runner --bench --file tests.jsonl --only-n 0 \
+build/debug/local_runner --bench --file tests.jsonl --test-id tpcds:3 \
   --benchmark_min_time=0.1s --benchmark_repetitions=3
 
 make run-local-runner \
-  LOCAL_RUNNER_ARGS='--bench --limit 1 --benchmark_min_time=0.1s'
+  LOCAL_RUNNER_ARGS='--bench --max 1 --benchmark_min_time=0.1s'
 ```
 
-Use `--only-n`, `--suite`, or `--limit` for focused benchmarking. Google Benchmark calibrates every implementation
+Use `--test-id`, `--suite`, or `--max` for focused benchmarking. Google Benchmark calibrates every implementation
 independently, so benchmarking an entire native bundle is intentionally much slower than correctness execution.
-Use repeatable `--code` options to select bundle code kinds such as `asmjit_s` and `llvm_s`. `--bench-o3` controls
+Use the `--backends <csv>` option to select code backends; bare names (`asmjit`, `llvm`, `cpp`) include their `_s` scalar-lowering variants, and explicit names like `asmjit_s` select exactly that entry. `--bench-o3` controls
 whether O3 copies are generated for no implementations, scalar implementations only (the default), or all selected C++
 and LLVM implementations.
 

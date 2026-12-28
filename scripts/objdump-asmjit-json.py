@@ -10,6 +10,8 @@
 # Or more frequently: asm output shows that instructions were emitted, but in x86 ISA there are no
 # encodings for them - and objdump will show invalid disasm.
 
+from __future__ import annotations
+
 import argparse
 import base64
 import json

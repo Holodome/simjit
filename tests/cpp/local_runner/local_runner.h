@@ -108,11 +108,11 @@ struct RunnerOptions {
     };
 
     std::string file = "tests.jsonl";
-    int64_t first = 0;
     std::set<std::string> suites;
-    size_t limit = 0;
-    std::optional<int64_t> only_n;
-    std::set<std::string> code_names;
+    size_t max = 0;
+    std::set<std::string> test_ids;
+    std::set<std::string> variants;
+    std::set<std::string> backends;
     bool verbose_item = false;
     bool bench = false;
     bool low_rows = false;

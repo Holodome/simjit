@@ -82,20 +82,33 @@ static BundleArgumentKind parse_kind(llvm::StringRef text, size_t line) {
 static std::string usage() {
     return "usage: local_runner [options]\n"
            "  --file, -f PATH       JSONL bundle or - for stdin (default tests.jsonl)\n"
-           "  --first N             Skip records with n < N\n"
-           "  --suite NAME          Select suite; repeatable\n"
-           "  --limit N             Process at most N runnable records\n"
-           "  --only-n N            Select one transient test number\n"
-           "  --code NAME           Select native code kind; repeatable\n"
-           "  --verbose-item         Print every selected record label\n"
-           "  --bench                Benchmark native implementations\n"
-           "  --bench-o3 MODE        O3 copies: none, scalar, or all\n"
-           "  --workers N            Worker threads\n"
-           "  --seed N               Deterministic base seed\n"
-           "  --rows N               Rows per call (default 2048, benchmark 4096)\n"
-           "  --low-rows             Confirm running with row counts below 1024\n"
-           "  --benchmark_*          Forward Google Benchmark options\n"
-           "  --timings              Print queue timings\n";
+           "  --suite <csv>         Select suite(s); repeatable\n"
+           "  --test-id <suite:idx> Select one test id; CSV and repeatable\n"
+           "  --variant NAME        Select variant (x86-scalar, x86-vector, arm-scalar, arm-vector)\n"
+           "  --max N               Process at most N runnable records\n"
+           "  --backends <csv>      Select code backends: cpp, llvm, asmjit; bare names include the _s\n"
+           "                        scalar-lowering variants; explicit asmjit_s etc. select exactly that\n"
+           "  --verbose-item        Print every selected record label\n"
+           "  --bench               Benchmark native implementations\n"
+           "  --bench-o3 MODE       O3 copies: none, scalar, or all\n"
+           "  --workers N           Worker threads\n"
+           "  --seed N              Deterministic base seed\n"
+           "  --rows N              Rows per call (default 2048, benchmark 4096)\n"
+           "  --low-rows            Confirm running with row counts below 1024\n"
+           "  --benchmark_*         Forward Google Benchmark options\n"
+           "  --timings             Print queue timings\n";
+}
+
+static void add_csv_set(std::set<std::string> &destination, std::string_view csv) {
+    size_t start = 0;
+    while (start <= csv.size()) {
+        size_t comma = csv.find(',', start);
+        std::string_view item = csv.substr(start, comma == std::string_view::npos ? csv.size() - start : comma - start);
+        if (item.empty()) { throw std::runtime_error("empty value in comma-separated list"); }
+        destination.emplace(item);
+        if (comma == std::string_view::npos) { break; }
+        start = comma + 1;
+    }
 }
 
 RunnerOptions parse_options(int argc, char **argv) {
@@ -113,16 +126,16 @@ RunnerOptions parse_options(int argc, char **argv) {
             std::exit(0);
         } else if (arg == "--file" || arg == "-f") {
             options.file = require_value(i, arg);
-        } else if (arg == "--first") {
-            options.first = parse_i64(require_value(i, arg), arg);
         } else if (arg == "--suite") {
-            options.suites.emplace(require_value(i, arg));
-        } else if (arg == "--limit") {
-            options.limit = parse_u64(require_value(i, arg), arg);
-        } else if (arg == "--only-n") {
-            options.only_n = parse_i64(require_value(i, arg), arg);
-        } else if (arg == "--code") {
-            options.code_names.emplace(require_value(i, arg));
+            add_csv_set(options.suites, require_value(i, arg));
+        } else if (arg == "--test-id") {
+            add_csv_set(options.test_ids, require_value(i, arg));
+        } else if (arg == "--variant") {
+            add_csv_set(options.variants, require_value(i, arg));
+        } else if (arg == "--max") {
+            options.max = parse_u64(require_value(i, arg), arg);
+        } else if (arg == "--backends") {
+            add_csv_set(options.backends, require_value(i, arg));
         } else if (arg == "--workers") {
             options.workers = parse_u64(require_value(i, arg), arg);
             if (options.workers == 0) { throw std::runtime_error("--workers must be positive"); }
@@ -319,8 +332,8 @@ BundleCasePtr parse_bundle_line(std::string_view line, size_t line_number, size_
 }
 
 bool case_selected(const BundleCase &item, const RunnerOptions &options) {
-    if (options.only_n && item.number != *options.only_n) return false;
-    if (item.number >= 0 && item.number < options.first) return false;
+    if (!options.test_ids.empty() && !options.test_ids.contains(item.id)) return false;
+    if (!options.variants.empty() && !options.variants.contains(item.variant)) return false;
     if (!options.suites.empty() && !options.suites.contains(item.suite)) return false;
     return true;
 }

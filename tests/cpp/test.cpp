@@ -96,7 +96,6 @@ struct TestRunConfig {
     int iterations = 1;
     std::set<std::string> selected_test_ids;
     std::set<std::string> selected_locations;
-    std::set<size_t> selected_test_numbers;
     bool has_positive_backend_selection = false;
     bool disable_cpp_backend = false;
     bool explicit_cpp_emit_requested = false;
@@ -522,8 +521,22 @@ static std::string parse_test_location(std::string_view value) {
     return std::format("{}:{}", path, line);
 }
 
-static size_t parse_test_number(std::string_view value) {
-    return parse_non_negative_size(value, "--test-num");
+static void apply_variant_value(TestRunConfig &config, std::string_view value) {
+    if (value == "x86-scalar") {
+        config.arch = RunnerArch::X86;
+        config.vector_mode = VectorMode::Scalar;
+    } else if (value == "x86-vector") {
+        config.arch = RunnerArch::X86;
+        config.vector_mode = VectorMode::Auto;
+    } else if (value == "arm-scalar") {
+        config.arch = RunnerArch::Arm;
+        config.vector_mode = VectorMode::Scalar;
+    } else if (value == "arm-vector") {
+        config.arch = RunnerArch::Arm;
+        config.vector_mode = VectorMode::Auto;
+    } else {
+        throw UsageError(std::format("invalid --variant value: {}", value));
+    }
 }
 
 static RunnerArch parse_arch_value(std::string_view value) {
@@ -564,7 +577,7 @@ static void apply_suite_csv(TestRunConfig &config, std::string_view csv) {
     }
 }
 
-static void apply_emit_csv(TestRunConfig &config, std::string_view csv) {
+static void apply_backends_csv(TestRunConfig &config, std::string_view csv) {
     for (std::string_view value : split_csv(csv)) {
         if (value == "all") {
             config.emit_cpp = true;
@@ -583,7 +596,7 @@ static void apply_emit_csv(TestRunConfig &config, std::string_view csv) {
             config.emit_asmjit = true;
             config.has_positive_backend_selection = true;
         } else {
-            throw UsageError(std::format("invalid --emit value: {}", value));
+            throw UsageError(std::format("invalid --backends value: {}", value));
         }
     }
 }
@@ -941,15 +954,17 @@ static void print_usage(FILE *out) {
                  "\n"
                  "Select suites:\n"
                  "  --suite <csv>          Comma-separated suites: int,float,nullable,tpcds,general,libdivide,agg,"
-                 "ternarylogic,interleaved,invalid,all\n"
+                 "invalid_type,invalid_builder,misc,ternarylogic,interleaved,all\n"
                  "\n"
                  "Execution:\n"
                  "  --arch <native|x86|x86-ymm|arm|all>\n"
                  "  --mode <auto|scalar|novect|all>\n"
+                 "  --variant <x86-scalar|x86-vector|arm-scalar|arm-vector>\n"
+                 "                         Shorthand setting both --arch and --mode\n"
                  "  --iterations <n>\n"
                  "\n"
                  "Backend emission:\n"
-                 "  --emit <csv>           Comma-separated emits: cpp,llvm,asmjit,all\n"
+                 "  --backends <csv>       Comma-separated backends: cpp,llvm,asmjit,all\n"
                  "  --validate-serialization\n"
                  "                         Run serialize/deserialize/lower checks without JSON dump\n"
                  "  --dump-json <path>     Write JSONL dump to the given path\n"
@@ -962,7 +977,6 @@ static void print_usage(FILE *out) {
                  "\n"
                  "Selection:\n"
                  "  --test-id <suite:idx>\n"
-                 "  --test-num <n>\n"
                  "  --test-at <file:line>\n"
                  "\n"
                  "Other:\n"
@@ -1076,9 +1090,11 @@ static TestRunConfig parse_config(int argc, char **argv) {
             config.arch = parse_arch_value(require_value("--arch"));
         } else if (arg == "--mode") {
             config.vector_mode = parse_mode_value(require_value("--mode"));
-        } else if (arg == "--emit") {
+        } else if (arg == "--variant") {
+            apply_variant_value(config, require_value("--variant"));
+        } else if (arg == "--backends") {
             config.emit_asmjit = config.emit_cpp = config.emit_llvm = false;
-            apply_emit_csv(config, require_value("--emit"));
+            apply_backends_csv(config, require_value("--backends"));
         } else if (arg == "--no-cpp") {
             if (inline_value.has_value()) { throw UsageError("unexpected value for --no-cpp"); }
             config.disable_cpp_backend = true;
@@ -1104,9 +1120,6 @@ static TestRunConfig parse_config(int argc, char **argv) {
         } else if (arg == "--test-id") {
             config.selected_test_ids.insert(parse_test_id(require_value("--test-id")));
             apply_suite_csv(config, "all");
-        } else if (arg == "--test-num") {
-            config.selected_test_numbers.insert(parse_test_number(require_value("--test-num")));
-            apply_suite_csv(config, "all");
         } else if (arg == "--test-at") {
             config.selected_locations.insert(parse_test_location(require_value("--test-at")));
             apply_suite_csv(config, "all");
@@ -1117,8 +1130,7 @@ static TestRunConfig parse_config(int argc, char **argv) {
         }
     }
 
-    if (config.selected_suites.empty() && config.selected_test_ids.empty() && config.selected_locations.empty() &&
-        config.selected_test_numbers.empty()) {
+    if (config.selected_suites.empty() && config.selected_test_ids.empty() && config.selected_locations.empty()) {
         throw UsageError("no suites or tests selected");
     }
 
@@ -1153,8 +1165,7 @@ static bool suite_selected(const TestRunConfig &config, std::string_view suite_i
 }
 
 static bool has_test_filter(const TestRunConfig &config) {
-    return !config.selected_test_ids.empty() || !config.selected_locations.empty() ||
-           !config.selected_test_numbers.empty();
+    return !config.selected_test_ids.empty() || !config.selected_locations.empty();
 }
 
 static std::vector<RegisteredTest> select_tests(const TestRunConfig &config,
@@ -1176,23 +1187,18 @@ static std::vector<RegisteredTest> select_tests(const TestRunConfig &config,
     std::vector<RegisteredTest> result;
     std::set<std::string> matched_ids;
     std::set<std::string> matched_locations;
-    std::set<size_t> matched_numbers;
 
     for (const auto &test : suite_tests) {
         bool include = true;
         if (has_test_filter(config)) {
             include = config.selected_test_ids.contains(test.persistent_id) ||
-                      config.selected_locations.contains(test.location) ||
-                      config.selected_test_numbers.contains(test.transient_number);
+                      config.selected_locations.contains(test.location);
         }
 
         if (!include) { continue; }
 
         if (config.selected_test_ids.contains(test.persistent_id)) { matched_ids.insert(test.persistent_id); }
         if (config.selected_locations.contains(test.location)) { matched_locations.insert(test.location); }
-        if (config.selected_test_numbers.contains(test.transient_number)) {
-            matched_numbers.insert(test.transient_number);
-        }
         result.push_back(test);
     }
 
@@ -1205,9 +1211,6 @@ static std::vector<RegisteredTest> select_tests(const TestRunConfig &config,
             if (!matched_locations.contains(location)) {
                 missing.push_back(std::format("missing --test-at {}", location));
             }
-        }
-        for (size_t number : config.selected_test_numbers) {
-            if (!matched_numbers.contains(number)) { missing.push_back(std::format("missing --test-num {}", number)); }
         }
         if (!missing.empty()) { throw UsageError(join_strings(missing)); }
     }

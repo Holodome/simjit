@@ -345,18 +345,30 @@ int run(int argc, char **argv) {
 
     std::vector<BundleCasePtr> selected;
     size_t runnable_selected = 0;
-    bool only_n_matched = false;
+    std::set<std::string> matched_ids;
     for (const auto &item : parsed) {
         if (!case_selected(*item, options)) continue;
-        if (options.only_n && item->number == *options.only_n) only_n_matched = true;
+        if (!options.test_ids.empty()) matched_ids.insert(item->id);
         if (!item->structured_error) {
-            if (options.limit != 0 && runnable_selected >= options.limit) break;
+            if (options.max != 0 && runnable_selected >= options.max) break;
             ++runnable_selected;
         }
         selected.push_back(item);
     }
-    if (options.only_n && !only_n_matched)
-        throw std::runtime_error(std::format("no bundle item found for n={}", *options.only_n));
+    if (!options.test_ids.empty()) {
+        std::vector<std::string> missing;
+        for (const auto &id : options.test_ids) {
+            if (!matched_ids.contains(id)) { missing.push_back(std::format("missing --test-id {}", id)); }
+        }
+        if (!missing.empty()) {
+            std::string joined;
+            for (size_t i = 0; i < missing.size(); ++i) {
+                if (i != 0) { joined += ","; }
+                joined += missing[i];
+            }
+            throw std::runtime_error(joined);
+        }
+    }
 
     auto compiler = std::make_shared<CompilerPipeline>();
     auto benchmark_slots = std::make_shared<BenchmarkSlots>(lines.size());
@@ -390,9 +402,13 @@ int run(int argc, char **argv) {
                                                   item->variant)};
             continue;
         }
-        if (!options.code_names.empty()) {
+        if (!options.backends.empty()) {
             std::erase_if(item->implementations, [&](const Implementation &implementation) {
-                return !options.code_names.contains(implementation.bundle_name);
+                for (const auto &backend : options.backends) {
+                    if (implementation.bundle_name == backend) { return false; }
+                    if (implementation.bundle_name == backend + "_s") { return false; }
+                }
+                return true;
             });
         }
         if (options.bench) {

@@ -606,8 +606,8 @@ def cmd_diff(args) -> int:
     old_index = build_index(load_bundle(args.old))
     new_index = build_index(load_bundle(args.new))
 
-    suites = split_csv(args.suite)
-    variants = split_csv(args.variant)
+    suites = csv_values(args.suite)
+    variants = csv_values(args.variant)
 
     def keep(rec: dict) -> bool:
         if suites and rec.get("suite") not in suites:
@@ -703,15 +703,24 @@ def cmd_diff(args) -> int:
     return 1 if total_interesting else 0
 
 
+def csv_values(values: str | list[str] | None) -> set[str] | None:
+    if values is None:
+        return None
+    if isinstance(values, str):
+        values = [values]
+    result: set[str] = set()
+    for value in values:
+        result.update(split_csv(value))
+    return result or None
+
+
 def record_matches(rec: dict, args) -> bool:
-    if args.id is not None and rec.get("id") != args.id:
+    if args.test_id is not None and rec.get("id") not in csv_values(args.test_id):
         return False
-    if args.n is not None and rec.get("n") != args.n:
-        return False
-    suites = split_csv(args.suite)
+    suites = csv_values(args.suite)
     if suites and rec.get("suite") not in suites:
         return False
-    variants = split_csv(args.variant)
+    variants = csv_values(args.variant)
     if variants and rec.get("variant") not in variants:
         return False
     if args.expected is not None and rec.get("expected") != args.expected:
@@ -753,9 +762,13 @@ def print_record(rec: dict, args, pal: Palette, tools_holder: list, work_dir: Pa
                 print(pal.yellow(f"{field}: {rec[field]}"))
         print()
         return
-    available = {c.get("name", "") for c in rec.get("codes", [])} | {"hir", "serialized", "mir"}
+    available = {c.get("name", "") for c in rec.get("codes", [])} | {"serialized"}
     wanted = expand_code_filter(args.code, available)
-    if not args.no_hir and rec.get("src") and "hir" in wanted:
+    if args.show_hir:
+        wanted.add("hir")
+    if args.show_mir:
+        wanted.add("mir")
+    if rec.get("src") and "hir" in wanted:
         print(pal.cyan("--- hir ---"))
         print(rec["src"])
     if rec.get("serialized") and "serialized" in wanted:
@@ -764,7 +777,7 @@ def print_record(rec: dict, args, pal: Palette, tools_holder: list, work_dir: Pa
             print(format_lisp(rec["serialized"]))
         except FormatError:
             print(rec["serialized"])
-    if not args.no_mir and rec.get("mir") and "mir" in wanted:
+    if rec.get("mir") and "mir" in wanted:
         print(pal.cyan("--- mir ---"))
         print(rec["mir"])
     for entry in rec.get("codes", []):
@@ -797,7 +810,7 @@ def cmd_view(args) -> int:
     pal = Palette(color_enabled(args))
     records = load_bundle(args.bundle)
     selected = [rec for rec in records if record_matches(rec, args)]
-    detailed = args.id is not None or args.n is not None or args.code is not None or args.raw_blob
+    detailed = args.test_id is not None or args.code is not None or args.raw_blob
     if not detailed:
         rows = [record_header_fields(rec) for rec in selected]
         if rows:
@@ -839,7 +852,7 @@ def main() -> None:
     p_diff = sub.add_parser("diff", help="diff two bundles, symbol-relocation aware")
     p_diff.add_argument("old", type=Path)
     p_diff.add_argument("new", type=Path)
-    p_diff.add_argument("--suite", help="restrict to suite(s), comma separated")
+    p_diff.add_argument("--suite", action="append", help="restrict to suite(s), comma separated, repeatable")
     p_diff.add_argument("--variant", help="restrict to variant(s), comma separated")
     p_diff.add_argument(
         "--code",
@@ -856,20 +869,19 @@ def main() -> None:
     p_view = sub.add_parser("view", help="find records and print their code")
     p_view.add_argument("bundle", type=Path)
     p_view.add_argument("--grep", help="case-insensitive substring over record text")
-    p_view.add_argument("--id", help="select record by test id")
-    p_view.add_argument("--n", type=int, help="select record by numeric n field")
-    p_view.add_argument("--suite", help="restrict to suite(s), comma separated")
+    p_view.add_argument("--test-id", help="select record(s) by test id, comma separated, repeatable")
+    p_view.add_argument("--suite", action="append", help="restrict to suite(s), comma separated, repeatable")
     p_view.add_argument("--variant", help="restrict to variant(s), comma separated")
     p_view.add_argument("--expected", help="restrict by expected: pass, bug, limitation")
     p_view.add_argument(
         "--code",
         default=None,
         help="panels to print: comma list of code names, hir/serialized/mir, or groups "
-        "blobs/text/all (default all panels)",
+        "blobs/text/all (default: code panels + serialized)",
     )
     p_view.add_argument("--raw-blob", action="store_true", help="hex dump asmjit blobs instead of disassembly")
-    p_view.add_argument("--no-hir", action="store_true")
-    p_view.add_argument("--no-mir", action="store_true")
+    p_view.add_argument("--show-hir", action="store_true", help="include the HIR panel")
+    p_view.add_argument("--show-mir", action="store_true", help="include the MIR panel")
     p_view.add_argument("--max", type=int, default=None, help="max records to print in detail")
     add_toolchain_args(p_view)
     p_view.set_defaults(func=cmd_view)

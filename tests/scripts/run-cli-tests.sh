@@ -13,10 +13,10 @@ cd "$root_dir"
 read -r -a simjit_cmd <<< "${SIMJIT:-build/debug/simjit-cli}"
 extra_flags=()
 if [ -n "${LLVM:-}" ]; then
-    extra_flags+=(--llvm)
+    extra_flags+=(--backends llvm)
 fi
 if [ -n "${ASMJIT:-}" ]; then
-    extra_flags+=(--asmjit)
+    extra_flags+=(--backends asmjit)
 fi
 
 passed=0
@@ -95,7 +95,7 @@ function gen_pair() {
     local name=$2
 
     run_case "tpch/${name}_vect" x86 "$serialized" --name "${name}_vect"
-    run_case "tpch/${name}_scalar" x86 "$serialized" --name "${name}_scalar" --scalar
+    run_case "tpch/${name}_scalar" x86 "$serialized" --name "${name}_scalar" --mode scalar
 }
 
 add_i32='(func (args (arg 0 i32) (arg 1 i32)) (steps (step 0 load i32 (arg 0) unaligned) (step 1 const i32 "0x1") (step 2 binary i32 add (step 0) (step 1)) (step 3 store i32 (step 2) (arg 1) unaligned)) (roots (step 3)))'
@@ -114,18 +114,18 @@ sum_i64='(func (args (arg 0 i64) (arg 1 i64)) (accs (acc 0 i64 (arg 1) (step 1))
 sum_product_i64='(func (args (arg 0 i64) (arg 1 i64) (arg 2 i64)) (accs (acc 0 i64 (arg 2) (step 3))) (steps (step 0 load i64 (arg 0) unaligned) (step 1 load i64 (arg 1) unaligned) (step 2 binary i64 mul (step 0) (step 1)) (step 3 acc-arith-bin i64 add (step 2) (acc 0))) (roots (step 3)))'
 
 run_case "samples/add_i32" avx512 "$add_i32"
-run_case "samples/add_i32_scalar_hir" avx512 "$add_i32" --scalar --print-hir
-run_case "samples/predicate_i1_mir" avx512 "$predicate_i1" --print-mir
-run_case "samples/masked_store_asmjit" avx512 "$masked_store" --asmjit
+run_case "samples/add_i32_scalar_hir" avx512 "$add_i32" --mode scalar --show-hir
+run_case "samples/predicate_i1_mir" avx512 "$predicate_i1" --show-mir
+run_case "samples/masked_store_asmjit" avx512 "$masked_store" --backends asmjit
 run_case "samples/sum_i32_serialized" avx512 "$sum_i32" --serialized
 run_json_case "samples/add_i32_json" avx512 "$add_i32"
 
 run_case "vect/wide_add" avx512 "$wide_add"
 run_case "vect/widen_mul" avx512 "$widen_mul"
-run_case "vect/select_mask_mir" avx512 "$select_mask" --print-mir
+run_case "vect/select_mask_mir" avx512 "$select_mask" --show-mir
 
 run_case "db/masked_store" avx512 "$db_masked_store"
-run_case "db/mask_result_hir" avx512 "$db_mask_result" --print-hir
+run_case "db/mask_result_hir" avx512 "$db_mask_result" --show-hir
 
 gen_pair "$sum_i32" "sum_i32"
 gen_pair "$sum_i64" "sum_i64"

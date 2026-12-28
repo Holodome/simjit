@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -31,9 +32,8 @@ struct CliOptions {
     bool print_hir = false;
     bool print_mir = false;
     bool print_serialized = false;
-    bool output_cpp = false;
-    bool output_llvm = false;
-    bool output_asmjit = false;
+    std::set<std::string> backends{};
+    bool arch_all = false;
     bool dump_json = false;
     std::string json_path{};
 };
@@ -91,19 +91,19 @@ static void print_usage(FILE *out, const char *argv0) {
             "      --name SYMBOL        Symbol name for generated code (default: expr)\n"
             "\n"
             "Compilation mode:\n"
-            "      --scalar             Force scalar lowering\n"
-            "      --arch ARCH          Target architecture: native, x86, x86-ymm, arm\n"
+            "      --mode <auto|scalar> Lowering mode (default: auto)\n"
+            "      --variant <x86-scalar|x86-vector|arm-scalar|arm-vector>\n"
+            "                           Shorthand setting both --arch and --mode\n"
+            "      --arch ARCH          Target architecture: native, x86, x86-ymm, arm, all\n"
             "\n"
-            "Argument formats:\n"
-            "      --cpp                Print generated C++\n"
-            "      --llvm               Print generated LLVM IR\n"
-            "      --asmjit             Print generated asmjit assembly\n"
+            "Output backends:\n"
+            "      --backends <csv>     Comma-separated: cpp,llvm,asmjit\n"
             "      --serialized         Print serialized HIR s-expression\n"
-            "      --dump-json PATH     Write one tests.jsonl-compatible record; use '-' for stdout\n"
+            "      --dump-json PATH     Write tests.jsonl-compatible records; use '-' for stdout\n"
             "\n"
             "IR dumps:\n"
-            "      --print-hir          Print readable HIR\n"
-            "      --print-mir          Print readable MIR\n"
+            "      --show-hir           Print readable HIR\n"
+            "      --show-mir           Print readable MIR\n"
             "\n"
             "General:\n"
             "  -h, --help               Show this help message\n"
@@ -297,13 +297,13 @@ static std::string make_symbols_json(const std::vector<simjit::RuntimeSymbolEntr
 }
 #endif
 
-static bool wants_any_backend_output() {
-    return cli_opts.output_cpp || cli_opts.output_llvm || cli_opts.output_asmjit;
-}
+static bool backend_selected(std::string_view name) { return cli_opts.backends.contains(std::string{name}); }
+
+static bool wants_any_backend_output() { return !cli_opts.backends.empty(); }
 
 static bool should_dump_cpp_code() {
 #if SIMJIT_CPP_BACKEND
-    return cli_opts.output_cpp || !wants_any_backend_output();
+    return backend_selected("cpp") || !wants_any_backend_output();
 #else
     return false;
 #endif
@@ -311,7 +311,7 @@ static bool should_dump_cpp_code() {
 
 static bool should_dump_llvm_code() {
 #if SIMJIT_LLVM_BACKEND
-    return cli_opts.output_llvm || !wants_any_backend_output();
+    return backend_selected("llvm") || !wants_any_backend_output();
 #else
     return false;
 #endif
@@ -319,7 +319,7 @@ static bool should_dump_llvm_code() {
 
 static bool should_dump_asmjit_code() {
 #if SIMJIT_ASMJIT_BACKEND
-    return cli_opts.output_asmjit || !wants_any_backend_output();
+    return backend_selected("asmjit") || !wants_any_backend_output();
 #else
     return false;
 #endif
@@ -394,30 +394,29 @@ static std::string build_json_record(const simjit::hir::Function *hir, const sim
     return obj;
 }
 
-static void write_json_record(std::string_view path, std::string_view record) {
+static void write_json_records(std::string_view path, const std::vector<std::string> &records) {
     if (path == "-") {
-        printf("%.*s\n", static_cast<int>(record.size()), record.data());
+        for (const auto &record : records) { printf("%s\n", record.c_str()); }
         return;
     }
     std::ofstream f{std::string(path)};
     if (!f) { throw std::runtime_error("failed to open JSON output file '" + std::string(path) + "'"); }
-    f << record << '\n';
+    for (const auto &record : records) { f << record << '\n'; }
     if (!f) { throw std::runtime_error("failed to write JSON output file '" + std::string(path) + "'"); }
 }
 
 static bool wants_any_explicit_output_format() {
-    return cli_opts.output_cpp || cli_opts.output_llvm || cli_opts.output_asmjit || cli_opts.print_serialized ||
-           cli_opts.dump_json;
+    return !cli_opts.backends.empty() || cli_opts.print_serialized || cli_opts.dump_json;
 }
 
 static bool wants_cpp_output() {
-    if (cli_opts.output_cpp) { return true; }
+    if (backend_selected("cpp")) { return true; }
     if (wants_any_explicit_output_format()) { return false; }
     return true;
 }
 
 static bool needs_mir() {
-    return cli_opts.print_mir || wants_cpp_output() || cli_opts.output_llvm || cli_opts.output_asmjit ||
+    return cli_opts.print_mir || wants_cpp_output() || backend_selected("llvm") || backend_selected("asmjit") ||
            cli_opts.dump_json;
 }
 
@@ -431,19 +430,19 @@ static void validate_requested_outputs() {
         throw std::runtime_error("C++ output requested, but this binary was built without the C++ backend");
 #endif
     }
-    if (cli_opts.output_llvm) {
+    if (backend_selected("llvm")) {
 #if !SIMJIT_LLVM_BACKEND
         throw std::runtime_error("LLVM output requested, but this binary was built without the LLVM backend");
 #endif
     }
-    if (cli_opts.output_asmjit) {
+    if (backend_selected("asmjit")) {
 #if !SIMJIT_ASMJIT_BACKEND
         throw std::runtime_error("asmjit output requested, but this binary was built without the asmjit backend");
 #endif
     }
 }
 
-static void process() {
+static void process(std::vector<std::string> &records) {
     simjit::FunctionBuilder builder{opts};
     simjit::deserialize(cli_opts.input, builder);
     auto hir = builder.build();
@@ -472,12 +471,12 @@ static void process() {
         sections.push_back({"C++", simjit::emit_cpp_source(mir)});
 #endif
     }
-    if (cli_opts.output_llvm) {
+    if (backend_selected("llvm")) {
 #if SIMJIT_LLVM_BACKEND
         sections.push_back({"LLVM IR", simjit::emit_llvm_ir(mir)});
 #endif
     }
-    if (cli_opts.output_asmjit) {
+    if (backend_selected("asmjit")) {
 #if SIMJIT_ASMJIT_BACKEND
         simjit::AsmjitCompileOptions ajopts{false, true};
         simjit::AsmjitCompileResult result{};
@@ -486,9 +485,10 @@ static void process() {
 #endif
     }
     if (cli_opts.dump_json) {
-        write_json_record(cli_opts.json_path, build_json_record(hir, mir, hir_str, mir_str, serialized_str));
+        records.push_back(build_json_record(hir, mir, hir_str, mir_str, serialized_str));
     }
 
+    if (cli_opts.arch_all && !sections.empty()) { std::printf("# %s\n", bundle_variant_name()); }
     print_sections(sections);
 }
 
@@ -499,6 +499,66 @@ static std::string_view require_value(int argc, char **argv, int &cursor, std::s
                                  "' requires a value\n\nTry --help' for usage.");
     }
     return argv[cursor];
+}
+
+static std::vector<std::string_view> split_csv(std::string_view value) {
+    std::vector<std::string_view> items;
+    size_t start = 0;
+    while (start <= value.size()) {
+        size_t comma = value.find(',', start);
+        std::string_view item = value.substr(start, comma == std::string_view::npos ? value.size() - start : comma - start);
+        if (item.empty()) { throw std::runtime_error("empty value in comma-separated list"); }
+        items.push_back(item);
+        if (comma == std::string_view::npos) { break; }
+        start = comma + 1;
+    }
+    return items;
+}
+
+static void apply_backends_csv(const std::vector<std::string_view> &values) {
+    for (std::string_view value : values) {
+        if (value == "cpp") {
+#if SIMJIT_CPP_BACKEND
+            cli_opts.backends.insert("cpp");
+#else
+            throw std::runtime_error("this binary was built without the C++ backend");
+#endif
+        } else if (value == "llvm") {
+#if SIMJIT_LLVM_BACKEND
+            cli_opts.backends.insert("llvm");
+#else
+            throw std::runtime_error("this binary was built without LLVM backend support");
+#endif
+        } else if (value == "asmjit") {
+#if SIMJIT_ASMJIT_BACKEND
+            cli_opts.backends.insert("asmjit");
+#else
+            throw std::runtime_error("this binary was built without asmjit backend support");
+#endif
+        } else {
+            throw std::runtime_error(std::string("invalid --backends value '") + std::string{value} +
+                                     "'; expected cpp, llvm, or asmjit");
+        }
+    }
+}
+
+static void apply_variant(std::string_view value) {
+    if (value == "x86-scalar") {
+        opts.arch = simjit::Arch::Amd64_AVX512;
+        cli_opts.is_scalar = true;
+    } else if (value == "x86-vector") {
+        opts.arch = simjit::Arch::Amd64_AVX512;
+        cli_opts.is_scalar = false;
+    } else if (value == "arm-scalar") {
+        opts.arch = simjit::Arch::Arm64_NEON;
+        cli_opts.is_scalar = true;
+    } else if (value == "arm-vector") {
+        opts.arch = simjit::Arch::Arm64_NEON;
+        cli_opts.is_scalar = false;
+    } else {
+        throw std::runtime_error(std::string("invalid --variant value '") + std::string{value} +
+                                 "'; expected x86-scalar, x86-vector, arm-scalar, or arm-vector");
+    }
 }
 
 static void parse_cli_opts(int argc, char **argv) {
@@ -514,32 +574,35 @@ static void parse_cli_opts(int argc, char **argv) {
         } else if (opt == "--name") {
             opts.symbol_name = require_value(argc, argv, cursor, opt);
         } else if (opt == "--arch") {
-            opts.arch = parse_arch(require_value(argc, argv, cursor, opt));
-        } else if (opt == "--scalar") {
-            cli_opts.is_scalar = true;
-        } else if (opt == "--print-mir") {
+            std::string_view value = require_value(argc, argv, cursor, opt);
+            if (value == "all") {
+                cli_opts.arch_all = true;
+            } else {
+                opts.arch = parse_arch(value);
+            }
+        } else if (opt == "--mode") {
+            std::string_view value = require_value(argc, argv, cursor, opt);
+            if (value == "auto") {
+                cli_opts.is_scalar = false;
+            } else if (value == "scalar") {
+                cli_opts.is_scalar = true;
+            } else {
+                throw std::runtime_error(std::string("invalid --mode value '") + std::string{value} +
+                                         "'; expected auto or scalar");
+            }
+        } else if (opt == "--variant") {
+            apply_variant(require_value(argc, argv, cursor, opt));
+        } else if (opt == "--show-mir") {
             cli_opts.print_mir = true;
-        } else if (opt == "--print-hir") {
+        } else if (opt == "--show-hir") {
             cli_opts.print_hir = true;
         } else if (opt == "--serialized") {
             cli_opts.print_serialized = true;
         } else if (opt == "--dump-json") {
             cli_opts.dump_json = true;
             cli_opts.json_path = require_value(argc, argv, cursor, opt);
-        } else if (opt == "--cpp") {
-            cli_opts.output_cpp = true;
-        } else if (opt == "--llvm") {
-#if SIMJIT_LLVM_BACKEND
-            cli_opts.output_llvm = true;
-#else
-            throw std::runtime_error("this binary was built without LLVM backend support");
-#endif
-        } else if (opt == "--asmjit") {
-#if SIMJIT_ASMJIT_BACKEND
-            cli_opts.output_asmjit = true;
-#else
-            throw std::runtime_error("this binary was built without asmjit backend support");
-#endif
+        } else if (opt == "--backends") {
+            apply_backends_csv(split_csv(require_value(argc, argv, cursor, opt)));
         } else if (opt == "-h" || opt == "--help") {
             print_usage(stdout, argv[0]);
             exit(0);
@@ -566,7 +629,19 @@ int main(int argc, char **argv) {
     }
 
     try {
-        process();
+        std::vector<simjit::Arch> arches;
+        if (cli_opts.arch_all) {
+            arches = {simjit::Arch::Amd64_AVX512, simjit::Arch::Arm64_NEON};
+        } else {
+            arches = {opts.arch};
+        }
+
+        std::vector<std::string> records;
+        for (auto arch : arches) {
+            opts.arch = arch;
+            process(records);
+        }
+        if (cli_opts.dump_json) { write_json_records(cli_opts.json_path, records); }
     } catch (const std::exception &e) {
         fprintf(stderr, "error: %s\n", e.what());
         return 1;
