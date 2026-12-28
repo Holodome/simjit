@@ -53,3 +53,23 @@ each queue's first-start to last-finish wall span, and end-to-end wall time. Com
 for C++ text and LLVM IR text, at O1 and O3; every average covers parsing/compilation through executable-pointer lookup
 and is amortized by the number of functions in its compilation groups. `--workers`, `--rows`, and `--seed` make
 concurrency and generated inputs explicit.
+
+## LLVM and clang selection
+
+local_runner compiles `cpp` code entries in-process through the linked
+`libclang-cpp` and `llvm` code entries through the linked LLVM libraries, so the
+LLVM installation is fixed at configure time. To target a custom installation,
+reconfigure through the Makefile wrapper with the discovery environment:
+
+```sh
+LLVM_CONFIG=/path/to/llvm-config make debug
+```
+
+`LLVM_CONFIG` (environment, picked up by the CMake discovery) selects the
+installation; `LLVM_CLANG` overrides the clang pick, which is version-matched
+against that installation's `llvm-config`. Discovery results are cached in the
+build directory, so an installation switch needs a clean `build/` (or removing
+the cached `LLVM_CONFIG`/`CLANG_EXECUTABLE` entries). The `llvm` code entries in
+a bundle must come from the same LLVM major version as the linked libraries. The
+standalone inspection tools resolve their clang and objdump at runtime — see
+`scripts/llvm_discovery.py`.

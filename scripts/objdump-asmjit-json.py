@@ -14,10 +14,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import importlib.util
 import json
-import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,11 +42,15 @@ def fail(message: str) -> None:
     sys.exit(1)
 
 
-def need_tool(name: str) -> str:
-    path = shutil.which(name)
-    if path is None:
-        fail(f"missing required command: {name}")
-    return path
+def load_sibling_module(name: str):
+    path = Path(__file__).resolve().parent / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
+    if spec is None or spec.loader is None:
+        fail(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def sanitize_symbol(name: str) -> str:
@@ -239,14 +242,22 @@ def main() -> None:
         help="Disassembly arch. Default: auto from item variant",
     )
     parser.add_argument("--target", help="Override clang target for wrapper object")
-    parser.add_argument("--clang", default=os.environ.get("CLANG", "clang"))
     parser.add_argument(
-        "--llvm-objdump", default=os.environ.get("LLVM_OBJDUMP", "llvm-objdump")
+        "--clang",
+        default=None,
+        help="clang executable; default: CLANG env, then the llvm-config installation, then PATH",
+    )
+    parser.add_argument(
+        "--objdump",
+        default=None,
+        help="objdump executable; default: OBJDUMP env, then the llvm-config installation, then PATH",
     )
     args = parser.parse_args()
 
-    clang = need_tool(args.clang)
-    llvm_objdump = need_tool(args.llvm_objdump)
+    discovery = load_sibling_module("llvm_discovery")
+    clang = discovery.resolve_clang(args.clang)
+    discovery.warn_clang_version_mismatch(clang)
+    llvm_objdump = discovery.resolve_objdump(args.objdump)
     item = load_jsonl_item(args.jsonl, args.n, args.id, args.suite, args.variant)
     entries = code_entries(item, args.code, args.all_asmjit)
     arch, target, objdump_options = resolve_arch_config(item, args.arch, args.target)

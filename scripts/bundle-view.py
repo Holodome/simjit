@@ -21,9 +21,7 @@ import difflib
 import hashlib
 import importlib.util
 import json
-import os
 import re
-import shutil
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -50,6 +48,7 @@ RAW_INSN_RE = re.compile(r"^\s*([0-9a-fA-F]+):\s+([0-9a-fA-F \t]+)\s+([A-Za-z].*
 LISTING_PLACEHOLDER_RE = re.compile(r"^\s*\.(?:db|byte)\s+0x[0-9A-Fa-f]{2}(?:,\s*0x[0-9A-Fa-f]{2})+\s*$")
 
 _objdump_module = None
+_llvm_discovery_module = None
 
 
 @dataclass(frozen=True)
@@ -179,15 +178,26 @@ def die(message: str) -> None:
 def objdump_module():
     global _objdump_module
     if _objdump_module is None:
-        path = Path(__file__).resolve().parent / "objdump-asmjit-json.py"
-        spec = importlib.util.spec_from_file_location("objdump_asmjit_json", path)
-        if spec is None or spec.loader is None:
-            die(f"cannot load {path}")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        _objdump_module = module
+        _objdump_module = load_sibling_module("objdump-asmjit-json")
     return _objdump_module
+
+
+def llvm_discovery_module():
+    global _llvm_discovery_module
+    if _llvm_discovery_module is None:
+        _llvm_discovery_module = load_sibling_module("llvm_discovery")
+    return _llvm_discovery_module
+
+
+def load_sibling_module(name: str):
+    path = Path(__file__).resolve().parent / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
+    if spec is None or spec.loader is None:
+        die(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 class Palette:
@@ -225,13 +235,12 @@ def color_enabled(args) -> bool:
 
 
 class Tools:
-    def __init__(self, clang: str, llvm_objdump: str) -> None:
-        self.clang = shutil.which(clang)
-        if self.clang is None:
-            die(f"missing required command: {clang}")
-        self.llvm_objdump = shutil.which(llvm_objdump)
-        if self.llvm_objdump is None:
-            die(f"missing required command: {llvm_objdump}")
+    def __init__(self, args) -> None:
+        discovery = llvm_discovery_module()
+        self.clang = discovery.resolve_clang(args.clang)
+        if not discovery.clang_explicitly_selected(args.clang):
+            discovery.warn_clang_version_mismatch(self.clang)
+        self.objdump = discovery.resolve_objdump(args.objdump)
 
 
 def load_bundle(path: Path) -> list[dict]:
@@ -393,7 +402,7 @@ def disassemble(entry: dict, rec: dict, tools: Tools, work_dir: Path, tag: str) 
     _, _, obj_path = module.write_executable_object(
         blob, module.sanitize_symbol(tag), work_dir, tools.clang, target, arch
     )
-    text = module.objdump(obj_path, tools.llvm_objdump, True, options)
+    text = module.objdump(obj_path, tools.objdump, True, options)
     insns = []
     for line in text.splitlines():
         match = RAW_INSN_RE.match(line)
@@ -536,7 +545,7 @@ def print_code_section(
             changes = print_symbol_changes(old_syms, new_syms)
             print(pal.yellow(f"    symbols changed: {' '.join(changes)}"))
         if tools_holder[0] is None:
-            tools_holder[0] = Tools(args.clang, args.llvm_objdump)
+            tools_holder[0] = Tools(args)
         old_insns = disassemble(old_entry, old_rec, tools_holder[0], work_dir, f"diff_{code_name}_old")
         new_insns = disassemble(new_entry, new_rec, tools_holder[0], work_dir, f"diff_{code_name}_new")
         print_structural_diff(
@@ -797,7 +806,7 @@ def print_record(rec: dict, args, pal: Palette, tools_holder: list, work_dir: Pa
                     print(f"  {i:6x}: {blob[i:i + 16].hex(' ')}")
                 continue
             if tools_holder[0] is None:
-                tools_holder[0] = Tools(args.clang, args.llvm_objdump)
+                tools_holder[0] = Tools(args)
             for line in render_insns(disassemble(entry, rec, tools_holder[0], work_dir, f"view_{name}"), symbols):
                 print(line)
         else:
@@ -832,8 +841,16 @@ def cmd_view(args) -> int:
 
 
 def add_toolchain_args(parser) -> None:
-    parser.add_argument("--clang", default=os.environ.get("CLANG", "clang"))
-    parser.add_argument("--llvm-objdump", default=os.environ.get("LLVM_OBJDUMP", "llvm-objdump"))
+    parser.add_argument(
+        "--clang",
+        default=None,
+        help="clang executable; default: CLANG env, then the llvm-config installation, then PATH",
+    )
+    parser.add_argument(
+        "--objdump",
+        default=None,
+        help="objdump executable; default: OBJDUMP env, then the llvm-config installation, then PATH",
+    )
     parser.add_argument(
         "--color",
         choices=("always", "never", "auto"),
