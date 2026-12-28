@@ -1,5 +1,16 @@
 # Contributing
 
+## Commit Messages
+
+Ccoped commit messages use a module designator prefix: `[<module>] <msg>`. This
+is not a hard rule for all changes. Skip the prefix when a change has no
+single clear module.
+
+- `[hir] add new node`
+- `[asmjit|x86] fix lowering bug` - multiple designators separated by `|`;
+  `[aj]` is an accepted shorthand for `[asmjit]`
+- `[fuzz] xxx` - not a module, but clear enough
+
 ## Code Style
 
 - Follow `.clang-format`.

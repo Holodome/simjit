@@ -256,71 +256,71 @@ std::string show_arith_binary_flags(ArithBinaryOpFlags flags) {
 
 const char *show_error_module(ErrorModule module) noexcept {
     switch (module) {
-    case ErrorModule::Generic: return "Generic";
-    case ErrorModule::HIR: return "HIR";
-    case ErrorModule::Vectorizer: return "Vectorizer";
-    case ErrorModule::MIR: return "MIR";
-    case ErrorModule::LLVM: return "LLVM";
-    case ErrorModule::CPP: return "CPP";
-    case ErrorModule::AsmJit: return "AsmJit";
-    case ErrorModule::X86: return "X86";
-    case ErrorModule::A64: return "A64";
-    case ErrorModule::Serialization: return "Serialization";
-    case ErrorModule::JIT: return "JIT";
-    case ErrorModule::Nullable: return "Nullable";
+    case ErrorModule::Generic: return "generic";
+    case ErrorModule::HIR: return "hir";
+    case ErrorModule::Vectorizer: return "vectorizer";
+    case ErrorModule::MIR: return "mir";
+    case ErrorModule::LLVM: return "llvm";
+    case ErrorModule::CPP: return "cpp";
+    case ErrorModule::AsmJit: return "asmjit";
+    case ErrorModule::X86: return "x86";
+    case ErrorModule::A64: return "a64";
+    case ErrorModule::Serialization: return "serialization";
+    case ErrorModule::JIT: return "jit";
+    case ErrorModule::Nullable: return "nullable";
     }
     SIMJIT_UNREACHABLE();
 }
 
 const char *show_error_kind(ErrorKind kind) noexcept {
     switch (kind) {
-    case ErrorKind::InvalidInput: return "InvalidInput";
-    case ErrorKind::Unsupported: return "Unsupported";
-    case ErrorKind::VectorizationFailed: return "VectorizationFailed";
-    case ErrorKind::InternalInvariant: return "InternalInvariant";
-    case ErrorKind::SerializationFailure: return "SerializationFailure";
-    case ErrorKind::JitFailure: return "JitFailure";
+    case ErrorKind::InvalidInput: return "invalid-input";
+    case ErrorKind::Unsupported: return "unsupported";
+    case ErrorKind::VectorizationFailed: return "vectorization-failed";
+    case ErrorKind::InternalInvariant: return "internal-invariant";
+    case ErrorKind::SerializationFailure: return "serialization-failure";
+    case ErrorKind::JitFailure: return "jit-failure";
     }
     SIMJIT_UNREACHABLE();
 }
 
 const char *show_error_subkind(ErrorSubKind subkind) noexcept {
     switch (subkind) {
-    case ErrorSubKind::None: return "None";
-    case ErrorSubKind::TypeError: return "TypeError";
-    case ErrorSubKind::LimitExceeded: return "LimitExceeded";
-    case ErrorSubKind::InvalidConfiguration: return "InvalidConfiguration";
-    case ErrorSubKind::InvalidArgumentAccess: return "InvalidArgumentAccess";
-    case ErrorSubKind::MissingRequiredOutput: return "MissingRequiredOutput";
-    case ErrorSubKind::ArgumentMismatch: return "ArgumentMismatch";
-    case ErrorSubKind::CacheLimitExceeded: return "CacheLimitExceeded";
-    case ErrorSubKind::UnsupportedFeature: return "UnsupportedFeature";
-    case ErrorSubKind::UnsupportedBackendFeature: return "UnsupportedBackendFeature";
-    case ErrorSubKind::UnsupportedHostFeature: return "UnsupportedHostFeature";
-    case ErrorSubKind::SerializationParseError: return "SerializationParseError";
-    case ErrorSubKind::SerializationFormatError: return "SerializationFormatError";
-    case ErrorSubKind::ExternalFailure: return "ExternalFailure";
-    case ErrorSubKind::UnsupportedSpecialOps: return "UnsupportedSpecialOps";
-    case ErrorSubKind::TooManyRoots: return "TooManyRoots";
-    case ErrorSubKind::UnresolvedCarrierDType: return "UnresolvedCarrierDType";
-    case ErrorSubKind::ConflictingGraphCoefficient: return "ConflictingGraphCoefficient";
-    case ErrorSubKind::GraphCoefficientLimitExceeded: return "GraphCoefficientLimitExceeded";
-    case ErrorSubKind::CoefficientRangeNeedsNormalization: return "CoefficientRangeNeedsNormalization";
-    case ErrorSubKind::UpcastSubjectUnreachable: return "UpcastSubjectUnreachable";
-    case ErrorSubKind::UpcastDidNotConverge: return "UpcastDidNotConverge";
-    case ErrorSubKind::ComponentRangeSubjectUnreachable: return "ComponentRangeSubjectUnreachable";
-    case ErrorSubKind::ComponentRangeDidNotConverge: return "ComponentRangeDidNotConverge";
-    case ErrorSubKind::MaskCombineTooWide: return "MaskCombineTooWide";
-    case ErrorSubKind::DowncastCombineItemWidthMismatch: return "DowncastCombineItemWidthMismatch";
-    case ErrorSubKind::FloatDowncastCombineItemWidthMismatch: return "FloatDowncastCombineItemWidthMismatch";
-    case ErrorSubKind::SyntheticIntCastItemWidthMismatch: return "SyntheticIntCastItemWidthMismatch";
-    case ErrorSubKind::UpcastHalfItemWidthMismatch: return "UpcastHalfItemWidthMismatch";
-    case ErrorSubKind::RootWidthsNotPowerOfTwo: return "RootWidthsNotPowerOfTwo";
-    case ErrorSubKind::RootWidthsNotDivisible: return "RootWidthsNotDivisible";
-    case ErrorSubKind::RootWidthsMismatch: return "RootWidthsMismatch";
-    case ErrorSubKind::MaskDTypeTooWide: return "MaskDTypeTooWide";
-    case ErrorSubKind::WidthMismatch: return "WidthMismatch";
-    case ErrorSubKind::EmptyFunction: return "EmptyFunction";
+    case ErrorSubKind::None: return "none";
+    case ErrorSubKind::TypeError: return "type-error";
+    case ErrorSubKind::LimitExceeded: return "limit-exceeded";
+    case ErrorSubKind::InvalidConfiguration: return "invalid-configuration";
+    case ErrorSubKind::InvalidArgumentAccess: return "invalid-argument-access";
+    case ErrorSubKind::MissingRequiredOutput: return "missing-required-output";
+    case ErrorSubKind::ArgumentMismatch: return "argument-mismatch";
+    case ErrorSubKind::CacheLimitExceeded: return "cache-limit-exceeded";
+    case ErrorSubKind::UnsupportedFeature: return "unsupported-feature";
+    case ErrorSubKind::UnsupportedBackendFeature: return "unsupported-backend-feature";
+    case ErrorSubKind::UnsupportedHostFeature: return "unsupported-host-feature";
+    case ErrorSubKind::SerializationParseError: return "serialization-parse-error";
+    case ErrorSubKind::SerializationFormatError: return "serialization-format-error";
+    case ErrorSubKind::ExternalFailure: return "external-failure";
+    case ErrorSubKind::UnsupportedSpecialOps: return "unsupported-special-ops";
+    case ErrorSubKind::TooManyRoots: return "too-many-roots";
+    case ErrorSubKind::UnresolvedCarrierDType: return "unresolved-carrier-dtype";
+    case ErrorSubKind::ConflictingGraphCoefficient: return "conflicting-graph-coefficient";
+    case ErrorSubKind::GraphCoefficientLimitExceeded: return "graph-coefficient-limit-exceeded";
+    case ErrorSubKind::CoefficientRangeNeedsNormalization: return "coefficient-range-needs-normalization";
+    case ErrorSubKind::UpcastSubjectUnreachable: return "upcast-subject-unreachable";
+    case ErrorSubKind::UpcastDidNotConverge: return "upcast-did-not-converge";
+    case ErrorSubKind::ComponentRangeSubjectUnreachable: return "component-range-subject-unreachable";
+    case ErrorSubKind::ComponentRangeDidNotConverge: return "component-range-did-not-converge";
+    case ErrorSubKind::MaskCombineTooWide: return "mask-combine-too-wide";
+    case ErrorSubKind::DowncastCombineItemWidthMismatch: return "downcast-combine-item-width-mismatch";
+    case ErrorSubKind::FloatDowncastCombineItemWidthMismatch: return "float-downcast-combine-item-width-mismatch";
+    case ErrorSubKind::SyntheticIntCastItemWidthMismatch: return "synthetic-int-cast-item-width-mismatch";
+    case ErrorSubKind::UpcastHalfItemWidthMismatch: return "upcast-half-item-width-mismatch";
+    case ErrorSubKind::RootWidthsNotPowerOfTwo: return "root-widths-not-power-of-two";
+    case ErrorSubKind::RootWidthsNotDivisible: return "root-widths-not-divisible";
+    case ErrorSubKind::RootWidthsMismatch: return "root-widths-mismatch";
+    case ErrorSubKind::MaskDTypeTooWide: return "mask-dtype-too-wide";
+    case ErrorSubKind::WidthMismatch: return "width-mismatch";
+    case ErrorSubKind::EmptyFunction: return "empty-function";
     }
     SIMJIT_UNREACHABLE();
 }

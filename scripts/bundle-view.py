@@ -235,6 +235,8 @@ class Tools:
 
 
 def load_bundle(path: Path) -> list[dict]:
+    if not path.is_file():
+        die(f"file not found: {path}")
     records = []
     with path.open("r", encoding="utf-8") as f:
         for line_no, line in enumerate(f, start=1):
