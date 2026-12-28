@@ -236,6 +236,10 @@ static std::string schema_json(const simjit::hir::Function *func) {
     const auto &args = func->args;
     const auto &usages = func->argument_usage;
     std::vector<size_t> pack_dst_sizes = pack_dst_size_args(func);
+    std::vector<uint8_t> pack_count_args(args.size(), 0);
+    for (size_t count_arg : pack_dst_sizes) {
+        if (count_arg != SIZE_MAX) { pack_count_args[count_arg] = 1; }
+    }
     std::string result = "{\"args\":[";
     for (size_t i = 0; i < args.size(); ++i) {
         const auto &arg = args[i];
@@ -246,6 +250,8 @@ static std::string schema_json(const simjit::hir::Function *func) {
         size_t dst_size_arg = pack_dst_sizes[arg.idx];
         if (dst_size_arg != SIZE_MAX) {
             result += "packed";
+        } else if (pack_count_args[i]) {
+            result += "packcount";
         } else {
             result += bundle_arg_kind(usages[i]);
         }

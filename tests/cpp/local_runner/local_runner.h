@@ -29,6 +29,7 @@ enum class BundleArgumentKind : uint8_t {
     Input,
     Output,
     PackedOutput,
+    PackCount,
     OutputScalar,
     SafetyCheck,
     Sequence

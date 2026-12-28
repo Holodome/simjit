@@ -363,7 +363,8 @@ size_t run_registered_benchmarks(const std::vector<BenchmarkInvocationPtr> &invo
 
 bool is_output(BundleArgumentKind kind) {
     return kind == BundleArgumentKind::Output || kind == BundleArgumentKind::PackedOutput ||
-           kind == BundleArgumentKind::OutputScalar || kind == BundleArgumentKind::SafetyCheck;
+           kind == BundleArgumentKind::PackCount || kind == BundleArgumentKind::OutputScalar ||
+           kind == BundleArgumentKind::SafetyCheck;
 }
 
 std::string_view lowering_kind(const BundleCase &item, const Implementation &implementation) {
@@ -454,6 +455,7 @@ CaseResult execute_case(const BundleCase &item, const RunnerOptions &options) {
                     item.args[arg_index].interleaved_half_dtype.value_or(item.args[arg_index].dtype);
                 size_t value_count = options.rows * (item.args[arg_index].interleaved_half_dtype ? 2 : 1);
                 size_t compare_count = value_count;
+                if (item.args[arg_index].kind == BundleArgumentKind::PackCount) { compare_count = 1; }
                 if (item.args[arg_index].kind == BundleArgumentKind::PackedOutput) {
                     size_t size_arg_index = *item.args[arg_index].dst_size_arg;
                     compare_count = std::min(

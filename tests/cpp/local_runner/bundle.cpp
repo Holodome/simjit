@@ -72,6 +72,7 @@ static BundleArgumentKind parse_kind(llvm::StringRef text, size_t line) {
     if (text == "in") return BundleArgumentKind::Input;
     if (text == "out") return BundleArgumentKind::Output;
     if (text == "packed") return BundleArgumentKind::PackedOutput;
+    if (text == "packcount") return BundleArgumentKind::PackCount;
     if (text == "outs") return BundleArgumentKind::OutputScalar;
     if (text == "safety") return BundleArgumentKind::SafetyCheck;
     if (text == "sv") return BundleArgumentKind::Sequence;
@@ -234,9 +235,38 @@ BundleCasePtr parse_bundle_line(std::string_view line, size_t line_number, size_
         const ArgumentInfo &arg = item->args[i];
         if (arg.kind != BundleArgumentKind::PackedOutput) { continue; }
         if (*arg.dst_size_arg >= item->args.size() ||
-            item->args[*arg.dst_size_arg].kind != BundleArgumentKind::OutputScalar) {
+            item->args[*arg.dst_size_arg].kind != BundleArgumentKind::PackCount) {
             throw std::runtime_error(std::format(
-                "bundle line {} packed output {} does not reference an output scalar argument", line_number, i));
+                "bundle line {} packed output {} does not reference a packcount argument", line_number, i));
+        }
+    }
+
+    bool has_packed = false;
+    bool has_pack_count = false;
+    std::vector<uint8_t> referenced_counts(item->args.size(), 0);
+    for (const ArgumentInfo &arg : item->args) {
+        if (arg.kind == BundleArgumentKind::PackedOutput) {
+            has_packed = true;
+            referenced_counts[*arg.dst_size_arg] = 1;
+        }
+        has_pack_count |= arg.kind == BundleArgumentKind::PackCount;
+    }
+    auto mislabel_warning = [&](std::string_view text) {
+        llvm::errs() << std::format("warning: bundle line {} ({} {}): {}\n", line_number, item->id, item->variant,
+                                    text);
+    };
+    for (size_t i = 0; i < item->args.size(); ++i) {
+        if (item->args[i].kind == BundleArgumentKind::PackCount && !referenced_counts[i]) {
+            mislabel_warning("packcount argument is not referenced by any packed output; the pack destination may "
+                             "be serialized as a plain out and comparisons may include undefined values");
+        }
+    }
+    if (!has_packed && !has_pack_count) {
+        if (auto serialized = object->getString("serialized");
+            serialized && (serialized->contains(" pack ") || serialized->contains(" pack128 "))) {
+            mislabel_warning("serialized function has pack steps but the schema has no packed or packcount argument "
+                             "kinds; the pack destination may be serialized as a plain out and comparisons may "
+                             "include undefined values");
         }
     }
 

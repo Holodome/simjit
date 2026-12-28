@@ -356,6 +356,10 @@ static std::string schema_json(const hir::Function *func) {
     const auto &args = func->args;
     const auto &usages = func->argument_usage;
     std::vector<size_t> pack_dst_sizes = pack_dst_size_args(func);
+    std::vector<uint8_t> pack_count_args(args.size(), 0);
+    for (size_t count_arg : pack_dst_sizes) {
+        if (count_arg != SIZE_MAX) { pack_count_args[count_arg] = 1; }
+    }
     std::string result = "{ \"args\": [";
     for (auto &arg : args) {
         std::string dtype;
@@ -373,6 +377,8 @@ static std::string schema_json(const hir::Function *func) {
         std::string kind;
         if (dst_size_arg != SIZE_MAX) {
             kind = "packed";
+        } else if (pack_count_args[arg.idx]) {
+            kind = "packcount";
         } else if (bool(usages[arg.idx] & hir::ArgumentUsage::BoundedIndex)) {
             kind = "sv";
         } else if (bool(usages[arg.idx] & hir::ArgumentUsage::SafetyCheck)) {
