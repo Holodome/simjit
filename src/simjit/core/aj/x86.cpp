@@ -34,7 +34,6 @@
 /* This one does not have performance impact, just makes code smaller */
 #define SIMJIT_X64_ASMJIT_INLINE_ACC_BIN 1
 #define SIMJIT_X64_ASMJIT_INLINE_SCALAR_COND 1
-#define SIMJIT_X64_ASMJIT_SCALAR_AVX512 1
 #define SIMJIT_X64_ASMJIT_INLINE_VEC_CAST 1
 /* Some comparisons with zero can be rewritten. This is not synonym of SIMJIT_X64_ASMJIT_CONST_OPS */
 #define SIMJIT_X64_ASMJIT_ZERO_CMP 1
@@ -1510,7 +1509,7 @@ struct CompileState {
 
     MaskR cond_to_kmask(const Step *cond) {
         MaskR k = cc.new_k8();
-        if (SIMJIT_X64_ASMJIT_SCALAR_AVX512 && SIMJIT_X64_ASMJIT_INLINE_SCALAR_COND && cond->is(StepKind::Compare)) {
+        if (SIMJIT_X64_ASMJIT_INLINE_SCALAR_COND && cond->is(StepKind::Compare)) {
             auto &cd = cond->step_data<StepKind::Compare>();
             ScalarDataType cdtype = cd.left->dtype.as_scalar();
             if (is_float_dtype(cdtype)) {
@@ -1748,8 +1747,6 @@ struct CompileState {
         }
         if (SIMJIT_X64_REPAIR_MINMAX && (op == ArithBinaryOp::Min || op == ArithBinaryOp::Max) &&
             is_float_dtype(sdtype)) {
-            // Note that we break 'no avx512' rule here, but xmm codegen is so verbose for this, and this was not a
-            // hard rule anyway
             MaskR m = cc.new_k8();
             if (sdtype == ScalarDataType::F32) {
                 cc.vcmpss(m, right, right, ax86::CmpImm::kUNORD);
@@ -2822,35 +2819,19 @@ struct CompileState {
         auto &data = step->step_data<StepKind::Select>();
         ScalarDataType sdtype = step->dtype.as_scalar();
         if (is_float_dtype(sdtype)) {
-            if (SIMJIT_X64_ASMJIT_SCALAR_AVX512) {
-                VecR falsy = float_subexpr(data.falsy);
-                VecR truthy = float_subexpr(data.truthy);
-                MaskR k = cond_to_kmask(data.cond);
-                VecR result = create_float_reg(sdtype);
-                if (sdtype == ScalarDataType::F32) {
-                    // xor whole register to avoid false depency (and also because asmjit requires it)
-                    cc.vxorps(result, result, result);
-                    cc.k(k).vmovss(result, falsy, truthy);
-                } else {
-                    cc.vxorpd(result, result, result);
-                    cc.k(k).vmovsd(result, falsy, truthy);
-                }
-                return result;
-            }
             VecR falsy = float_subexpr(data.falsy);
             VecR truthy = float_subexpr(data.truthy);
-            GpR cond = int_subexpr(data.cond);
-            AnyR dst = create_scalar_reg(sdtype);
-
-            // stupid solution with jump
-            aj::Label skip_label = cc.new_anonymous_label("skip");
-
-            scalar_mov(cc, dst, falsy, sdtype);
-            cc.test(cond, cond);
-            cc.jz(skip_label);
-            scalar_mov(cc, dst, truthy, sdtype);
-            cc.bind(skip_label);
-            return dst;
+            MaskR k = cond_to_kmask(data.cond);
+            VecR result = create_float_reg(sdtype);
+            if (sdtype == ScalarDataType::F32) {
+                // xor whole register to avoid false depency (and also because asmjit requires it)
+                cc.vxorps(result, result, result);
+                cc.k(k).vmovss(result, falsy, truthy);
+            } else {
+                cc.vxorpd(result, result, result);
+                cc.k(k).vmovsd(result, falsy, truthy);
+            }
+            return result;
         }
         if (SIMJIT_X64_ASMJIT_CONST_OPS && data.truthy->is(StepKind::Const) && data.falsy->is(StepKind::Const) &&
             data.truthy->step_data<StepKind::Const>().as_signed() == 1 &&
