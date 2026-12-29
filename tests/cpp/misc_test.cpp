@@ -50,6 +50,24 @@ static void add_input_output_alias_tests(std::vector<Test> &tests) {
     });
 }
 
+static void add_scalar_integer_fma_tests(std::vector<Test> &tests) {
+    add_valid(tests, [](FunctionBuilder &b) {
+        Value a = b.input_arg(I64);
+        Value c = b.input_arg(I64);
+        b.store(b.add(b.mul(a, a), c), b.arg(I64));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Value a = b.input_arg(I32);
+        Value c = b.input_arg(I32);
+        b.store(b.sub(c, b.mul(a, a)), b.arg(I32));
+    });
+    add_valid(tests, [](FunctionBuilder &b) {
+        Value a = b.input_arg(I16);
+        Value c = b.input_arg(I16);
+        b.store(b.sub(b.mul(a, a), c), b.arg(I16));
+    });
+}
+
 static void add_multiple_write_tests(std::vector<Test> &tests) {
     add_invalid(tests, [](FunctionBuilder &b) {
         Argument dst = b.arg(I32);
@@ -424,6 +442,7 @@ static void add_constant_one_sum_tests(std::vector<Test> &tests) {
 static std::vector<Test> make_misc_tests() {
     std::vector<Test> tests;
     add_binary_identity_peephole_runtime_tests(tests);
+    add_scalar_integer_fma_tests(tests);
     add_input_output_alias_tests(tests);
     add_multiple_write_tests(tests);
     add_memory_offset_falsification_tests(tests);

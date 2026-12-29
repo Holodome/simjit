@@ -926,6 +926,19 @@ std::string CppEmitterBase::scalar_step_to_cpp(const Step *step) {
                           left, bits, amount, bits - 1);
         }
         SIMJIT_MATCH (StepKind::FMA) {
+            if (!is_float_dtype(sdtype)) {
+                const char *pattern = "";
+                switch (data.kind) {
+                case FmaKind::FMA: pattern = "(%s * %s + %s)"; break;
+                case FmaKind::FMS: pattern = "(%s * %s - %s)"; break;
+                case FmaKind::FNMA: pattern = "(-%s * %s + %s)"; break;
+                case FmaKind::FNMS: pattern = "(-%s * %s - %s)"; break;
+                }
+                std::string x1 = show_scalar_operand(data.x1);
+                std::string x2 = show_scalar_operand(data.x2);
+                std::string x3 = show_scalar_operand(data.x3);
+                return cpp_var_decl(step) + format(pattern, x1.c_str(), x2.c_str(), x3.c_str());
+            }
             const char *function = sdtype == ScalarDataType::F32 ? "fmaf" : "fma";
             std::string x1 = show_scalar_operand(data.x1);
             std::string x2 = show_scalar_operand(data.x2);

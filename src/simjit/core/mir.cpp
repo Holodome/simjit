@@ -3286,7 +3286,8 @@ struct MirConstructState {
             if (left.op == ArithBinaryOp::Mul && data.op == ArithBinaryOp::Add) {
                 return sm.fma({lower(left.left), lower(left.right), lower(data.right), FmaKind::FMA}, dtype);
             }
-            if (left.op == ArithBinaryOp::Mul && data.op == ArithBinaryOp::Sub) {
+            // Integer MADD/MSUB cannot express product - addend; keep mul+sub as separate operations.
+            if (left.op == ArithBinaryOp::Mul && data.op == ArithBinaryOp::Sub && !is_simple_int_dtype(dtype)) {
                 return sm.fma({lower(left.left), lower(left.right), lower(data.right), FmaKind::FMS}, dtype);
             }
         }
@@ -3297,7 +3298,7 @@ struct MirConstructState {
                 if (inner.op == ArithBinaryOp::Mul && data.op == ArithBinaryOp::Add) {
                     return sm.fma({lower(inner.left), lower(inner.right), lower(data.right), FmaKind::FNMA}, dtype);
                 }
-                if (inner.op == ArithBinaryOp::Mul && data.op == ArithBinaryOp::Sub) {
+                if (inner.op == ArithBinaryOp::Mul && data.op == ArithBinaryOp::Sub && !is_simple_int_dtype(dtype)) {
                     return sm.fma({lower(inner.left), lower(inner.right), lower(data.right), FmaKind::FNMS}, dtype);
                 }
             }
@@ -3848,7 +3849,9 @@ struct MirConstructState {
                                     data.op == ArithBinaryOp::ShiftRightLogical ||
                                     data.op == ArithBinaryOp::RotateLeft || data.op == ArithBinaryOp::RotateRight);
                 invariant(!bool(data.flags & ArithBinaryOpFlags::SafetyCheck));
-                if (bool(hir->ctx->transformations & CodeTransformations::FmaInst) && is_float_dtype(sdtype)) {
+                if (bool(hir->ctx->transformations & CodeTransformations::FmaInst) &&
+                    (is_float_dtype(sdtype) ||
+                        (get_arch_traits(hir->ctx->arch).has_integer_fma && is_simple_int_dtype(sdtype)))) {
                     if (Step *fma = scalar_binary_op_fma_peephole(step, step_map)) { return fma; }
                 }
                 if (bool(data.flags & ArithBinaryOpFlags::SafeDivision) && is_division_op(data.op) &&

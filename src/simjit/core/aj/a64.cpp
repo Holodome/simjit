@@ -1635,6 +1635,18 @@ struct CompileState {
     AnyR scalar_fma(const Step *step, SuggestedReg *suggested_dst) {
         auto &data = step->step_data<StepKind::FMA>();
         ScalarDataType sdtype = step->dtype.as_scalar();
+        if (!is_float_dtype(sdtype)) {
+            GpR x1 = int_subexpr(data.x1);
+            GpR x2 = int_subexpr(data.x2);
+            GpR x3 = int_subexpr(data.x3);
+            GpR result = suggested_dst != nullptr ? suggested_dst->take().as<GpR>() : create_int_reg(sdtype);
+            switch (data.kind) {
+            case FmaKind::FMA: cc.madd(result, x1, x2, x3); break;
+            case FmaKind::FNMA: cc.msub(result, x1, x2, x3); break;
+            default: unsupported("Scalar integer fma kind %d is not supported", (int)data.kind);
+            }
+            return result;
+        }
         VecR x1 = float_subexpr(data.x1);
         VecR x2 = float_subexpr(data.x2);
         VecR x3 = float_subexpr(data.x3);
