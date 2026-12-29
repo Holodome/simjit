@@ -10,8 +10,8 @@
 #   scripts/bundle-view.py diff tests-base.jsonl tests-new.jsonl --suite misc --all
 #   scripts/bundle-view.py diff tests-base.jsonl tests-new.jsonl --code blobs
 #   scripts/bundle-view.py view tests.jsonl --grep vcmpss
-#   scripts/bundle-view.py view tests.jsonl --id float:132 --variant x86-scalar
-#   scripts/bundle-view.py view tests.jsonl --id misc:0 --variant arm-scalar --code asmjit --raw-blob
+#   scripts/bundle-view.py view tests.jsonl --test-id float:132 --variant x86-scalar
+#   scripts/bundle-view.py view tests.jsonl --test-id tpcds:3 --variant x86-scalar --code cpp --jq
 
 from __future__ import annotations
 
@@ -21,18 +21,23 @@ import difflib
 import hashlib
 import importlib.util
 import json
+import platform
 import re
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 SYMBOL_PLACEHOLDER_BYTES = 8
+RAW_INSN_ADDR_RE = re.compile(r"^\s*([0-9a-fA-F]+):(.*)$")
 BLOB_CODE_NAMES = ("asmjit", "asmjit_s")
 ASMLISTING_CODE_NAMES = ("asmjit_asm", "asmjit_asm_s")
+OBJDUMP_SOURCE_NAMES = BLOB_CODE_NAMES + ("llvm", "llvm_s")
 CODE_GROUPS = {
     "blobs": BLOB_CODE_NAMES,
     "text": ("llvm", "llvm_s", "cpp", "cpp_s", "asmjit_asm", "asmjit_asm_s", "py", "py_s"),
+    "objdump": tuple(f"{name}-objdump" for name in OBJDUMP_SOURCE_NAMES),
 }
 VOLATILE_FIELDS = (
     "n",
@@ -395,6 +400,36 @@ def records_equal(old: dict, new: dict, names: set[str]) -> bool:
     return all(entries_equal(a, b) for a, b in zip(old_codes, new_codes))
 
 
+def parse_objdump_output(text: str) -> list[tuple]:
+    insns = []
+    for line in text.splitlines():
+        match = RAW_INSN_ADDR_RE.match(line)
+        if match is None:
+            continue
+        start = int(match.group(1), 16)
+        segments = [s.strip() for s in match.group(2).split("\t") if s.strip()]
+        if not segments:
+            continue
+        if _looks_like_bytes(segments[0]):
+            size = len(segments[0].replace(" ", "")) // 2
+            body = " ".join(segments[1:])
+        else:
+            size = 0
+            body = " ".join(segments)
+        body = re.sub(r"\s+<[^>]*>$", "", body)
+        if not body:
+            continue
+        insns.append((start, size, body))
+    return insns
+
+
+def _looks_like_bytes(segment: str) -> bool:
+    tokens = segment.split()
+    return bool(tokens) and all(
+        len(token) % 2 == 0 and re.fullmatch(r"[0-9a-fA-F]+", token) is not None for token in tokens
+    )
+
+
 def disassemble(entry: dict, rec: dict, tools: Tools, work_dir: Path, tag: str) -> list[tuple]:
     module = objdump_module()
     blob = normalized_blob(entry)
@@ -403,16 +438,28 @@ def disassemble(entry: dict, rec: dict, tools: Tools, work_dir: Path, tag: str) 
         blob, module.sanitize_symbol(tag), work_dir, tools.clang, target, arch
     )
     text = module.objdump(obj_path, tools.objdump, True, options)
-    insns = []
-    for line in text.splitlines():
-        match = RAW_INSN_RE.match(line)
-        if match is None:
-            continue
-        start = int(match.group(1), 16)
-        size = len(re.sub(r"[^0-9a-fA-F]", "", match.group(2))) // 2
-        rendered = re.sub(r"\s+<[^>]*>$", "", match.group(3).rstrip())
-        insns.append((start, size, rendered))
-    return insns
+    return parse_objdump_output(text)
+
+
+def disassemble_llvm(ir_text: str, rec: dict, tools: Tools, objdump_options: list[str], work_dir: Path, tag: str):
+    module = objdump_module()
+    arch, target, _ = module.resolve_arch_config(rec, "auto", None)
+    host = platform.machine().lower()
+    host_arch = "arm" if host in ("arm64", "aarch64") else "x86" if host in ("x86_64", "amd64") else None
+    ll_path = work_dir / f"{tag}.ll"
+    obj_path = work_dir / f"{tag}.o"
+    ll_path.write_text(ir_text, encoding="utf-8")
+    command = [tools.clang, "-O3", "-target", target]
+    if arch == host_arch:
+        command.append("-march=native")
+    command.extend(["-c", str(ll_path), "-o", str(obj_path)])
+    try:
+        subprocess.check_output(command, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as error:
+        tail = "\n".join(error.output.splitlines()[-12:]) if error.output else "no diagnostics captured"
+        die(f"clang failed to compile IR for {tag}:\n{tail}\ncheck --clang/CLANG resolution against the IR version")
+    text = module.objdump(obj_path, tools.objdump, True, objdump_options)
+    return parse_objdump_output(text)
 
 
 def is_branch_mnemonic(mnemonic: str) -> bool:
@@ -621,7 +668,7 @@ def cmd_diff(args) -> int:
     def keep(rec: dict) -> bool:
         if suites and rec.get("suite") not in suites:
             return False
-        if variants and rec.get("variant") not in variants:
+        if variants and not variant_selected(str(rec.get("variant", "")), variants):
             return False
         return True
 
@@ -723,14 +770,87 @@ def csv_values(values: str | list[str] | None) -> set[str] | None:
     return result or None
 
 
-def record_matches(rec: dict, args) -> bool:
+def variant_selected(variant: str, wanted: set[str]) -> bool:
+    parts = variant.split("-")
+    return any(value == variant or value in parts for value in wanted)
+
+
+def jq_filter_literal(text: str) -> str:
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def jq_selection(args) -> str:
+    parts = []
+    if args.test_id is not None:
+        parts.append("(" + " or ".join(f'.id=="{i}"' for i in sorted(csv_values(args.test_id))) + ")")
+    suites = csv_values(args.suite)
+    if suites:
+        parts.append("(" + " or ".join(f'.suite=="{s}"' for s in sorted(suites)) + ")")
+    variants = csv_values(args.variant)
+    if variants:
+        conds = [
+            f'(.variant == "{value}" or any(.variant|split("-")[]; . == "{value}"))'
+            for value in sorted(variants)
+        ]
+        parts.append("(" + " or ".join(conds) + ")")
+    if args.expected is not None:
+        parts.append(f'.expected=="{args.expected}"')
+    if args.grep is not None:
+        needle = args.grep.lower().replace('"', '\\"')
+        parts.append(
+            '([.id,.suite,.variant,.file,.src,.mir,.serialized]+[.codes[]?.code]|map(tostring)|join("")'
+            f'|ascii_downcase|contains("{needle}"))'
+        )
+    return " and ".join(parts) if parts else "true"
+
+
+def jq_panel_expr(name: str, array: bool) -> str:
+    if name == "hir":
+        return ".src"
+    if name == "serialized":
+        return ".serialized"
+    if name == "mir":
+        return ".mir"
+    if name.endswith("-objdump"):
+        name = name[: -len("-objdump")]
+    expr = f'.codes[]?|select(.name=="{name}")|.code'
+    return f"[{expr}]" if array else expr
+
+
+def build_jq_command(args, records: list[dict]) -> str:
+    codes_present: list[str] = []
+    for rec in records:
+        for entry in rec.get("codes", []):
+            name = entry.get("name", "")
+            if name not in codes_present:
+                codes_present.append(name)
+    available = {"hir", "mir", "serialized"} | set(codes_present)
+    available |= {f"{n}-objdump" for n in codes_present if n in OBJDUMP_SOURCE_NAMES}
+    if args.code is not None:
+        wanted = expand_code_filter(args.code, available)
+    else:
+        wanted = set(codes_present) | {"serialized"}
+    panels = [name for name in ["hir", "serialized", "mir"] + codes_present if name in wanted]
+    selection = jq_selection(args)
+    selector = "." if selection == "true" else f"select({selection})"
+    if not panels:
+        body = selector
+    elif len(panels) == 1:
+        body = f"{selector} | {jq_panel_expr(panels[0], array=False)}"
+    else:
+        fields = ", ".join(f"{name}: {jq_panel_expr(name, array=True)}" for name in panels)
+        body = f"{selector} | {{{fields}}}"
+    return f"jq -r {jq_filter_literal(body)} {args.bundle}"
+
+
+def record_matches(rec: dict, args, skip_variant: bool = False) -> bool:
     if args.test_id is not None and rec.get("id") not in csv_values(args.test_id):
         return False
     suites = csv_values(args.suite)
     if suites and rec.get("suite") not in suites:
         return False
     variants = csv_values(args.variant)
-    if variants and rec.get("variant") not in variants:
+    if variants and not skip_variant and not variant_selected(str(rec.get("variant", "")), variants):
         return False
     if args.expected is not None and rec.get("expected") != args.expected:
         return False
@@ -758,68 +878,108 @@ def record_matches(rec: dict, args) -> bool:
     return True
 
 
-def print_record(rec: dict, args, pal: Palette, tools_holder: list, work_dir: Path) -> None:
-    print(
-        pal.bold(
-            f"== {rec.get('id', '?')}  {rec.get('variant', '?')}  "
-            f"{rec.get('file', '?')}:{rec.get('line', '?')}  {rec.get('expected', '?')} =="
+class Emitter:
+    def __init__(self, annotate: bool, pal: "Palette") -> None:
+        self.annotate = annotate
+        self.pal = pal
+        self.emitted = False
+
+    def begin_section(self, title: str | None = None) -> None:
+        if self.emitted and not self.annotate:
+            print("\n\n")
+        self.emitted = True
+        if self.annotate and title is not None:
+            print(self.pal.cyan(f"--- {title} ---"))
+
+
+def print_record(rec: dict, args, pal: Palette, tools_holder: list, work_dir: Path, emitter: Emitter) -> None:
+    annotate = emitter.annotate
+    if annotate:
+        if emitter.emitted:
+            print()
+        print(
+            pal.bold(
+                f"== {rec.get('id', '?')}  {rec.get('variant', '?')}  "
+                f"{rec.get('file', '?')}:{rec.get('line', '?')}  {rec.get('expected', '?')} =="
+            )
         )
-    )
     if rec.get("serialized") is None:
-        for field in ("error_module", "error_kind", "error_subkind", "error_message"):
-            if field in rec:
-                print(pal.yellow(f"{field}: {rec[field]}"))
-        print()
+        if annotate:
+            for field in ("error_module", "error_kind", "error_subkind", "error_message"):
+                if field in rec:
+                    print(pal.yellow(f"{field}: {rec[field]}"))
         return
-    available = {c.get("name", "") for c in rec.get("codes", [])} | {"serialized"}
-    wanted = expand_code_filter(args.code, available)
+    codes = {c.get("name", ""): c for c in rec.get("codes", [])}
+    available = set(codes) | {"serialized", "hir", "mir"}
+    available |= {f"{name}-objdump" for name in codes if name in OBJDUMP_SOURCE_NAMES}
+    if args.code is None:
+        wanted = {f"{name}-objdump" if name in BLOB_CODE_NAMES else name for name in codes}
+        wanted.add("serialized")
+    else:
+        wanted = expand_code_filter(args.code, available)
     if args.show_hir:
         wanted.add("hir")
     if args.show_mir:
         wanted.add("mir")
     if rec.get("src") and "hir" in wanted:
-        print(pal.cyan("--- hir ---"))
-        print(rec["src"])
+        emitter.begin_section("hir")
+        print(rec["src"].rstrip("\n"))
     if rec.get("serialized") and "serialized" in wanted:
-        print(pal.cyan("--- serialized ---"))
+        emitter.begin_section("serialized")
         try:
-            print(format_lisp(rec["serialized"]))
+            print(format_lisp(rec["serialized"]).rstrip("\n"))
         except FormatError:
-            print(rec["serialized"])
+            print(rec["serialized"].rstrip("\n"))
     if rec.get("mir") and "mir" in wanted:
-        print(pal.cyan("--- mir ---"))
-        print(rec["mir"])
-    for entry in rec.get("codes", []):
-        name = entry.get("name", "")
-        if name not in wanted:
-            continue
+        emitter.begin_section("mir")
+        print(rec["mir"].rstrip("\n"))
+    for name, entry in codes.items():
         if name in BLOB_CODE_NAMES:
+            continue
+        if name in wanted:
+            emitter.begin_section(name)
+            print(entry.get("code", "").rstrip("\n"))
+    for name in BLOB_CODE_NAMES:
+        entry = codes.get(name)
+        if entry is None:
+            continue
+        if f"{name}-objdump" in wanted:
             blob = base64.b64decode(entry.get("code", ""))
             symbols = blob_symbols(entry)
-            meta = f"--- {name} ({len(blob)} bytes, disassembled"
+            title = f"{name}-objdump ({len(blob)} bytes"
             if symbols:
-                meta += "; " + " ".join(f"{s}@0x{o:x}" for s, o in symbols)
-            meta += ") ---"
-            print(pal.cyan(meta))
-            if args.raw_blob:
-                for i in range(0, len(blob), 16):
-                    print(f"  {i:6x}: {blob[i:i + 16].hex(' ')}")
-                continue
+                title += "; " + " ".join(f"{s}@0x{o:x}" for s, o in symbols)
+            emitter.begin_section(title + ")")
             if tools_holder[0] is None:
                 tools_holder[0] = Tools(args)
             for line in render_insns(disassemble(entry, rec, tools_holder[0], work_dir, f"view_{name}"), symbols):
                 print(line)
-        else:
-            print(pal.cyan(f"--- {name} ---"))
+        elif name in wanted:
+            emitter.begin_section(name)
             print(entry.get("code", ""))
-    print()
+    for name in ("llvm", "llvm_s"):
+        entry = codes.get(name)
+        if entry is None or f"{name}-objdump" not in wanted:
+            continue
+        _, _, objdump_options = objdump_module().resolve_arch_config(rec, "auto", None)
+        if tools_holder[0] is None:
+            tools_holder[0] = Tools(args)
+        insns = disassemble_llvm(
+            entry.get("code", ""), rec, tools_holder[0], objdump_options, work_dir, f"view_{name}"
+        )
+        emitter.begin_section(f"{name}-objdump")
+        for line in render_insns(insns, ()):
+            print(line)
 
 
 def cmd_view(args) -> int:
     pal = Palette(color_enabled(args))
+    emitter = Emitter(
+        annotate=args.annotate == "always" or (args.annotate == "auto" and sys.stdout.isatty()), pal=pal
+    )
     records = load_bundle(args.bundle)
     selected = [rec for rec in records if record_matches(rec, args)]
-    detailed = args.test_id is not None or args.code is not None or args.raw_blob
+    detailed = args.test_id is not None or args.code is not None
     if not detailed:
         rows = [record_header_fields(rec) for rec in selected]
         if rows:
@@ -828,13 +988,50 @@ def cmd_view(args) -> int:
         print(f"{len(selected)} record(s)", file=sys.stderr)
         return 0
     if not selected:
-        die("no matching records")
+        hints = []
+        if args.variant is not None:
+            others = [rec for rec in records if record_matches(rec, args, skip_variant=True)]
+            present = sorted({str(rec.get("variant", "?")) for rec in others})
+            if present:
+                hints.append(f"variants matching the other filters: {', '.join(present)}")
+        if args.test_id is not None:
+            ids_by_suite: dict[str, list[int]] = {}
+            for rec in records:
+                suite, _, idx = str(rec.get("id", "")).partition(":")
+                if idx.isdigit():
+                    ids_by_suite.setdefault(suite, []).append(int(idx))
+            for test_id in sorted(csv_values(args.test_id)):
+                suite, sep, idx = test_id.partition(":")
+                if not sep:
+                    hints.append(f"{test_id}: expected <suite>:<index> format")
+                elif suite not in ids_by_suite:
+                    hints.append(f"{test_id}: no suite '{suite}'; suites in bundle: {', '.join(sorted(ids_by_suite))}")
+                else:
+                    distinct = sorted(set(ids_by_suite[suite]))
+                    if len(distinct) <= 8:
+                        shown = ", ".join(str(i) for i in distinct)
+                    else:
+                        shown = f"{distinct[0]}..{distinct[-1]}"
+                    hints.append(f"{test_id}: suite '{suite}' has ids {shown}")
+        die("no matching records" + ("; " + "; ".join(hints) if hints else ""))
+    if args.jq:
+        print(build_jq_command(args, selected))
+        return 0
+    if args.code is not None:
+        available = {"hir", "mir", "serialized"}
+        for rec in selected:
+            for entry in rec.get("codes", []):
+                name = entry.get("name", "")
+                available.add(name)
+                if name in OBJDUMP_SOURCE_NAMES:
+                    available.add(f"{name}-objdump")
+        expand_code_filter(args.code, available)
     limit = len(selected) if args.max is None else min(args.max, len(selected))
     with tempfile.TemporaryDirectory(prefix="simjit-bundle-view-") as tmp:
         work_dir = Path(tmp)
         tools_holder: list = [None]
         for rec in selected[:limit]:
-            print_record(rec, args, pal, tools_holder, work_dir)
+            print_record(rec, args, pal, tools_holder, work_dir, emitter)
     if limit < len(selected):
         print(f"... {len(selected) - limit} more record(s); use --max", file=sys.stderr)
     return 0
@@ -888,18 +1085,32 @@ def main() -> None:
     p_view.add_argument("--grep", help="case-insensitive substring over record text")
     p_view.add_argument("--test-id", help="select record(s) by test id, comma separated, repeatable")
     p_view.add_argument("--suite", action="append", help="restrict to suite(s), comma separated, repeatable")
-    p_view.add_argument("--variant", help="restrict to variant(s), comma separated")
+    p_view.add_argument(
+        "--variant",
+        help="restrict to variant(s), comma separated; values match whole dash-separated parts, "
+        "so x86 matches x86-scalar and x86-vector, scalar matches x86-scalar and arm-scalar",
+    )
     p_view.add_argument("--expected", help="restrict by expected: pass, bug, limitation")
     p_view.add_argument(
         "--code",
         default=None,
-        help="panels to print: comma list of code names, hir/serialized/mir, or groups "
-        "blobs/text/all (default: code panels + serialized)",
+        help="panels to print: comma list of code names (asmjit = base64), machine-code views "
+        "(llvm-objdump, asmjit-objdump and their _s forms), hir/serialized/mir, or groups "
+        "blobs/objdump/text/all (default: code panels + serialized, asmjit shown disassembled)",
     )
-    p_view.add_argument("--raw-blob", action="store_true", help="hex dump asmjit blobs instead of disassembly")
+    p_view.add_argument(
+        "--annotate",
+        choices=("always", "never", "auto"),
+        default="auto",
+        help="annotate output with record and section headers "
+        "(default: auto = headers only when stdout is a terminal)",
+    )
     p_view.add_argument("--show-hir", action="store_true", help="include the HIR panel")
     p_view.add_argument("--show-mir", action="store_true", help="include the MIR panel")
     p_view.add_argument("--max", type=int, default=None, help="max records to print in detail")
+    p_view.add_argument(
+        "--jq", action="store_true", help="print an equivalent jq command instead of the panels"
+    )
     add_toolchain_args(p_view)
     p_view.set_defaults(func=cmd_view)
 
