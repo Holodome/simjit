@@ -968,6 +968,19 @@ struct X86CppEmitter : CppEmitterBase {
             auto &fma = arg->step_data<StepKind::FMA>();
             const Step *acc_load = find_compacted_acc_load(store.acc, {fma.x1, fma.x2, fma.x3});
             if (acc_load == nullptr) { return std::nullopt; }
+            if (arg->dtype.is_scalar()) {
+                std::string x1 = show_inline_operand(fma.x1, acc_load, store.acc);
+                std::string x2 = show_inline_operand(fma.x2, acc_load, store.acc);
+                std::string x3 = show_inline_operand(fma.x3, acc_load, store.acc);
+                switch (fma.kind) {
+                case FmaKind::FMS: x3 = "-" + x3; break;
+                case FmaKind::FNMA: x1 = "-" + x1; break;
+                case FmaKind::FNMS: x1 = "-" + x1; x3 = "-" + x3; break;
+                case FmaKind::FMA: break;
+                }
+                return format("%s(%s, %s, %s)", arg->dtype.as_scalar() == ScalarDataType::F32 ? "fmaf" : "fma",
+                              x1.c_str(), x2.c_str(), x3.c_str());
+            }
             const auto &intrin = x86::fma_map(fma.kind).lookup(arg->dtype.as_vec());
             auto caller = typecheck_intrin_call(intrin, arg, fma.x1, fma.x2, fma.x3);
             std::string x1 = show_inline_operand(fma.x1, acc_load, store.acc);

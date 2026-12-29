@@ -3351,10 +3351,21 @@ struct MirConstructState {
                     sm.store_interleave({even, odd, {data.dst, 0}, data.kind, cond}, even->dtype));
             }
             SIMJIT_MATCH (hir::StepKind::AccArithBinary) {
+                ScalarDataType dtype = sdtype;
+                AccId acc_idx = acc_groups[data.acc].alloc_remainder();
+                Step *acc = sm.acc_load(acc_idx, dtype);
+                // Duplicate FMA logic here because this code path does not go through FMA detection in ArithBinary
+                if (data.cond == nullptr && bool(hir->ctx->transformations & CodeTransformations::FmaInst) &&
+                    (is_float_dtype(sdtype) || arch_traits.has_integer_fma) && data.op == ArithBinaryOp::Add &&
+                    data.arg->is(hir::StepKind::ArithBinary) &&
+                    data.arg->step_data<hir::StepKind::ArithBinary>().op == ArithBinaryOp::Mul) {
+                    const auto &mul_data = data.arg->step_data<hir::StepKind::ArithBinary>();
+                    Step *left = ref(mul_data.left);
+                    Step *right = ref(mul_data.right);
+                    Step *updated = sm.fma({left, right, acc, FmaKind::FMA}, dtype);
+                    return remainder_roots.push_back(sm.acc_store({acc_idx, updated}, dtype));
+                }
                 if (data.cond != nullptr) {
-                    ScalarDataType dtype = sdtype;
-                    AccId acc_idx = acc_groups[data.acc].alloc_remainder();
-                    Step *acc = sm.acc_load(acc_idx, dtype);
                     // Try to have argument on the right to inline load. But for AndNot (none agg) argument is on
                     // the left. All other ops are commutative.
                     Step *left = acc;
@@ -3369,9 +3380,6 @@ struct MirConstructState {
                     updated = sm.select({ref(data.cond), updated, acc}, dtype);
                     return remainder_roots.push_back(sm.acc_store({acc_idx, updated}, dtype));
                 }
-                ScalarDataType dtype = sdtype;
-                AccId acc_idx = acc_groups[data.acc].alloc_remainder();
-                Step *acc = sm.acc_load(acc_idx, dtype);
                 // Try to have argument on the right to inline load. But for AndNot (none agg) argument is on the
                 // left. All other ops are commutative.
                 Step *left = acc;
@@ -3851,7 +3859,7 @@ struct MirConstructState {
                 invariant(!bool(data.flags & ArithBinaryOpFlags::SafetyCheck));
                 if (bool(hir->ctx->transformations & CodeTransformations::FmaInst) &&
                     (is_float_dtype(sdtype) ||
-                        (get_arch_traits(hir->ctx->arch).has_integer_fma && is_simple_int_dtype(sdtype)))) {
+                     (get_arch_traits(hir->ctx->arch).has_integer_fma && is_simple_int_dtype(sdtype)))) {
                     if (Step *fma = scalar_binary_op_fma_peephole(step, step_map)) { return fma; }
                 }
                 if (bool(data.flags & ArithBinaryOpFlags::SafeDivision) && is_division_op(data.op) &&
