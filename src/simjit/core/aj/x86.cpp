@@ -2828,7 +2828,7 @@ struct CompileState {
                 MaskR k = cond_to_kmask(data.cond);
                 VecR result = create_float_reg(sdtype);
                 if (sdtype == ScalarDataType::F32) {
-                    // xor because otherwise asmjit liveness analysis goes crazy, it is not actually needed
+                    // xor whole register to avoid false depency (and also because asmjit requires it)
                     cc.vxorps(result, result, result);
                     cc.k(k).vmovss(result, falsy, truthy);
                 } else {
@@ -2851,6 +2851,14 @@ struct CompileState {
             scalar_mov(cc, dst, truthy, sdtype);
             cc.bind(skip_label);
             return dst;
+        }
+        if (SIMJIT_X64_ASMJIT_CONST_OPS && data.truthy->is(StepKind::Const) && data.falsy->is(StepKind::Const) &&
+            data.truthy->step_data<StepKind::Const>().as_signed() == 1 &&
+            data.falsy->step_data<StepKind::Const>().is_zero()) {
+            GpR cond = int_subexpr(data.cond);
+            GpR result = create_int_reg(sdtype);
+            cc.movzx(result, cond.r8());
+            return result;
         }
         GpR falsy = int_subexpr(data.falsy);
         GpR truthy = int_subexpr(data.truthy);

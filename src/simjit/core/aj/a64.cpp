@@ -2167,14 +2167,20 @@ struct CompileState {
         return cond_data.is_unsigned ? map_cmp_op_unsigned(cond_data.op) : map_cmp_op_signed(cond_data.op);
     }
 
+    bool cond_has_flags_form(const Step *cond) const noexcept {
+        if (!SIMJIT_A64_ASMJIT_INLINE_SCALAR_COND || !cond->is(StepKind::Compare) || refcounts[cond->id] > 1) {
+            return false;
+        }
+        auto &cd = cond->step_data<StepKind::Compare>();
+        if (is_float_dtype(cd.left->dtype.as_scalar())) { return cd.op != CmpOp::NotEqual; }
+        return true;
+    }
+
     aja64::CondCode cond_to_flags(const Step *cond) {
-        if (SIMJIT_A64_ASMJIT_INLINE_SCALAR_COND && cond->is(StepKind::Compare)) {
+        if (cond_has_flags_form(cond)) {
             auto &cd = cond->step_data<StepKind::Compare>();
-            if (is_float_dtype(cd.left->dtype.as_scalar())) {
-                if (cd.op != CmpOp::NotEqual) { return float_cond_to_flags(cond); }
-            } else {
-                return int_cond_to_flags(cond);
-            }
+            if (is_float_dtype(cd.left->dtype.as_scalar())) { return float_cond_to_flags(cond); }
+            return int_cond_to_flags(cond);
         }
         GpR c = int_subexpr(cond);
         cc.cmp(c, 0);
@@ -2189,6 +2195,22 @@ struct CompileState {
             VecR truthy = float_subexpr(data.truthy);
             VecR result = create_float_reg(sdtype);
             cc.fcsel(result, truthy, falsy, cond_to_flags(data.cond));
+            return result;
+        }
+        if (SIMJIT_A64_ASMJIT_CONST_OPS && data.truthy->is(StepKind::Const) && data.falsy->is(StepKind::Const) &&
+            data.truthy->step_data<StepKind::Const>().as_signed() == 1 &&
+            data.falsy->step_data<StepKind::Const>().is_zero()) {
+            GpR result = create_int_reg(sdtype);
+            if (cond_has_flags_form(data.cond)) {
+                cc.cset(result, cond_to_flags(data.cond));
+            } else {
+                GpR cond = int_subexpr(data.cond);
+                if (sdtype == ScalarDataType::I64) {
+                    cc.mov(result, cond.x());
+                } else {
+                    cc.mov(result, cond);
+                }
+            }
             return result;
         }
         GpR falsy = int_subexpr(data.falsy);
