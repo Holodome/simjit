@@ -2628,6 +2628,25 @@ struct CompileState {
         auto &data = step->step_data<StepKind::FloatCast>();
         ScalarDataType from = data.arg->dtype.as_scalar();
         ScalarDataType to = step->dtype.as_scalar();
+        if (should_inline_mem(data.arg)) {
+            const auto &load_data = data.arg->step_data<StepKind::Load>();
+            ax86::Mem mem = scalar_load_mem(args[load_data.addr.arg], data.arg->dtype.as_scalar());
+            if (is_float_dtype(from) && is_float_dtype(to)) {
+                VecR result = create_float_reg(to);
+                emit_scalar_float_cast_f2f(cc, from, to, result, mem);
+                return result;
+            }
+            if (is_float_dtype(from)) {
+                SIMJIT_ASSERT(is_int_dtype(to));
+                GpR result = create_int_reg(to);
+                emit_scalar_float_cast_f2i(cc, from, to, data.is_unsigned, result, mem);
+                return result;
+            }
+            SIMJIT_ASSERT(is_float_dtype(to) && is_int_dtype(from));
+            VecR result = create_float_reg(to);
+            emit_scalar_float_cast_i2f(cc, from, to, data.is_unsigned, result, mem);
+            return result;
+        }
         if (is_float_dtype(from) && is_float_dtype(to)) {
             VecR result = create_float_reg(to);
             VecR arg = float_subexpr(data.arg);
@@ -2635,11 +2654,13 @@ struct CompileState {
             return result;
         }
         if (is_float_dtype(from)) {
+            SIMJIT_ASSERT(is_int_dtype(to));
             GpR result = create_int_reg(to);
             VecR arg = float_subexpr(data.arg);
             emit_scalar_float_cast_f2i(cc, from, to, data.is_unsigned, result, arg);
             return result;
         }
+        SIMJIT_ASSERT(is_float_dtype(to) && is_int_dtype(from));
         VecR result = create_float_reg(to);
         GpR arg = int_subexpr(data.arg);
         emit_scalar_float_cast_i2f(cc, from, to, data.is_unsigned, result, arg);
