@@ -718,9 +718,113 @@ static void vec_trunc(ax86::Compiler &cc, VecElemType from, VecElemType to, cons
 }
 
 template <typename T>
+static void emit_scalar_float_cast_f2i(ax86::Compiler &cc, ScalarDataType from, ScalarDataType to, bool is_unsigned,
+                                       const GpR &dst, const T &arg) {
+    switch (from) {
+    default: break;
+    case ScalarDataType::F32:
+        switch (to) {
+        default: break;
+        case ScalarDataType::I32:
+            if (is_unsigned)
+                cc.vcvttss2usi(dst, arg);
+            else
+                cc.vcvttss2si(dst, arg);
+            return;
+        case ScalarDataType::I64:
+            if (is_unsigned)
+                cc.vcvttss2usi(dst, arg);
+            else
+                cc.vcvttss2si(dst, arg);
+            return;
+        }
+        break;
+    case ScalarDataType::F64:
+        switch (to) {
+        default: break;
+        case ScalarDataType::I32:
+            if (is_unsigned)
+                cc.vcvttsd2usi(dst, arg);
+            else
+                cc.vcvttsd2si(dst, arg);
+            return;
+        case ScalarDataType::I64:
+            if (is_unsigned)
+                cc.vcvttsd2usi(dst, arg);
+            else
+                cc.vcvttsd2si(dst, arg);
+            return;
+        }
+    }
+    messed_up("invalid scalar float cast from %s to %s", show_scalar_dtype(from), show_scalar_dtype(to));
+}
+
+template <typename T>
+static void emit_scalar_float_cast_i2f(ax86::Compiler &cc, ScalarDataType from, ScalarDataType to, bool is_unsigned,
+                                       const VecR &dst, const T &arg) {
+    switch (from) {
+    default: break;
+    case ScalarDataType::I32:
+        switch (to) {
+        default: break;
+        case ScalarDataType::F32:
+            if (is_unsigned)
+                cc.vcvtusi2ss(dst, dst, arg);
+            else
+                cc.vcvtsi2ss(dst, dst, arg);
+            return;
+        case ScalarDataType::F64:
+            if (is_unsigned)
+                cc.vcvtusi2sd(dst, dst, arg);
+            else
+                cc.vcvtsi2sd(dst, dst, arg);
+            return;
+        }
+        break;
+    case ScalarDataType::I64:
+        switch (to) {
+        default: break;
+        case ScalarDataType::F32:
+            if (is_unsigned)
+                cc.vcvtusi2ss(dst, dst, arg);
+            else
+                cc.vcvtsi2ss(dst, dst, arg);
+            return;
+        case ScalarDataType::F64:
+            if (is_unsigned)
+                cc.vcvtusi2sd(dst, dst, arg);
+            else
+                cc.vcvtsi2sd(dst, dst, arg);
+            return;
+        }
+        break;
+    }
+    messed_up("invalid scalar float cast from %s to %s", show_scalar_dtype(from), show_scalar_dtype(to));
+}
+
+template <typename T>
+static void emit_scalar_float_cast_f2f(ax86::Compiler &cc, ScalarDataType from, ScalarDataType to, const VecR &dst,
+                                       const T &arg) {
+    switch (from) {
+    default: break;
+    case ScalarDataType::F32:
+        switch (to) {
+        default: break;
+        case ScalarDataType::F64: cc.vcvtss2sd(dst, dst, arg); return;
+        }
+        break;
+    case ScalarDataType::F64:
+        switch (to) {
+        default: break;
+        case ScalarDataType::F32: cc.vcvtsd2ss(dst, dst, arg); return;
+        }
+    }
+    messed_up("invalid scalar float cast from %s to %s", show_scalar_dtype(from), show_scalar_dtype(to));
+}
+
+template <typename T>
 static void emit_vec_float_cast(ax86::Compiler &cc, VecElemType from, VecElemType to, bool is_unsigned, const VecR &dst,
                                 const T &arg) {
-    // when casting float -> int use round to zero mode. This is same as LLVM's fptosi behavior
     switch (from) {
     case VecElemType::I8:
     case VecElemType::I16:
@@ -2522,39 +2626,23 @@ struct CompileState {
 
     AnyR scalar_float_cast(const Step *step) {
         auto &data = step->step_data<StepKind::FloatCast>();
-        VecR arg;
-        VecR cvt_res = cc.new_vec128();
         ScalarDataType from = data.arg->dtype.as_scalar();
         ScalarDataType to = step->dtype.as_scalar();
+        if (is_float_dtype(from) && is_float_dtype(to)) {
+            VecR result = create_float_reg(to);
+            VecR arg = float_subexpr(data.arg);
+            emit_scalar_float_cast_f2f(cc, from, to, result, arg);
+            return result;
+        }
         if (is_float_dtype(from)) {
-            arg = float_subexpr(data.arg);
-        } else {
-            GpR arg_tmp = int_subexpr(data.arg);
-            arg = cc.new_vec128();
-            if (from == ScalarDataType::I32) {
-                cc.vmovd(arg, arg_tmp);
-            } else {
-                cc.vmovq(arg, arg_tmp);
-            }
+            GpR result = create_int_reg(to);
+            VecR arg = float_subexpr(data.arg);
+            emit_scalar_float_cast_f2i(cc, from, to, data.is_unsigned, result, arg);
+            return result;
         }
-        auto from_vec = vec_elem_from_scalar(from);
-        auto to_vec = vec_elem_from_scalar(to);
-        SIMJIT_ASSERT(from_vec.has_value());
-        SIMJIT_ASSERT(to_vec.has_value());
-        emit_vec_float_cast(cc, *from_vec, *to_vec, data.is_unsigned, cvt_res, arg);
-        AnyR result = cvt_res;
-        if (!is_float_dtype(to)) {
-            if (to == ScalarDataType::I32) {
-                GpR result_gp = cc.new_gp32();
-                cc.vmovd(result_gp, cvt_res);
-                result = result_gp;
-            } else {
-                GpR result_gp = cc.new_gp64();
-                cc.vmovq(result_gp, cvt_res);
-                result = result_gp;
-            }
-        }
-
+        VecR result = create_float_reg(to);
+        GpR arg = int_subexpr(data.arg);
+        emit_scalar_float_cast_i2f(cc, from, to, data.is_unsigned, result, arg);
         return result;
     }
 
@@ -2824,7 +2912,7 @@ struct CompileState {
             MaskR k = cond_to_kmask(data.cond);
             VecR result = create_float_reg(sdtype);
             if (sdtype == ScalarDataType::F32) {
-                // xor whole register to avoid false depency (and also because asmjit requires it)
+                // asmjit requires xor
                 cc.vxorps(result, result, result);
                 cc.k(k).vmovss(result, falsy, truthy);
             } else {
