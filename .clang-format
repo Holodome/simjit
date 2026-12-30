@@ -10,3 +10,6 @@ AllowShortCaseLabelsOnASingleLine: true
 AccessModifierOffset: -4
 AlignEscapedNewlines: Left
 IfMacros: [SIMJIT_MATCH, SIMJIT_MATCH2]
+AttributeMacros:
+  - declare_mask_unary_op_emitter
+  - declare_mask_binary_op_emitter
