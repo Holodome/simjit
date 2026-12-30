@@ -1344,6 +1344,35 @@ static void emit_mask_const(ax86::Compiler &cc, const MaskR &reg, MaskDataType m
     }
 }
 
+static VecR create_float_reg(ax86::Compiler &cc, ScalarDataType scalar) {
+    if (scalar == ScalarDataType::F32) { return cc.new_vec128_f32x1(); }
+    if (scalar == ScalarDataType::F64) { return cc.new_vec128_f64x1(); }
+    messed_up("...");
+}
+
+static AnyR create_scalar_reg(ax86::Compiler &cc, ScalarDataType scalar) {
+    if (is_float_dtype(scalar)) return create_float_reg(cc, scalar);
+    return cc.new_gp(scalar_dtype_to_asmjit(scalar));
+}
+
+static GpR create_int_reg(ax86::Compiler &cc, ScalarDataType scalar) {
+    return cc.new_gp(scalar_dtype_to_asmjit(scalar));
+}
+
+static MaskR create_mask_reg(ax86::Compiler &cc, MaskDataType mask) {
+    return cc.new_k(mask_dtype_to_asmjit(mask));
+}
+
+static VecR create_vec_reg(ax86::Compiler &cc, VecDataType vdtype) {
+    x86::Vector vec = x86::vec_to_x86(vdtype);
+    switch (vec.reg) {
+    case x86::VecRegisterKind::XMM: return cc.new_vec128();
+    case x86::VecRegisterKind::YMM: return cc.new_vec256();
+    case x86::VecRegisterKind::ZMM: return cc.new_vec512();
+    }
+    SIMJIT_UNREACHABLE();
+}
+
 static bool step_has_mask_form(const Step *step) noexcept {
     switch (step->kind) {
         SIMJIT_MATCH (StepKind::Load) return true;
@@ -1516,7 +1545,7 @@ struct CompileState {
                 }
             }
             deinterleave_tables.push_back(
-                DeinterleaveIdxTable{vdtype, create_vec_reg(vdtype), create_vec_reg(vdtype),
+                DeinterleaveIdxTable{vdtype, create_vec_reg(cc, vdtype), create_vec_reg(cc, vdtype),
                                      cc.new_const(aj::ConstPoolScope::kLocal, even_idx, reg_bytes),
                                      cc.new_const(aj::ConstPoolScope::kLocal, odd_idx, reg_bytes)});
         }
@@ -1539,7 +1568,7 @@ struct CompileState {
                 }
             }
             interleave_tables.push_back(
-                InterleaveIdxTable{vdtype, create_vec_reg(vdtype), create_vec_reg(vdtype),
+                InterleaveIdxTable{vdtype, create_vec_reg(cc, vdtype), create_vec_reg(cc, vdtype),
                                    cc.new_const(aj::ConstPoolScope::kLocal, lo_idx, reg_bytes),
                                    cc.new_const(aj::ConstPoolScope::kLocal, hi_idx, reg_bytes)});
         }
@@ -1984,7 +2013,7 @@ struct CompileState {
             break;
         }
         case ArithBinaryOp::Div: {
-            GpR tmp = create_int_reg(sdtype);
+            GpR tmp = create_int_reg(cc, sdtype);
             // Asmjit uses unconventional syntax for idiv instruction (and cwd for that matter)
             // syntax is: idiv <high> <low> <divisor>
             // usually <high> is dx, <low> is ax and divisor can be arbitrary.
@@ -1999,14 +2028,14 @@ struct CompileState {
             break;
         }
         case ArithBinaryOp::UDiv: {
-            GpR tmp = create_int_reg(sdtype);
+            GpR tmp = create_int_reg(cc, sdtype);
             // Here syntax is same with idiv (see comment above), but we need to zero-extend, which is easier.
             cc.xor_(tmp, tmp);
             cc.div(tmp, left, right);
             break;
         }
         case ArithBinaryOp::Mod: {
-            GpR tmp = create_int_reg(sdtype);
+            GpR tmp = create_int_reg(cc, sdtype);
             if (sdtype == ScalarDataType::I32)
                 cc.cdq(tmp, left);
             else if (sdtype == ScalarDataType::I64)
@@ -2018,7 +2047,7 @@ struct CompileState {
             break;
         }
         case ArithBinaryOp::UMod: {
-            GpR tmp = create_int_reg(sdtype);
+            GpR tmp = create_int_reg(cc, sdtype);
             cc.xor_(tmp, tmp);
             cc.div(tmp, left, right);
             cc.mov(left, tmp);
@@ -2076,7 +2105,7 @@ struct CompileState {
             SIMJIT_X64_REPAIR_MINMAX && vdtype.is_float() && (op == ArithBinaryOp::Min || op == ArithBinaryOp::Max);
         VecR stable_right = right;
         if (repair_minmax && same_vec_reg(result, right) && !same_vec_reg(left, right)) {
-            stable_right = create_vec_reg(vdtype);
+            stable_right = create_vec_reg(cc, vdtype);
             if (vdtype.elem == VecElemType::F32)
                 cc.vmovaps(stable_right, right);
             else
@@ -2084,7 +2113,7 @@ struct CompileState {
         }
         bool fold_repair = repair_minmax && (mask_pushdown == nullptr || mask_merge_is_left);
         if (fold_repair) {
-            MaskR ordered = create_mask_reg(vdtype.mask());
+            MaskR ordered = create_mask_reg(cc, vdtype.mask());
             if (mask_pushdown != nullptr) { cc.k(mask_pushdown->mask); }
             if (vdtype.elem == VecElemType::F32) {
                 cc.vcmpps(ordered, stable_right, stable_right, ax86::CmpImm::kORD);
@@ -2100,7 +2129,7 @@ struct CompileState {
 
         emit_vec_binary(cc, op, vdtype.elem, result, left, stable_right);
         if (repair_minmax) {
-            MaskR m = create_mask_reg(vdtype.mask());
+            MaskR m = create_mask_reg(cc, vdtype.mask());
             if (vdtype.elem == VecElemType::F32) {
                 if (mask_pushdown != nullptr) { cc.k(mask_pushdown->mask); }
                 cc.vcmpps(m, stable_right, stable_right, ax86::CmpImm::kUNORD);
@@ -2198,7 +2227,7 @@ struct CompileState {
     AnyR scalar_const(const Step *step) {
         auto &data = step->step_data<StepKind::Const>();
         ScalarDataType sdtype = step->dtype.as_scalar();
-        AnyR result = create_scalar_reg(sdtype);
+        AnyR result = create_scalar_reg(cc, sdtype);
         if (sdtype == ScalarDataType::F32) {
             VecR x = result.as<VecR>();
             if (data.is_zero()) {
@@ -2235,7 +2264,7 @@ struct CompileState {
         }
 
         ax86::Mem mem = scalar_load_mem(arg, sdtype);
-        AnyR result = create_scalar_reg(sdtype);
+        AnyR result = create_scalar_reg(cc, sdtype);
         emit_scalar_mov(cc, result, mem, sdtype);
         return result;
     }
@@ -2246,7 +2275,7 @@ struct CompileState {
         if (data.lane_count != 2 || data.lane >= data.lane_count || sdtype == ScalarDataType::I1) {
             unsupported("Unsupported scalar load-deinterleave lane %u of %u", data.lane, data.lane_count);
         }
-        AnyR result = create_scalar_reg(sdtype);
+        AnyR result = create_scalar_reg(cc, sdtype);
         emit_scalar_mov(cc, result, scalar_pair_mem(data.addr, sdtype, data.lane), sdtype);
         return result;
     }
@@ -2274,7 +2303,7 @@ struct CompileState {
         auto &data = step->step_data<StepKind::LoadSplat>();
         ScalarDataType sdtype = step->dtype.as_scalar();
         const ArgInfo &arg = args[data.addr.arg];
-        AnyR result = create_scalar_reg(sdtype);
+        AnyR result = create_scalar_reg(cc, sdtype);
         if (sdtype == ScalarDataType::I128) { messed_up("can't do i128 LoadSplat"); }
         ax86::Mem mem = ax86::Mem(arg.gp, (int32_t)data.byte_offset, scalar_dtype_size(sdtype));
         emit_scalar_mov(cc, result, mem, sdtype == ScalarDataType::I1 ? ScalarDataType::I8 : sdtype);
@@ -2287,7 +2316,7 @@ struct CompileState {
         ScalarDataType sdtype = step->dtype.as_scalar();
         const ArgInfo &arg = args[data.data];
         GpR idx = int_subexpr(data.idx);
-        AnyR result = create_scalar_reg(sdtype);
+        AnyR result = create_scalar_reg(cc, sdtype);
         ax86::Mem mem = mem_offset(arg.gp, idx, sdtype);
         emit_scalar_mov(cc, result, mem, sdtype);
         return result;
@@ -2321,12 +2350,12 @@ struct CompileState {
         ScalarDataType sdtype = step->dtype.as_scalar();
         if (is_float_dtype(sdtype)) {
             VecR left = float_subexpr(data.left);
-            VecR result = create_float_reg(sdtype);
+            VecR result = create_float_reg(cc, sdtype);
             scalar_float_arith_binary(sdtype, data.op, result, left, data.right, data.right != data.left);
             return result;
         }
         GpR left = int_subexpr(data.left);
-        GpR result = create_int_reg(sdtype);
+        GpR result = create_int_reg(cc, sdtype);
         cc.mov(result, left);
         scalar_int_arith_binary(sdtype, data.op, result, data.right, data.right != data.left);
 
@@ -2338,7 +2367,7 @@ struct CompileState {
         ScalarDataType sdtype = step->dtype.as_scalar();
         GpR left = int_subexpr(data.left);
         GpR right = int_subexpr(data.right);
-        GpR result = create_int_reg(sdtype);
+        GpR result = create_int_reg(cc, sdtype);
         // shld shifts dst left with src filling from the right (dst is the high half);
         // shrd shifts dst right with src filling from the left (dst is the low half)
         if (data.kind == FunnelShiftKind::Left) {
@@ -2377,7 +2406,7 @@ struct CompileState {
         VecR x1 = float_subexpr(data.x1);
         VecR x2 = float_subexpr(data.x2);
         VecR x3 = float_subexpr(data.x3);
-        VecR result = create_float_reg(sdtype);
+        VecR result = create_float_reg(cc, sdtype);
         if (sdtype == ScalarDataType::F32)
             cc.vmovaps(result, x1);
         else
@@ -2393,12 +2422,12 @@ struct CompileState {
         bool is_mod = data.op == ArithBinaryOp::Mod || data.op == ArithBinaryOp::UMod;
         size_t bits = scalar_dtype_bits(sdtype);
         GpR numerator = int_subexpr(data.numerator);
-        GpR quotient = create_int_reg(sdtype);
+        GpR quotient = create_int_reg(cc, sdtype);
 
         if (!data.has_magic) {
             cc.mov(quotient, numerator);
             if (is_signed) {
-                GpR tweak = create_int_reg(sdtype);
+                GpR tweak = create_int_reg(cc, sdtype);
                 GpR mask = int_subexpr(data.round_mask);
                 cc.mov(tweak, numerator);
                 cc.sar(tweak, bits - 1);
@@ -2410,14 +2439,14 @@ struct CompileState {
                 cc.shr(quotient, data.shift);
             }
         } else {
-            GpR low = create_int_reg(sdtype);
-            GpR high = create_int_reg(sdtype);
+            GpR low = create_int_reg(cc, sdtype);
+            GpR high = create_int_reg(cc, sdtype);
             GpR magic = int_subexpr(data.magic);
             if (is_signed) {
                 cc.mov(low, numerator);
                 cc.imul(high, low, magic);
             } else {
-                GpR mulx_src = create_int_reg(sdtype);
+                GpR mulx_src = create_int_reg(cc, sdtype);
                 cc.mov(mulx_src, numerator);
                 cc.mulx(high, low, magic, mulx_src);
             }
@@ -2431,7 +2460,7 @@ struct CompileState {
                         cc.add(quotient, numerator);
                     }
                 } else {
-                    GpR tmp = create_int_reg(sdtype);
+                    GpR tmp = create_int_reg(cc, sdtype);
                     cc.mov(tmp, numerator);
                     cc.sub(tmp, quotient);
                     cc.shr(tmp, 1);
@@ -2446,7 +2475,7 @@ struct CompileState {
                 }
             }
             if (is_signed) {
-                GpR sign = create_int_reg(sdtype);
+                GpR sign = create_int_reg(cc, sdtype);
                 cc.mov(sign, quotient);
                 cc.shr(sign, bits - 1);
                 cc.add(quotient, sign);
@@ -2455,11 +2484,11 @@ struct CompileState {
 
         if (!is_mod) { return quotient; }
 
-        GpR product = create_int_reg(sdtype);
+        GpR product = create_int_reg(cc, sdtype);
         GpR divisor = int_subexpr(data.divisor);
         cc.mov(product, quotient);
         cc.imul(product, divisor);
-        GpR remainder = create_int_reg(sdtype);
+        GpR remainder = create_int_reg(cc, sdtype);
         cc.mov(remainder, numerator);
         cc.sub(remainder, product);
         return remainder;
@@ -2522,7 +2551,7 @@ struct CompileState {
         ScalarDataType sdtype = step->dtype.as_scalar();
         if (is_simple_int_dtype(sdtype)) {
             GpR arg = int_subexpr(data.arg);
-            GpR result = create_int_reg(sdtype);
+            GpR result = create_int_reg(cc, sdtype);
             cc.mov(result, arg);
 
             switch (data.op) {
@@ -2577,7 +2606,7 @@ struct CompileState {
         }
 
         VecR arg = float_subexpr(data.arg);
-        VecR result = create_float_reg(sdtype);
+        VecR result = create_float_reg(cc, sdtype);
         switch (data.op) {
         case ArithUnaryOp::Abs:
         case ArithUnaryOp::Lzcnt:
@@ -2630,7 +2659,7 @@ struct CompileState {
     AnyR scalar_int_cast(const Step *step) {
         auto &data = step->step_data<StepKind::IntCast>();
         ScalarDataType sdtype = step->dtype.as_scalar();
-        GpR result = create_int_reg(sdtype);
+        GpR result = create_int_reg(cc, sdtype);
         ScalarDataType from = data.arg->dtype.as_scalar();
         ScalarDataType to = step->dtype.as_scalar();
         bool is_sext = data.kind == IntCastKind::Sext;
@@ -2671,36 +2700,36 @@ struct CompileState {
             const auto &load_data = data.arg->step_data<StepKind::Load>();
             ax86::Mem mem = scalar_load_mem(args[load_data.addr.arg], data.arg->dtype.as_scalar());
             if (is_float_dtype(from) && is_float_dtype(to)) {
-                VecR result = create_float_reg(to);
+                VecR result = create_float_reg(cc, to);
                 emit_scalar_float_cast_f2f(cc, from, to, result, mem);
                 return result;
             }
             if (is_float_dtype(from)) {
                 SIMJIT_ASSERT(is_int_dtype(to));
-                GpR result = create_int_reg(to);
+                GpR result = create_int_reg(cc, to);
                 emit_scalar_float_cast_f2i(cc, from, to, data.is_unsigned, result, mem);
                 return result;
             }
             SIMJIT_ASSERT(is_float_dtype(to) && is_int_dtype(from));
-            VecR result = create_float_reg(to);
+            VecR result = create_float_reg(cc, to);
             emit_scalar_float_cast_i2f(cc, from, to, data.is_unsigned, result, mem);
             return result;
         }
         if (is_float_dtype(from) && is_float_dtype(to)) {
-            VecR result = create_float_reg(to);
+            VecR result = create_float_reg(cc, to);
             VecR arg = float_subexpr(data.arg);
             emit_scalar_float_cast_f2f(cc, from, to, result, arg);
             return result;
         }
         if (is_float_dtype(from)) {
             SIMJIT_ASSERT(is_int_dtype(to));
-            GpR result = create_int_reg(to);
+            GpR result = create_int_reg(cc, to);
             VecR arg = float_subexpr(data.arg);
             emit_scalar_float_cast_f2i(cc, from, to, data.is_unsigned, result, arg);
             return result;
         }
         SIMJIT_ASSERT(is_float_dtype(to) && is_int_dtype(from));
-        VecR result = create_float_reg(to);
+        VecR result = create_float_reg(cc, to);
         GpR arg = int_subexpr(data.arg);
         emit_scalar_float_cast_i2f(cc, from, to, data.is_unsigned, result, arg);
         return result;
@@ -2744,7 +2773,7 @@ struct CompileState {
         if (is_float_dtype(arg_dtype)) {
             VecR left = float_subexpr(data.left);
             MaskR result_mask = cc.new_k8();
-            GpR result = create_int_reg(sdtype);
+            GpR result = create_int_reg(cc, sdtype);
             if (should_inline_mem(data.right)) {
                 const auto &load_data = data.right->step_data<StepKind::Load>();
                 ax86::Mem mem = scalar_load_mem(args[load_data.addr.arg], arg_dtype);
@@ -2761,7 +2790,7 @@ struct CompileState {
         GpR left = int_subexpr(data.left);
         emit_int_cmp(left, data.right, data.op);
 
-        GpR result = create_int_reg(sdtype);
+        GpR result = create_int_reg(cc, sdtype);
         emit_eflags2bool(cc, result, data.op, data.is_unsigned);
         return result;
     }
@@ -2892,7 +2921,7 @@ struct CompileState {
             it->second = cc.new_stack(vdtype.size_bytes(), 8);
             cc.vmovdqu64(it->second, vec_subexpr(data.arg));
         }
-        GpR result = create_int_reg(sdtype);
+        GpR result = create_int_reg(cc, sdtype);
         cc.mov(result, it->second.clone_adjusted(int64_t(data.lane) * 8));
         return result;
     }
@@ -2934,7 +2963,7 @@ struct CompileState {
         auto &data = step->step_data<StepKind::PredicateNot>();
         ScalarDataType sdtype = step->dtype.as_scalar();
         GpR arg = int_subexpr(data);
-        GpR result = create_int_reg(sdtype);
+        GpR result = create_int_reg(cc, sdtype);
         cc.mov(result, arg);
         cc.xor_(result, 1);
         return result;
@@ -2947,7 +2976,7 @@ struct CompileState {
             VecR falsy = float_subexpr(data.falsy);
             VecR truthy = float_subexpr(data.truthy);
             MaskR k = emit_i1_to_kreg(data.cond);
-            VecR result = create_float_reg(sdtype);
+            VecR result = create_float_reg(cc, sdtype);
             if (sdtype == ScalarDataType::F32) {
                 // asmjit requires xor
                 cc.vxorps(result, result, result);
@@ -2962,13 +2991,13 @@ struct CompileState {
             data.truthy->step_data<StepKind::Const>().as_signed() == 1 &&
             data.falsy->step_data<StepKind::Const>().is_zero()) {
             GpR cond = int_subexpr(data.cond);
-            GpR result = create_int_reg(sdtype);
+            GpR result = create_int_reg(cc, sdtype);
             cc.movzx(result, cond.r8());
             return result;
         }
         GpR falsy = int_subexpr(data.falsy);
         GpR truthy = int_subexpr(data.truthy);
-        GpR result = create_int_reg(sdtype);
+        GpR result = create_int_reg(cc, sdtype);
         cc.mov(result, falsy);
         cc.cmov(emit_i1_to_eflags(data.cond), result, truthy);
         return result;
@@ -2979,7 +3008,7 @@ struct CompileState {
         ScalarDataType sdtype = step->dtype.as_scalar();
         GpR left = int_subexpr(data.left);
         GpR right = int_subexpr(data.right);
-        GpR result = create_int_reg(sdtype);
+        GpR result = create_int_reg(cc, sdtype);
         cc.mov(result, left);
         GpR overflow_flag = cc.new_gp8();
         switch (data.op) {
@@ -3023,7 +3052,7 @@ struct CompileState {
     AnyR scalar_permute(const Step *step) {
         auto &data = step->step_data<StepKind::ScalarPermute>();
         ScalarDataType sdtype = step->dtype.as_scalar();
-        GpR result = create_int_reg(sdtype);
+        GpR result = create_int_reg(cc, sdtype);
         GpR arg = int_subexpr(data.arg);
         if (!data.is_bit && sdtype == ScalarDataType::I16 && data.permute == REVERSE_BYTES_I16) {
             cc.mov(result, arg);
@@ -3037,7 +3066,7 @@ struct CompileState {
             return result;
         }
 
-        GpR tmp = create_int_reg(sdtype);
+        GpR tmp = create_int_reg(cc, sdtype);
         size_t dtype_size = scalar_dtype_size(step->dtype.as_scalar());
         if (data.is_bit) {
             if (auto it = bit_permute_luts.find(data.permute); it != bit_permute_luts.end()) {
@@ -3214,18 +3243,8 @@ struct CompileState {
         messed_up("scalar_subexpr fell through for step %s", show_step_kind(step->kind));
     }
 
-    VecR create_vec_reg(VecDataType vdtype) {
-        x86::Vector vec = x86::vec_to_x86(vdtype);
-        switch (vec.reg) {
-        case x86::VecRegisterKind::XMM: return cc.new_vec128();
-        case x86::VecRegisterKind::YMM: return cc.new_vec256();
-        case x86::VecRegisterKind::ZMM: return cc.new_vec512();
-        }
-        SIMJIT_UNREACHABLE();
-    }
-
     VecR create_zero_vec_reg(VecDataType vdtype) {
-        VecR reg = create_vec_reg(vdtype);
+        VecR reg = create_vec_reg(cc, vdtype);
         switch (vdtype.elem) {
         case VecElemType::I8:
         case VecElemType::I16:
@@ -3236,18 +3255,6 @@ struct CompileState {
         }
         return reg;
     }
-
-    VecR create_float_reg(ScalarDataType scalar) {
-        if (scalar == ScalarDataType::F32) { return cc.new_vec128_f32x1(); }
-        if (scalar == ScalarDataType::F64) { return cc.new_vec128_f64x1(); }
-        messed_up("...");
-    }
-    AnyR create_scalar_reg(ScalarDataType scalar) {
-        if (is_float_dtype(scalar)) return create_float_reg(scalar);
-        return cc.new_gp(scalar_dtype_to_asmjit(scalar));
-    }
-    GpR create_int_reg(ScalarDataType scalar) { return cc.new_gp(scalar_dtype_to_asmjit(scalar)); }
-    MaskR create_mask_reg(MaskDataType mask) { return cc.new_k(mask_dtype_to_asmjit(mask)); }
 
     void gp_to_mask(MaskDataType mdtype, const MaskR &dst, const GpR &src) {
         switch (mdtype) {
@@ -3263,7 +3270,7 @@ struct CompileState {
     MaskR copy_mask_for_destructive_use(MaskDataType mdtype, const MaskR &src) {
         GpR bits = mdtype == MaskDataType::M64 ? cc.new_gp64() : cc.new_gp32();
         emit_mask_to_gp(cc, mdtype, bits, src);
-        MaskR dst = create_mask_reg(mdtype);
+        MaskR dst = create_mask_reg(cc, mdtype);
         gp_to_mask(mdtype, dst, bits);
         return dst;
     }
@@ -3277,7 +3284,7 @@ struct CompileState {
 
     void canonicalize_partial_byte_mask(const MaskR &reg, MaskDataType mdtype) {
         if (!mask_uses_partial_byte(mdtype)) { return; }
-        MaskR valid = create_mask_reg(mdtype);
+        MaskR valid = create_mask_reg(cc, mdtype);
         init_partial_byte_mask_const(valid, mdtype);
         cc.kandb(reg, reg, valid);
     }
@@ -3326,20 +3333,20 @@ struct CompileState {
         auto &data = step->step_data<StepKind::Const>();
         if (step->dtype.is_mask()) {
             MaskDataType mdtype = step->dtype.as_mask();
-            MaskR reg = create_mask_reg(mdtype);
+            MaskR reg = create_mask_reg(cc, mdtype);
             emit_mask_const(cc, reg, mdtype, data.as_signed());
             return reg;
         }
 
         VecDataType vdtype = step->dtype.as_vec();
-        VecR reg = create_vec_reg(vdtype);
+        VecR reg = create_vec_reg(cc, vdtype);
         emit_vec_const(cc, reg, vdtype, data);
         return reg;
     }
 
     AnyR vec_row_count(const Step *step, const MaskPushdownInfo *) {
         VecDataType vdtype = step->dtype.as_vec();
-        VecR reg = create_vec_reg(vdtype);
+        VecR reg = create_vec_reg(cc, vdtype);
         switch (vdtype.elem) {
             INVALID_FLOAT_CASES;
         case VecElemType::I64: cc.vpbroadcastq(reg, row_count); break;
@@ -3362,7 +3369,7 @@ struct CompileState {
     AnyR vec_vec_const(const Step *step, const MaskPushdownInfo *) {
         auto &data = step->step_data<StepKind::VecConst>();
         VecDataType vdtype = step->dtype.as_vec();
-        VecR reg = create_vec_reg(vdtype);
+        VecR reg = create_vec_reg(cc, vdtype);
         // Do not try to use aligned load here because we can't guarantee 64 byte align
         ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, data.mem, vdtype.size_bytes());
         switch (vdtype.elem) {
@@ -3380,7 +3387,7 @@ struct CompileState {
         auto &data = step->step_data<StepKind::Load>();
         if (step->dtype.is_mask()) {
             MaskDataType mdtype = step->dtype.as_mask();
-            MaskR reg = create_mask_reg(mdtype);
+            MaskR reg = create_mask_reg(cc, mdtype);
             if (mask_uses_partial_byte(mdtype)) {
                 size_t bit_count = mask_dtype_bits(mdtype);
                 size_t bit_offset = data.addr.offset & 7;
@@ -3404,7 +3411,7 @@ struct CompileState {
         }
         ax86::Mem mem = vec_load_mem(data.addr, step->dtype.as_vec());
         VecDataType vdtype = step->dtype.as_vec();
-        VecR reg = create_vec_reg(vdtype);
+        VecR reg = create_vec_reg(cc, vdtype);
         maybe_apply_mask_pushdown(cc, mask_pushdown, reg);
         switch (data.kind) {
         case LoadStoreKind::Aligned:
@@ -3437,7 +3444,7 @@ struct CompileState {
         const ArgInfo &arg = args[data.addr.arg];
         if (step->dtype.is_mask()) {
             MaskDataType mdtype = step->dtype.as_mask();
-            MaskR reg = create_mask_reg(mdtype);
+            MaskR reg = create_mask_reg(cc, mdtype);
             GpR gp = cc.new_gp8();
             cc.mov(gp, ax86::byte_ptr(arg.gp, (int32_t)data.byte_offset));
             cc.and_(gp.r64(), 1);
@@ -3460,7 +3467,7 @@ struct CompileState {
         }
 
         VecDataType vdtype = step->dtype.as_vec();
-        VecR reg = create_vec_reg(vdtype);
+        VecR reg = create_vec_reg(cc, vdtype);
         switch (vdtype.elem) {
         case VecElemType::I8: cc.vpbroadcastb(reg, ax86::byte_ptr(arg.gp, (int32_t)data.byte_offset)); break;
         case VecElemType::I16: cc.vpbroadcastw(reg, ax86::word_ptr(arg.gp, (int32_t)data.byte_offset)); break;
@@ -3477,7 +3484,7 @@ struct CompileState {
         VecDataType vdtype = step->dtype.as_vec();
         const ArgInfo &arg = args[data.data];
         VecR idx = vec_subexpr(data.idx);
-        VecR result = create_vec_reg(vdtype);
+        VecR result = create_vec_reg(cc, vdtype);
         MaskDataType mdtype = vdtype.mask();
 
         // Xor because otherwise asmjit liveness analysis goes crazy, it is not actually needed
@@ -3496,7 +3503,7 @@ struct CompileState {
                 SIMJIT_UNREACHABLE();
             }
         } else {
-            MaskR k = create_mask_reg(mdtype);
+            MaskR k = create_mask_reg(cc, mdtype);
             emit_mask_const(cc, k, mdtype, 1);
             cc.k(k);
         }
@@ -3595,7 +3602,7 @@ struct CompileState {
     AnyR vec_arith_binary(const Step *step, const MaskPushdownInfo *mask_pushdown) {
         auto &data = step->step_data<StepKind::ArithBinary>();
         VecDataType vdtype = step->dtype.as_vec();
-        VecR result = create_vec_reg(vdtype);
+        VecR result = create_vec_reg(cc, vdtype);
         emit_vec_arith_binary(vdtype, data.op, result, data.left, data.right, data.right != data.left, mask_pushdown);
 
         return result;
@@ -3608,14 +3615,14 @@ struct CompileState {
         if (SIMJIT_X64_ASMJIT_CONST_OPS && data.amount->is(StepKind::Const)) {
             VecR left = vec_subexpr(data.left);
             VecR right = vec_subexpr(data.right);
-            VecR result = create_vec_reg(vdtype);
+            VecR result = create_vec_reg(cc, vdtype);
             aj::Imm imm = data.amount->step_data<StepKind::Const>().as_unsigned();
             emit_vec_funnel_imm(cc, data.kind, vdtype.elem, result, left, right, imm);
             return result;
         }
         VecR left = vec_subexpr(data.left);
         VecR right = vec_subexpr(data.right);
-        VecR result = create_vec_reg(vdtype);
+        VecR result = create_vec_reg(cc, vdtype);
         cc.vmovdqa64(result, left);
         if (data.amount->is(StepKind::Load) && should_inline_mem(data.amount)) {
             const auto &arg_data = data.amount->step_data<StepKind::Load>();
@@ -3633,7 +3640,7 @@ struct CompileState {
         VecDataType vdtype = step->dtype.as_vec();
         VecR a = vec_subexpr(data.x1);
         VecR b = vec_subexpr(data.x2);
-        VecR result = create_vec_reg(vdtype);
+        VecR result = create_vec_reg(cc, vdtype);
         if (vdtype.elem == VecElemType::F32) {
             cc.vmovaps(result, a);
         } else {
@@ -3656,7 +3663,7 @@ struct CompileState {
     AnyR vec_arith_unary(const Step *step, const MaskPushdownInfo *mask_pushdown) {
         auto &data = step->step_data<StepKind::ArithUnary>();
         VecDataType vdtype = step->dtype.as_vec();
-        VecR result = create_vec_reg(vdtype);
+        VecR result = create_vec_reg(cc, vdtype);
 
         if (data.arg->is(StepKind::Load) && should_inline_mem(data.arg)) {
             const auto &arg_data = data.arg->step_data<StepKind::Load>();
@@ -3674,7 +3681,7 @@ struct CompileState {
     AnyR vec_int_cast(const Step *step, const MaskPushdownInfo *mask_pushdown) {
         auto &data = step->step_data<StepKind::IntCast>();
         VecDataType vdtype = step->dtype.as_vec();
-        VecR dst = create_vec_reg(vdtype);
+        VecR dst = create_vec_reg(cc, vdtype);
 
         VecElemType from = data.arg->dtype.as_vec().elem;
         VecElemType to = step->dtype.as_vec().elem;
@@ -3705,7 +3712,7 @@ struct CompileState {
     AnyR vec_float_cast(const Step *step, const MaskPushdownInfo *mask_pushdown) {
         auto &data = step->step_data<StepKind::FloatCast>();
         VecDataType vdtype = step->dtype.as_vec();
-        VecR dst = create_vec_reg(vdtype);
+        VecR dst = create_vec_reg(cc, vdtype);
         VecElemType from = data.arg->dtype.as_vec().elem;
         VecElemType to = step->dtype.as_vec().elem;
 
@@ -3733,7 +3740,7 @@ struct CompileState {
         auto &data = step->step_data<StepKind::Compare>();
         MaskDataType mdtype = step->dtype.as_mask();
         VecDataType vdtype = data.left->dtype.as_vec();
-        MaskR result = create_mask_reg(mdtype);
+        MaskR result = create_mask_reg(cc, mdtype);
 
         // test/testn
         if (SIMJIT_X64_ASMJIT_ZERO_CMP && vdtype.is_int() && step_is_zero(data.right) &&
@@ -3882,7 +3889,7 @@ struct CompileState {
         x86::Vector vec = x86::vec_to_x86(vdtype);
         VecR arg_vec = vec_subexpr(data.arg);
 
-        AnyR result = create_scalar_reg(step->dtype.as_scalar());
+        AnyR result = create_scalar_reg(cc, step->dtype.as_scalar());
         // Note the codegen path for repaired float min/max is inefficient, but who cares
 
         // In XMM reductions we don't have a way to specify data type argument to vec_binary more preciely, but
@@ -4021,7 +4028,7 @@ struct CompileState {
         // We can use self-test versions for large masks, but that would still require special case
         // handling for small masks. To keep it simple always use generic path.
         auto test_with_ones = [&]() {
-            MaskR all_ones = create_mask_reg(mdtype);
+            MaskR all_ones = create_mask_reg(cc, mdtype);
             emit_mask_const(cc, all_ones, mdtype, 1);
 
             switch (mdtype) {
@@ -4048,7 +4055,7 @@ struct CompileState {
             cc.setnz(result.r8());
             break;
         case PredicateBinaryOp::Xor: {
-            result = create_int_reg(mask_dtype_to_scalar(mdtype));
+            result = create_int_reg(cc, mask_dtype_to_scalar(mdtype));
             emit_mask_to_gp(cc, mdtype, result, arg);
             cc.popcnt(result, result);
             cc.and_(result, 1);
@@ -4178,7 +4185,7 @@ struct CompileState {
                                                          : step->step_data<StepKind::VecFloatWidenLowHalf>();
         VecDataType arg_type = data.arg->dtype.as_vec();
         VecDataType vdtype = step->dtype.as_vec();
-        VecR dst = create_vec_reg(vdtype);
+        VecR dst = create_vec_reg(cc, vdtype);
         VecR arg = vec_subexpr(data.arg);
         if (vdtype.is_float()) {
             cc.vcvtps2pd(dst, arg);
@@ -4196,7 +4203,7 @@ struct CompileState {
         VecDataType arg_type = data.arg->dtype.as_vec();
         VecDataType vdtype = step->dtype.as_vec();
         x86::Vector vec = x86::vec_to_x86(vdtype);
-        VecR dst = create_vec_reg(vdtype);
+        VecR dst = create_vec_reg(cc, vdtype);
         VecR arg = vec_subexpr(data.arg);
         switch (vec.reg) {
         case x86::VecRegisterKind::XMM:
@@ -4240,10 +4247,10 @@ struct CompileState {
         x86::VecRegisterKind reg = x86::vec_to_x86(vdtype).reg;
         VecR low = vec_subexpr(data.low);
         VecR high = vec_subexpr(data.high);
-        VecR result = create_vec_reg(vdtype);
+        VecR result = create_vec_reg(cc, vdtype);
         switch (reg) {
         case x86::VecRegisterKind::XMM: {
-            VecR high_narrow = create_vec_reg(vdtype);
+            VecR high_narrow = create_vec_reg(cc, vdtype);
             emit_vec_trunc(cc, data.low->dtype.as_vec().elem, vdtype.elem, result.xmm(), low);
             emit_vec_trunc(cc, data.high->dtype.as_vec().elem, vdtype.elem, high_narrow.xmm(), high);
             cc.vpunpcklqdq(result.xmm(), result.xmm(), high_narrow.xmm());
@@ -4253,7 +4260,7 @@ struct CompileState {
             auto maybe_half_dtype = vec_dtype_half(vdtype);
             SIMJIT_ASSERT(maybe_half_dtype.has_value());
             VecDataType half_dtype = *maybe_half_dtype;
-            VecR high_narrow = create_vec_reg(half_dtype);
+            VecR high_narrow = create_vec_reg(cc, half_dtype);
             emit_vec_trunc(cc, data.high->dtype.as_vec().elem, vdtype.elem, high_narrow, high);
             emit_vec_trunc(cc, data.low->dtype.as_vec().elem, vdtype.elem, result.xmm(), low);
             cc.vinserti128(result.ymm(), result.ymm(), high_narrow.xmm(), 1);
@@ -4263,7 +4270,7 @@ struct CompileState {
             auto maybe_half_dtype = vec_dtype_half(vdtype);
             SIMJIT_ASSERT(maybe_half_dtype.has_value());
             VecDataType half_dtype = *maybe_half_dtype;
-            VecR high_narrow = create_vec_reg(half_dtype);
+            VecR high_narrow = create_vec_reg(cc, half_dtype);
             emit_vec_trunc(cc, data.high->dtype.as_vec().elem, vdtype.elem, high_narrow, high);
             emit_vec_trunc(cc, data.low->dtype.as_vec().elem, vdtype.elem, result.ymm(), low);
             cc.vinserti64x4(result.zmm(), result.zmm(), high_narrow.ymm(), 1);
@@ -4283,10 +4290,10 @@ struct CompileState {
 
         VecR low = vec_subexpr(data.low);
         VecR high = vec_subexpr(data.high);
-        VecR result = create_vec_reg(vdtype);
+        VecR result = create_vec_reg(cc, vdtype);
         switch (x86::vec_to_x86(vdtype).reg) {
         case x86::VecRegisterKind::XMM: {
-            VecR high_narrow = create_vec_reg(vdtype);
+            VecR high_narrow = create_vec_reg(cc, vdtype);
             emit_vec_float_cast(cc, VecElemType::F64, VecElemType::F32, false, result.xmm(), low);
             emit_vec_float_cast(cc, VecElemType::F64, VecElemType::F32, false, high_narrow.xmm(), high);
             cc.vmovlhps(result.xmm(), result.xmm(), high_narrow.xmm());
@@ -4296,7 +4303,7 @@ struct CompileState {
             auto maybe_half_dtype = vec_dtype_half(vdtype);
             SIMJIT_ASSERT(maybe_half_dtype.has_value());
             VecDataType half_dtype = *maybe_half_dtype;
-            VecR high_narrow = create_vec_reg(half_dtype);
+            VecR high_narrow = create_vec_reg(cc, half_dtype);
             emit_vec_float_cast(cc, VecElemType::F64, VecElemType::F32, false, high_narrow, high);
             emit_vec_float_cast(cc, VecElemType::F64, VecElemType::F32, false, result.xmm(), low);
             cc.vinsertf128(result.ymm(), result.ymm(), high_narrow.xmm(), 1);
@@ -4306,7 +4313,7 @@ struct CompileState {
             auto maybe_half_dtype = vec_dtype_half(vdtype);
             SIMJIT_ASSERT(maybe_half_dtype.has_value());
             VecDataType half_dtype = *maybe_half_dtype;
-            VecR high_narrow = create_vec_reg(half_dtype);
+            VecR high_narrow = create_vec_reg(cc, half_dtype);
             emit_vec_float_cast(cc, VecElemType::F64, VecElemType::F32, false, high_narrow, high);
             emit_vec_float_cast(cc, VecElemType::F64, VecElemType::F32, false, result.ymm(), low);
             cc.vinsertf32x8(result.zmm(), result.zmm(), high_narrow.ymm(), 1);
@@ -4333,7 +4340,7 @@ struct CompileState {
 
         MaskR left = mask_subexpr(data.left);
         MaskR right = mask_subexpr(data.right);
-        MaskR result = create_mask_reg(mdtype);
+        MaskR result = create_mask_reg(cc, mdtype);
         switch (data.op) {
         case PredicateBinaryOp::And: emit_mask_and(cc, mdtype, result, left, right); break;
         case PredicateBinaryOp::Or:
@@ -4384,7 +4391,7 @@ struct CompileState {
     AnyR vec_mask_count(const Step *step, const MaskPushdownInfo *) {
         auto &data = step->step_data<StepKind::MaskCount>();
         MaskR mask = mask_subexpr(data);
-        GpR result = create_int_reg(step->dtype.as_scalar());
+        GpR result = create_int_reg(cc, step->dtype.as_scalar());
         emit_mask_to_gp(cc, data->dtype.as_mask(), result, mask);
         cc.popcnt(result, result);
         return result;
@@ -4397,7 +4404,7 @@ struct CompileState {
         MaskR right = mask_subexpr(data.right);
         // ordering is swapped for cpu instructions
         std::swap(left, right);
-        MaskR result = create_mask_reg(mdtype);
+        MaskR result = create_mask_reg(cc, mdtype);
         switch (mdtype) {
         case MaskDataType::M2: messed_up("invalid MaskCombine");
         case MaskDataType::M4:
@@ -4421,7 +4428,7 @@ struct CompileState {
         auto &data = step->step_data<StepKind::PredicateNot>();
         MaskDataType mdtype = step->dtype.as_mask();
         MaskR mask = mask_subexpr(data);
-        MaskR result = create_mask_reg(mdtype);
+        MaskR result = create_mask_reg(cc, mdtype);
         switch (mdtype) {
         case MaskDataType::M2:
         case MaskDataType::M4:
@@ -4445,7 +4452,7 @@ struct CompileState {
             if (vdtype.is_int() && truthy_step->is(StepKind::Const) &&
                 truthy_step->step_data<StepKind::Const>().as_unsigned() ==
                     scalar_dtype_umax(vec_elem_to_scalar(vdtype.elem))) {
-                VecR result = create_vec_reg(vdtype);
+                VecR result = create_vec_reg(cc, vdtype);
                 switch (vdtype.elem) {
                     INVALID_FLOAT_CASES;
                 case VecElemType::I8: cc.vpmovm2b(result, cond); break;
@@ -4500,7 +4507,7 @@ struct CompileState {
         require_acc_initialized(data.acc);
         VecR acc = accs[mir_func->accs.index(data.acc)].as<VecR>();
         VecR inc = vec_subexpr(data.inc);
-        VecR result = create_vec_reg(dtype);
+        VecR result = create_vec_reg(cc, dtype);
         cc.vmovdqa64(result, acc);
         vec_binary(ArithBinaryOp::Add, dtype, acc, acc, inc);
         return result;
@@ -4587,8 +4594,8 @@ struct CompileState {
         MaskR high_mask = cc.new_k16();
         cc.kshiftrw(high_mask, low_mask, dtype.nelems());
 
-        VecR packed_low = create_vec_reg(dtype);
-        VecR packed_high = create_vec_reg(dtype);
+        VecR packed_low = create_vec_reg(cc, dtype);
+        VecR packed_high = create_vec_reg(cc, dtype);
         cc.vmovdqu64(packed_low, low);
         cc.vmovdqu64(packed_high, low);
         emit_vec_permute2(cc, packed_low, table->lo, high, dtype);
@@ -4678,7 +4685,7 @@ struct CompileState {
         VecR b = vec_subexpr(data.b);
         VecR c = vec_subexpr(data.c);
 
-        VecR result = create_vec_reg(vdtype);
+        VecR result = create_vec_reg(cc, vdtype);
         cc.vmovdqa64(result, a);
 
         cc.vpternlogq(result, b, c, data.fun);
@@ -4728,7 +4735,7 @@ struct CompileState {
         VecDataType vdtype = step->dtype.as_vec();
         VecR arg = vec_subexpr(data.arg);
         VecR idxs = vec_subexpr(data.permute_idxs);
-        VecR result = create_vec_reg(vdtype);
+        VecR result = create_vec_reg(cc, vdtype);
         if (data.is_bit) {
             // We provide bit ops through GFNI.
             // Technically it is easy to implemented them without GFNI using two nibble loopkups via pshufb,
@@ -4747,7 +4754,7 @@ struct CompileState {
         auto &data = step->step_data<StepKind::Fpclass>();
         VecDataType vdtype = data.arg->dtype.as_vec();
         MaskDataType mdtype = step->dtype.as_mask();
-        MaskR result = create_mask_reg(mdtype);
+        MaskR result = create_mask_reg(cc, mdtype);
         VecR arg = vec_subexpr(data.arg);
 
         ax86::VFPClassImm imm = make_fpclass_imm(data.flags);
@@ -4771,14 +4778,14 @@ struct CompileState {
         if (table == nullptr) {
             unsupported("Unsupported %s load-deinterleave outside the main loop", show_vec_dtype(vdtype));
         }
-        VecR lo = create_vec_reg(vdtype);
+        VecR lo = create_vec_reg(cc, vdtype);
         emit_vec_mov(cc, lo, vec_pair_mem(data.addr, vdtype, 0), data.kind, vdtype);
-        VecR hi = create_vec_reg(vdtype);
+        VecR hi = create_vec_reg(cc, vdtype);
         emit_vec_mov(cc, hi, vec_pair_mem(data.addr, vdtype, 1), data.kind, vdtype);
 
         Step *partner = mir_func->interleave.by_argument[data.addr.arg].find_partner(step);
         if (partner != nullptr) {
-            VecR lo_copy = create_vec_reg(vdtype);
+            VecR lo_copy = create_vec_reg(cc, vdtype);
             cc.vmovdqa64(lo_copy, lo);
             emit_vec_permute2(cc, lo_copy, table->even, hi, vdtype);
             emit_vec_permute2(cc, lo, table->odd, hi, vdtype);
@@ -4801,8 +4808,8 @@ struct CompileState {
         VecR even = vec_subexpr(data.even);
         VecR odd = vec_subexpr(data.odd);
 
-        VecR lo = create_vec_reg(vdtype);
-        VecR hi = create_vec_reg(vdtype);
+        VecR lo = create_vec_reg(cc, vdtype);
+        VecR hi = create_vec_reg(cc, vdtype);
         cc.vmovdqa64(lo, even);
         cc.vmovdqa64(hi, even);
         emit_vec_permute2(cc, lo, table->lo, odd, vdtype);
@@ -4833,14 +4840,14 @@ struct CompileState {
         // Deposit into each pair's first bit, then x + 2*x duplicates it for both stores.
         cc.pdep(expanded, src, deposit_mask);
         cc.lea(expanded, ax86::ptr(expanded, expanded, 1));
-        MaskR lo_cond = create_mask_reg(mdtype);
+        MaskR lo_cond = create_mask_reg(cc, mdtype);
         emit_gp2mask(cc, mdtype, lo_cond, expanded);
 
         cc.mov(src, cond_bits);
         cc.shr(src, half_width);
         cc.pdep(expanded, src, deposit_mask);
         cc.lea(expanded, ax86::ptr(expanded, expanded, 1));
-        MaskR hi_cond = create_mask_reg(mdtype);
+        MaskR hi_cond = create_mask_reg(cc, mdtype);
         emit_gp2mask(cc, mdtype, hi_cond, expanded);
         auto lo_mem = vec_pair_mem(data.dst, vdtype, 0);
         auto hi_mem = vec_pair_mem(data.dst, vdtype, 1);
@@ -5036,17 +5043,17 @@ struct CompileState {
             switch (step->dtype.kind) {
             case DataTypeKind::Scalar: {
                 ScalarDataType dtype = step->dtype.as_scalar();
-                accs[idx] = create_scalar_reg(dtype);
+                accs[idx] = create_scalar_reg(cc, dtype);
                 break;
             }
             case DataTypeKind::Vec: {
                 VecDataType dtype = step->dtype.as_vec();
-                accs[idx] = create_vec_reg(dtype);
+                accs[idx] = create_vec_reg(cc, dtype);
                 break;
             }
             case DataTypeKind::Mask: {
                 MaskDataType dtype = step->dtype.as_mask();
-                accs[idx] = create_mask_reg(dtype);
+                accs[idx] = create_mask_reg(cc, dtype);
                 break;
             }
             }
