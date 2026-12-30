@@ -574,6 +574,26 @@ static CmpOp swap_cmp_operands(CmpOp op) noexcept {
 }
 
 template <typename T>
+static void scalar_float_cmp(ax86::Compiler &cc, CmpOp op, ScalarDataType sdtype, const MaskR &result, const VecR &left,
+                             const T &right) {
+    ax86::VCmpImm cmp_imm{};
+    switch (op) {
+    case CmpOp::Less: cmp_imm = ax86::VCmpImm::kLT_OQ; break;
+    case CmpOp::Greater: cmp_imm = ax86::VCmpImm::kGT_OQ; break;
+    case CmpOp::LessEqual: cmp_imm = ax86::VCmpImm::kLE_OQ; break;
+    case CmpOp::GreaterEqual: cmp_imm = ax86::VCmpImm::kGE_OQ; break;
+    case CmpOp::Equal: cmp_imm = ax86::VCmpImm::kEQ_OQ; break;
+    case CmpOp::NotEqual: cmp_imm = ax86::VCmpImm::kNEQ_UQ; break;
+    }
+
+    switch (sdtype) {
+    default: messed_up("scalar float compare requires float argument type, got %s", show_scalar_dtype(sdtype));
+    case ScalarDataType::F32: cc.vcmpss(result, left, right, cmp_imm); break;
+    case ScalarDataType::F64: cc.vcmpsd(result, left, right, cmp_imm); break;
+    }
+}
+
+template <typename T>
 static void vec_float_cmp(ax86::Compiler &cc, CmpOp op, VecDataType vdtype, const MaskR &result, const VecR &left,
                           const T &right) {
     ax86::VCmpImm cmp_imm{};
@@ -2703,41 +2723,18 @@ struct CompileState {
         SIMJIT_ASSERT(data.left->dtype == data.right->dtype);
         ScalarDataType arg_dtype = data.left->dtype.as_scalar();
         if (is_float_dtype(arg_dtype)) {
-            // Main complexity here comes from handling NAN cases, since we implement ordered comparison.
             VecR left = float_subexpr(data.left);
-            VecR right = float_subexpr(data.right);
-
-            CmpOp op = data.op;
-            switch (data.op) {
-            case CmpOp::Less:
-                std::swap(left, right);
-                op = CmpOp::Greater;
-                break;
-            case CmpOp::LessEqual:
-                std::swap(left, right);
-                op = CmpOp::GreaterEqual;
-                break;
-            default: break;
-            }
-
-            if (arg_dtype == ScalarDataType::F32) {
-                // ucomiss does not raise exception on nan (unlike comiss)
-                cc.vucomiss(left, right);
-            } else {
-                SIMJIT_ASSERT(arg_dtype == ScalarDataType::F64);
-                cc.vucomisd(left, right);
-            }
+            MaskR result_mask = cc.new_k8();
             GpR result = create_int_reg(sdtype);
-            flags2bool(result, op, true);
-            if (op == CmpOp::Equal) {
-                GpR tmp = cc.new_gp8();
-                cc.setnp(tmp);
-                cc.and_(result, tmp);
-            } else if (op == CmpOp::NotEqual) {
-                GpR tmp = cc.new_gp8();
-                cc.setp(tmp);
-                cc.or_(result, tmp);
+            if (should_inline_mem(data.right)) {
+                const auto &load_data = data.right->step_data<StepKind::Load>();
+                ax86::Mem mem = scalar_load_mem(args[load_data.addr.arg], arg_dtype);
+                scalar_float_cmp(cc, data.op, arg_dtype, result_mask, left, mem);
+            } else {
+                VecR right = float_subexpr(data.right);
+                scalar_float_cmp(cc, data.op, arg_dtype, result_mask, left, right);
             }
+            cc.kmovb(result, result_mask);
             return result;
         }
 
