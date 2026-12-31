@@ -4768,7 +4768,37 @@ struct CompileState {
     }
 
     void duplicate_each_mask_bit(MaskDataType mdtype, const MaskR &src, const MaskR &lo, const MaskR &hi) {
-        duplicate_each_mask_bit_fallback(mdtype, src, lo, hi);
+        switch (mdtype) {
+        case MaskDataType::M2: {
+            VecR tmp = cc.new_xmm();
+            cc.vpmovm2q(tmp, src);
+            cc.vpmovd2m(lo, tmp);
+            cc.kshiftrb(hi, lo, 2);
+            break;
+        }
+        case MaskDataType::M4: {
+            VecR tmp = cc.new_xmm();
+            cc.vpmovm2d(tmp, src);
+            cc.vpmovw2m(lo, tmp);
+            cc.kshiftrb(hi, lo, 4);
+            break;
+        }
+        case MaskDataType::M8: {
+            VecR tmp = cc.new_xmm();
+            cc.vpmovm2w(tmp, src);
+            cc.vpmovb2m(lo, tmp);
+            cc.kshiftrw(hi, lo, 8);
+            break;
+        }
+        case MaskDataType::M16: {
+            VecR tmp = cc.new_ymm();
+            cc.vpmovm2w(tmp, src);
+            cc.vpmovb2m(lo, tmp);
+            cc.kshiftrd(hi, lo, 16);
+            break;
+        }
+        default: duplicate_each_mask_bit_fallback(mdtype, src, lo, hi); break;
+        }
     }
 
     AnyR vec_store_interleave(const Step *step, const MaskPushdownInfo *) {
