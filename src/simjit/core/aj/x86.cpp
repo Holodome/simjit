@@ -1113,8 +1113,9 @@ static void emit_vec_fma(ax86::Compiler &cc, FmaKind kind, VecElemType type, con
     }
 }
 
+template <typename T>
 static void emit_scalar_fma(ax86::Compiler &cc, FmaKind kind, ScalarDataType type, const VecR &x1, const VecR &x2,
-                            const VecR &x3) {
+                            const T &x3) {
     bool is_f32 = type == ScalarDataType::F32;
     switch (kind) {
     case FmaKind::FMA:
@@ -2554,15 +2555,21 @@ struct CompileState {
     AnyR scalar_fma(const Step *step) {
         auto &data = step->step_data<StepKind::FMA>();
         ScalarDataType sdtype = step->dtype.as_scalar();
+        VecR result = create_float_reg(cc, sdtype);
         VecR x1 = float_subexpr(data.x1);
         VecR x2 = float_subexpr(data.x2);
-        VecR x3 = float_subexpr(data.x3);
-        VecR result = create_float_reg(cc, sdtype);
         if (sdtype == ScalarDataType::F32)
             cc.vmovaps(result, x1);
         else
             cc.vmovapd(result, x1);
-        emit_scalar_fma(cc, data.kind, sdtype, result, x2, x3);
+        if (should_inline_mem(data.x3)) {
+            const auto &load_data = data.x3->step_data<StepKind::Load>();
+            ax86::Mem mem = scalar_load_mem(args[load_data.addr.arg], sdtype);
+            emit_scalar_fma(cc, data.kind, sdtype, result, x2, mem);
+        } else {
+            VecR x3 = float_subexpr(data.x3);
+            emit_scalar_fma(cc, data.kind, sdtype, result, x2, x3);
+        }
         return result;
     }
 
