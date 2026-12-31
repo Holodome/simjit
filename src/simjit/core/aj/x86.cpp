@@ -4737,6 +4737,40 @@ struct CompileState {
         return lo;
     }
 
+    void duplicate_each_mask_bit_fallback(MaskDataType mdtype, const MaskR &src_mask, const MaskR &lo_mask,
+                                          const MaskR &hi_mask) {
+        size_t width = mask_dtype_bits(mdtype);
+        size_t half_width = width / 2;
+
+        GpR cond_bits = width > 32 ? cc.new_gp64() : cc.new_gp32();
+        emit_mask_to_gp(cc, mdtype, cond_bits, src_mask);
+        GpR deposit_mask = width > 32 ? cc.new_gp64() : cc.new_gp32();
+        cc.mov(deposit_mask, 0x55555555u);
+        if (width > 32) {
+            GpR upper = cc.new_gp64();
+            cc.mov(upper, deposit_mask);
+            cc.shl(upper, 32);
+            cc.or_(deposit_mask, upper);
+        }
+        GpR src = width > 32 ? cc.new_gp64() : cc.new_gp32();
+        GpR expanded = width > 32 ? cc.new_gp64() : cc.new_gp32();
+        cc.mov(src, cond_bits);
+        // Deposit into each pair's first bit, then x + 2*x duplicates it for both stores.
+        cc.pdep(expanded, src, deposit_mask);
+        cc.lea(expanded, ax86::ptr(expanded, expanded, 1));
+        emit_gp_to_mask(cc, mdtype, lo_mask, expanded);
+
+        cc.mov(src, cond_bits);
+        cc.shr(src, half_width);
+        cc.pdep(expanded, src, deposit_mask);
+        cc.lea(expanded, ax86::ptr(expanded, expanded, 1));
+        emit_gp_to_mask(cc, mdtype, hi_mask, expanded);
+    }
+
+    void duplicate_each_mask_bit(MaskDataType mdtype, const MaskR &src, const MaskR &lo, const MaskR &hi) {
+        duplicate_each_mask_bit_fallback(mdtype, src, lo, hi);
+    }
+
     AnyR vec_store_interleave(const Step *step, const MaskPushdownInfo *) {
         auto &data = step->step_data<StepKind::StoreInterleave>();
         if (step->dtype.is_mask()) { unsupported("Do not support mask store-interleave"); }
@@ -4763,33 +4797,10 @@ struct CompileState {
 
         MaskR cond = mask_subexpr(data.cond);
         MaskDataType mdtype = data.cond->dtype.as_mask();
-        size_t width = vdtype.nelems();
-        size_t half_width = width / 2;
-        GpR cond_bits = width > 32 ? cc.new_gp64() : cc.new_gp32();
-        emit_mask_to_gp(cc, mdtype, cond_bits, cond);
-        GpR deposit_mask = width > 32 ? cc.new_gp64() : cc.new_gp32();
-        cc.mov(deposit_mask, 0x55555555u);
-        if (width > 32) {
-            GpR upper = cc.new_gp64();
-            cc.mov(upper, deposit_mask);
-            cc.shl(upper, 32);
-            cc.or_(deposit_mask, upper);
-        }
-        GpR src = width > 32 ? cc.new_gp64() : cc.new_gp32();
-        GpR expanded = width > 32 ? cc.new_gp64() : cc.new_gp32();
-        cc.mov(src, cond_bits);
-        // Deposit into each pair's first bit, then x + 2*x duplicates it for both stores.
-        cc.pdep(expanded, src, deposit_mask);
-        cc.lea(expanded, ax86::ptr(expanded, expanded, 1));
         MaskR lo_cond = create_mask_reg(cc, mdtype);
-        emit_gp_to_mask(cc, mdtype, lo_cond, expanded);
-
-        cc.mov(src, cond_bits);
-        cc.shr(src, half_width);
-        cc.pdep(expanded, src, deposit_mask);
-        cc.lea(expanded, ax86::ptr(expanded, expanded, 1));
         MaskR hi_cond = create_mask_reg(cc, mdtype);
-        emit_gp_to_mask(cc, mdtype, hi_cond, expanded);
+        duplicate_each_mask_bit(mdtype, cond, lo_cond, hi_cond);
+
         auto lo_mem = vec_pair_mem(data.dst, vdtype, 0);
         auto hi_mem = vec_pair_mem(data.dst, vdtype, 1);
         cc.k(lo_cond);
