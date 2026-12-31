@@ -219,6 +219,57 @@ static ax86::Mem vec_mem_offset(const GpR &base, const GpR &i, size_t offset, Ve
 }
 
 template <typename T>
+static void emit_float_scalar_arith_unary(ax86::Compiler &cc, ArithUnaryOp op, ScalarDataType sdtype,
+                                          const VecR &result, const T &arg) {
+    bool is_f32 = sdtype == ScalarDataType::F32;
+    switch (op) {
+    default: messed_up("invalid scalar float op %s", show_arith_unary_op(op));
+    case ArithUnaryOp::RoundNearest:
+        if (is_f32)
+            cc.vrndscaless(result, result, arg, ax86::RoundImm::kNearest | ax86::RoundImm::kSuppress);
+        else
+            cc.vrndscalesd(result, result, arg, ax86::RoundImm::kNearest | ax86::RoundImm::kSuppress);
+        break;
+    case ArithUnaryOp::RoundDown:
+        if (is_f32)
+            cc.vrndscaless(result, result, arg, ax86::RoundImm::kDown | ax86::RoundImm::kSuppress);
+        else
+            cc.vrndscalesd(result, result, arg, ax86::RoundImm::kDown | ax86::RoundImm::kSuppress);
+        break;
+    case ArithUnaryOp::RoundUp:
+        if (is_f32)
+            cc.vrndscaless(result, result, arg, ax86::RoundImm::kUp | ax86::RoundImm::kSuppress);
+        else
+            cc.vrndscalesd(result, result, arg, ax86::RoundImm::kUp | ax86::RoundImm::kSuppress);
+        break;
+    case ArithUnaryOp::RoundTruncate:
+        if (is_f32)
+            cc.vrndscaless(result, result, arg, ax86::RoundImm::kTrunc | ax86::RoundImm::kSuppress);
+        else
+            cc.vrndscalesd(result, result, arg, ax86::RoundImm::kTrunc | ax86::RoundImm::kSuppress);
+        break;
+    case ArithUnaryOp::Rcp:
+        if (is_f32)
+            cc.vrcp14ss(result, result, arg);
+        else
+            cc.vrcp14sd(result, result, arg);
+        break;
+    case ArithUnaryOp::Sqrt:
+        if (is_f32)
+            cc.vsqrtss(result, result, arg);
+        else
+            cc.vsqrtsd(result, result, arg);
+        break;
+    case ArithUnaryOp::Rsqrt:
+        if (is_f32)
+            cc.vrsqrt14ss(result, result, arg);
+        else
+            cc.vrsqrt14sd(result, result, arg);
+        break;
+    }
+}
+
+template <typename T>
 static void emit_vec_unary(ax86::Compiler &cc, ArithUnaryOp op, VecDataType vdtype, const VecR &result, const T &arg) {
     bool is_f32 = vdtype.elem == VecElemType::F32;
     switch (op) {
@@ -1406,57 +1457,6 @@ static void emit_int_scalar_arith_unary(ax86::Compiler &cc, ArithUnaryOp op, Sca
         cc.popcnt(result, arg);
         break;
     default: messed_up("unsupported scalar int unary op %s", show_arith_unary_op(op));
-    }
-}
-
-static void emit_float_scalar_arith_unary(ax86::Compiler &cc, ArithUnaryOp op, ScalarDataType sdtype,
-                                          const VecR &result, const VecR &arg) {
-    switch (op) {
-    case ArithUnaryOp::Abs:
-    case ArithUnaryOp::Lzcnt:
-    case ArithUnaryOp::Tzcnt:
-    case ArithUnaryOp::Popcount:
-        messed_up("scalar float unary op %s should have been rewritten before x86 "
-                  "emission",
-                  show_arith_unary_op(op));
-    case ArithUnaryOp::Not: {
-        if (sdtype == ScalarDataType::F32) {
-            uint32_t sign = 0xFFFFFFFF;
-            ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &sign, sizeof(sign));
-            cc.vandnps(result, arg, mem._1to4());
-        } else {
-            uint64_t sign = 0xFFFFFFFFFFFFFFFF;
-            ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &sign, sizeof(sign));
-            cc.vandnps(result, arg, mem._1to2());
-        }
-        break;
-    }
-    case ArithUnaryOp::Negate: {
-        // ad-hoc minus because it is not very important
-        if (sdtype == ScalarDataType::F32) {
-            uint32_t sign = 0x80000000;
-            ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &sign, sizeof(sign));
-            cc.vxorps(result, arg, mem._1to4());
-        } else {
-            uint64_t sign = 0x8000000000000000;
-            ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &sign, sizeof(sign));
-            cc.vxorpd(result, arg, mem._1to2());
-        }
-        break;
-    }
-    case ArithUnaryOp::RoundNearest:
-    case ArithUnaryOp::RoundDown:
-    case ArithUnaryOp::RoundUp:
-    case ArithUnaryOp::RoundTruncate:
-    case ArithUnaryOp::Rcp:
-    case ArithUnaryOp::Sqrt:
-    case ArithUnaryOp::Rsqrt: {
-        // TODO: Use scalar versions
-        auto maybe_vec = vec_elem_from_scalar(sdtype);
-        SIMJIT_ASSERT(maybe_vec.has_value());
-        emit_vec_unary(cc, op, x86::x86_to_vec(x86::Vector{x86::VecRegisterKind::XMM, *maybe_vec}), result, arg);
-        break;
-    }
     }
 }
 
@@ -2704,6 +2704,70 @@ struct CompileState {
         return data.high_word ? high : low;
     }
 
+    void float_scalar_arith_unary(ArithUnaryOp op, ScalarDataType sdtype, const VecR &result, const Step *arg_step) {
+        switch (op) {
+        case ArithUnaryOp::Abs:
+        case ArithUnaryOp::Lzcnt:
+        case ArithUnaryOp::Tzcnt:
+        case ArithUnaryOp::Popcount:
+            messed_up("scalar float unary op %s should have been rewritten before x86 "
+                      "emission",
+                      show_arith_unary_op(op));
+        case ArithUnaryOp::Not: {
+            VecR arg = float_subexpr(arg_step);
+            if (sdtype == ScalarDataType::F32) {
+                uint32_t sign = 0xFFFFFFFF;
+                ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &sign, sizeof(sign));
+                cc.vandnps(result, arg, mem._1to4());
+            } else {
+                uint64_t sign = 0xFFFFFFFFFFFFFFFF;
+                ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &sign, sizeof(sign));
+                cc.vandnps(result, arg, mem._1to2());
+            }
+            break;
+        }
+        case ArithUnaryOp::Negate: {
+            VecR arg = float_subexpr(arg_step);
+            // ad-hoc minus because it is not very important
+            if (sdtype == ScalarDataType::F32) {
+                uint32_t sign = 0x80000000;
+                ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &sign, sizeof(sign));
+                cc.vxorps(result, arg, mem._1to4());
+            } else {
+                uint64_t sign = 0x8000000000000000;
+                ax86::Mem mem = cc.new_const(aj::ConstPoolScope::kLocal, &sign, sizeof(sign));
+                cc.vxorpd(result, arg, mem._1to2());
+            }
+            break;
+        }
+        case ArithUnaryOp::RoundNearest:
+        case ArithUnaryOp::RoundDown:
+        case ArithUnaryOp::RoundUp:
+        case ArithUnaryOp::RoundTruncate:
+        case ArithUnaryOp::Rcp:
+        case ArithUnaryOp::Sqrt:
+        case ArithUnaryOp::Rsqrt: {
+            // Same as in other places, this xor has no visible effect, but asmjit RA requires it
+            if (sdtype == ScalarDataType::F32) {
+                cc.vxorps(result, result, result);
+            } else {
+                cc.vxorpd(result, result, result);
+            }
+            auto maybe_vec = vec_elem_from_scalar(sdtype);
+            SIMJIT_ASSERT(maybe_vec.has_value());
+            if (should_inline_mem(arg_step)) {
+                const auto &load_data = arg_step->step_data<StepKind::Load>();
+                ax86::Mem mem = scalar_load_mem(args[load_data.addr.arg], sdtype);
+                emit_float_scalar_arith_unary(cc, op, sdtype, result, mem);
+            } else {
+                VecR arg = float_subexpr(arg_step);
+                emit_float_scalar_arith_unary(cc, op, sdtype, result, arg);
+            }
+            break;
+        }
+        }
+    }
+
     AnyR scalar_arith_unary(const Step *step) {
         auto &data = step->step_data<StepKind::ArithUnary>();
         ScalarDataType sdtype = step->dtype.as_scalar();
@@ -2714,9 +2778,8 @@ struct CompileState {
             return result;
         }
 
-        VecR arg = float_subexpr(data.arg);
         VecR result = create_float_reg(cc, sdtype);
-        emit_float_scalar_arith_unary(cc, data.op, sdtype, result, arg);
+        float_scalar_arith_unary(data.op, sdtype, result, data.arg);
         return result;
     }
 
