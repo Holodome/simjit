@@ -380,6 +380,183 @@ static VecR create_vec_reg(aja64::Compiler &cc, VecDataType vdtype) {
     messed_up("Invalid vector type %s", show_vec_dtype(vdtype));
 }
 
+static VecR create_mask_reg(aja64::Compiler &cc, MaskDataType dtype) {
+    VecR reg = cc.new_vec128();
+    switch (dtype) {
+    case MaskDataType::M2: return reg.d2();
+    case MaskDataType::M4: return reg.s4();
+    case MaskDataType::M8: return reg.h8();
+    case MaskDataType::M16: return reg.b16();
+    case MaskDataType::M32:
+    case MaskDataType::M64: messed_up("Invalid mask type %s", show_mask_dtype(dtype));
+    }
+    SIMJIT_UNREACHABLE();
+}
+
+static VecR shrink_mask(aja64::Compiler &cc, const VecR &arg, size_t src_sz, size_t dst_sz) {
+    SIMJIT_ASSERT(src_sz > dst_sz);
+    aja64::Vec tmp = cc.new_vec128();
+    if (src_sz == 8) {
+        if (dst_sz == 4) {
+            cc.xtn(tmp.s2(), arg.d2());
+        } else if (dst_sz == 2) {
+            cc.xtn(tmp.s2(), arg.d2());
+            cc.xtn(tmp.h4(), tmp.s4());
+        } else if (dst_sz == 1) {
+            cc.xtn(tmp.s2(), arg.d2());
+            cc.xtn(tmp.h4(), tmp.s4());
+            cc.xtn(tmp.b8(), tmp.h8());
+        } else {
+            SIMJIT_ASSERT(0);
+        }
+    } else if (src_sz == 4) {
+        if (dst_sz == 2) {
+            cc.xtn(tmp.h4(), arg.s4());
+        } else if (dst_sz == 1) {
+            cc.xtn(tmp.h4(), arg.s4());
+            cc.xtn(tmp.b8(), tmp.h8());
+        } else {
+            SIMJIT_ASSERT(0);
+        }
+    } else if (src_sz == 2) {
+        SIMJIT_ASSERT(dst_sz == 1);
+        cc.xtn(tmp.b8(), arg.h8());
+    } else {
+        SIMJIT_ASSERT(0);
+    }
+    return vec_with_elem_size(tmp, dst_sz);
+}
+
+static VecR expand_mask(aja64::Compiler &cc, const VecR &arg, size_t src_sz, size_t dst_sz) {
+    SIMJIT_ASSERT(dst_sz > src_sz);
+    aja64::Vec tmp = cc.new_vec128();
+    if (src_sz == 1) {
+        if (dst_sz == 2) {
+            cc.sxtl(tmp.h8(), arg.b8());
+        } else if (dst_sz == 4) {
+            cc.sxtl(tmp.h4(), arg.b8());
+            cc.sxtl(tmp.s4(), tmp.h4());
+        } else if (dst_sz == 8) {
+            cc.sxtl(tmp.h2(), arg.b8());
+            cc.sxtl(tmp.s2(), tmp.h2());
+            cc.sxtl(tmp.d2(), tmp.s2());
+        } else {
+            SIMJIT_ASSERT(0);
+        }
+    } else if (src_sz == 2) {
+        if (dst_sz == 4) {
+            cc.sxtl(tmp.s4(), arg.h4());
+        } else if (dst_sz == 8) {
+            cc.sxtl(tmp.s2(), arg.h2());
+            cc.sxtl(tmp.d2(), tmp.s2());
+        } else {
+            SIMJIT_ASSERT(0);
+        }
+    } else if (src_sz == 4) {
+        SIMJIT_ASSERT(dst_sz == 8);
+        cc.sxtl(tmp.d2(), arg.s2());
+    } else {
+        SIMJIT_ASSERT(0);
+    }
+    return vec_with_elem_size(tmp, dst_sz);
+}
+
+static std::pair<VecR, VecR> masks_to_same_size(aja64::Compiler &cc, const VecR &left, const VecR &right) {
+    size_t left_size = vec_elem_size(left);
+    size_t right_size = vec_elem_size(right);
+    if (left_size == right_size) { return {left, right}; }
+    if (left_size > right_size) { return {shrink_mask(cc, left, left_size, right_size), right}; }
+    return {left, shrink_mask(cc, right, right_size, left_size)};
+}
+
+static void add_u8_popcount_to_acc(aja64::Compiler &cc, const GpR &acc, const GpR &value) {
+    VecR tmp = cc.new_vec128();
+    cc.fmov(tmp.s(), value.w());
+    cc.cnt(tmp.b8(), tmp.b8());
+    cc.addv(tmp.b(), tmp.b8());
+    cc.umov(value.w(), tmp.b(0));
+    cc.add(acc.x(), acc.x(), value.x());
+}
+
+static void init_int_const(aja64::Compiler &cc, const GpR &result, ConstData data, ScalarDataType dtype) {
+    data = data.retag(dtype);
+    uint64_t bits = data.as_unsigned();
+    switch (dtype) {
+    case ScalarDataType::I8: cc.mov(result, (int8_t)data.as_signed()); break;
+    case ScalarDataType::I16: cc.mov(result, (int16_t)data.as_signed()); break;
+    case ScalarDataType::I32:
+        cc.mov(result, (uint16_t)bits);
+        if ((bits & 0xFFFF0000) != 0) { cc.movk(result, (uint16_t)(bits >> 16), 16); }
+        break;
+    case ScalarDataType::I64:
+        cc.mov(result, (uint16_t)bits);
+        if ((bits & 0x00000000FFFF0000) != 0) cc.movk(result, (uint16_t)(bits >> 16), 16);
+        if ((bits & 0x0000FFFF00000000) != 0) cc.movk(result, (uint16_t)(bits >> 32), 32);
+        if ((bits & 0xFFFF000000000000) != 0) cc.movk(result, (uint16_t)(bits >> 48), 48);
+        break;
+    case ScalarDataType::F32:
+    case ScalarDataType::F64:
+    case ScalarDataType::I1:
+    case ScalarDataType::I128: messed_up("Invalid type %s in int const", show_scalar_dtype(dtype));
+    }
+}
+
+static void init_f32_const(aja64::Compiler &cc, const VecR &result, float val, bool is_vec = false) {
+    if (aja64::Utils::is_fp32_imm8(val)) {
+        cc.fmov(result, val);
+    } else {
+        if (is_vec && val == 0) {
+            cc.movi(result, 0);
+            return;
+        }
+        GpR gp = cc.new_gp32();
+        init_int_const(cc, gp, ConstData::f32(val), ScalarDataType::I32);
+        if (is_vec) {
+            cc.dup(result, gp);
+        } else {
+            cc.fmov(result, gp);
+        }
+    }
+}
+
+static void init_f64_const(aja64::Compiler &cc, const VecR &result, double val, bool is_vec = false) {
+    if (aja64::Utils::is_fp64_imm8(val)) {
+        cc.fmov(result, val);
+    } else {
+        if (is_vec && val == 0) {
+            cc.movi(result, 0);
+            return;
+        }
+        GpR gp = cc.new_gp64();
+        init_int_const(cc, gp, ConstData::f64(val), ScalarDataType::I64);
+        if (is_vec) {
+            cc.dup(result, gp);
+        } else {
+            cc.fmov(result, gp);
+        }
+    }
+}
+
+static GpR zero_extend_small_int_for_unsigned_cmp(aja64::Compiler &cc, const GpR &value, ScalarDataType dtype) {
+    SIMJIT_ASSERT(dtype == ScalarDataType::I8 || dtype == ScalarDataType::I16);
+    GpR result = cc.new_gp32();
+    if (dtype == ScalarDataType::I8) {
+        cc.uxtb(result, value.w());
+    } else {
+        cc.uxth(result, value.w());
+    }
+    return result;
+}
+
+// Needed to be called after signed arithmetic operations
+static void maybe_sext_small_int(aja64::Compiler &cc, const GpR &x, ScalarDataType sdtype) {
+    if (sdtype == ScalarDataType::I16) {
+        cc.sxth(x, x);
+    } else if (sdtype == ScalarDataType::I8) {
+        cc.sxtb(x, x);
+    }
+}
+
 namespace {
 struct CompileState {
     MemoryArena *arena;
@@ -455,15 +632,6 @@ struct CompileState {
         return special_constants[constant].as<GpR>();
     }
 
-    void add_u8_popcount_to_acc(const GpR &acc, const GpR &value) {
-        VecR tmp = cc.new_vec128();
-        cc.fmov(tmp.s(), value.w());
-        cc.cnt(tmp.b8(), tmp.b8());
-        cc.addv(tmp.b(), tmp.b8());
-        cc.umov(value.w(), tmp.b(0));
-        cc.add(acc.x(), acc.x(), value.x());
-    }
-
     bool const_is_folded_root(const Step *step) const noexcept {
         if (!step->is(StepKind::Const)) return false;
         return refcounts[step->id] != 0 && refcounts[step->id] == folded_const_refcounts[step->id];
@@ -518,82 +686,6 @@ struct CompileState {
             }
         default: return;
         }
-    }
-
-    VecR shrink_mask(const VecR &arg, size_t src_sz, size_t dst_sz) {
-        SIMJIT_ASSERT(src_sz > dst_sz);
-        aja64::Vec tmp = cc.new_vec128();
-        if (src_sz == 8) {
-            if (dst_sz == 4) {
-                cc.xtn(tmp.s2(), arg.d2());
-            } else if (dst_sz == 2) {
-                cc.xtn(tmp.s2(), arg.d2());
-                cc.xtn(tmp.h4(), tmp.s4());
-            } else if (dst_sz == 1) {
-                cc.xtn(tmp.s2(), arg.d2());
-                cc.xtn(tmp.h4(), tmp.s4());
-                cc.xtn(tmp.b8(), tmp.h8());
-            } else {
-                SIMJIT_ASSERT(0);
-            }
-        } else if (src_sz == 4) {
-            if (dst_sz == 2) {
-                cc.xtn(tmp.h4(), arg.s4());
-            } else if (dst_sz == 1) {
-                cc.xtn(tmp.h4(), arg.s4());
-                cc.xtn(tmp.b8(), tmp.h8());
-            } else {
-                SIMJIT_ASSERT(0);
-            }
-        } else if (src_sz == 2) {
-            SIMJIT_ASSERT(dst_sz == 1);
-            cc.xtn(tmp.b8(), arg.h8());
-        } else {
-            SIMJIT_ASSERT(0);
-        }
-        return vec_with_elem_size(tmp, dst_sz);
-    }
-
-    VecR expand_mask(const VecR &arg, size_t src_sz, size_t dst_sz) {
-        SIMJIT_ASSERT(dst_sz > src_sz);
-        aja64::Vec tmp = cc.new_vec128();
-        if (src_sz == 1) {
-            if (dst_sz == 2) {
-                cc.sxtl(tmp.h8(), arg.b8());
-            } else if (dst_sz == 4) {
-                cc.sxtl(tmp.h4(), arg.b8());
-                cc.sxtl(tmp.s4(), tmp.h4());
-            } else if (dst_sz == 8) {
-                cc.sxtl(tmp.h2(), arg.b8());
-                cc.sxtl(tmp.s2(), tmp.h2());
-                cc.sxtl(tmp.d2(), tmp.s2());
-            } else {
-                SIMJIT_ASSERT(0);
-            }
-        } else if (src_sz == 2) {
-            if (dst_sz == 4) {
-                cc.sxtl(tmp.s4(), arg.h4());
-            } else if (dst_sz == 8) {
-                cc.sxtl(tmp.s2(), arg.h2());
-                cc.sxtl(tmp.d2(), tmp.s2());
-            } else {
-                SIMJIT_ASSERT(0);
-            }
-        } else if (src_sz == 4) {
-            SIMJIT_ASSERT(dst_sz == 8);
-            cc.sxtl(tmp.d2(), arg.s2());
-        } else {
-            SIMJIT_ASSERT(0);
-        }
-        return vec_with_elem_size(tmp, dst_sz);
-    }
-
-    std::pair<VecR, VecR> masks_to_same_size(const VecR &left, const VecR &right) {
-        size_t left_size = vec_elem_size(left);
-        size_t right_size = vec_elem_size(right);
-        if (left_size == right_size) { return {left, right}; }
-        if (left_size > right_size) { return {shrink_mask(left, left_size, right_size), right}; }
-        return {left, shrink_mask(right, right_size, left_size)};
     }
 
     // TODO(a64 addressing): add an inline-offset-support argument to the Mem-returning helpers and fold the
@@ -668,85 +760,6 @@ struct CompileState {
         GpR tmp = cc.new_gp64();
         cc.add(tmp, base, row, aja64::lsr(3));
         return aja64::ptr(tmp);
-    }
-
-    void init_f32_const(const VecR &result, float val, bool is_vec = false) {
-        if (aja64::Utils::is_fp32_imm8(val)) {
-            cc.fmov(result, val);
-        } else {
-            if (is_vec && val == 0) {
-                cc.movi(result, 0);
-                return;
-            }
-            GpR gp = cc.new_gp32();
-            init_int_const(gp, ConstData::f32(val), ScalarDataType::I32);
-            if (is_vec) {
-                cc.dup(result, gp);
-            } else {
-                cc.fmov(result, gp);
-            }
-        }
-    }
-
-    void init_f64_const(const VecR &result, double val, bool is_vec = false) {
-        if (aja64::Utils::is_fp64_imm8(val)) {
-            cc.fmov(result, val);
-        } else {
-            if (is_vec && val == 0) {
-                cc.movi(result, 0);
-                return;
-            }
-            GpR gp = cc.new_gp64();
-            init_int_const(gp, ConstData::f64(val), ScalarDataType::I64);
-            if (is_vec) {
-                cc.dup(result, gp);
-            } else {
-                cc.fmov(result, gp);
-            }
-        }
-    }
-
-    void init_int_const(const GpR &result, ConstData data, ScalarDataType dtype) {
-        data = data.retag(dtype);
-        uint64_t bits = data.as_unsigned();
-        switch (dtype) {
-        case ScalarDataType::I8: cc.mov(result, (int8_t)data.as_signed()); break;
-        case ScalarDataType::I16: cc.mov(result, (int16_t)data.as_signed()); break;
-        case ScalarDataType::I32:
-            cc.mov(result, (uint16_t)bits);
-            if ((bits & 0xFFFF0000) != 0) { cc.movk(result, (uint16_t)(bits >> 16), 16); }
-            break;
-        case ScalarDataType::I64:
-            cc.mov(result, (uint16_t)bits);
-            if ((bits & 0x00000000FFFF0000) != 0) cc.movk(result, (uint16_t)(bits >> 16), 16);
-            if ((bits & 0x0000FFFF00000000) != 0) cc.movk(result, (uint16_t)(bits >> 32), 32);
-            if ((bits & 0xFFFF000000000000) != 0) cc.movk(result, (uint16_t)(bits >> 48), 48);
-            break;
-        case ScalarDataType::F32:
-        case ScalarDataType::F64:
-        case ScalarDataType::I1:
-        case ScalarDataType::I128: messed_up("Invalid type %s in int const", show_scalar_dtype(dtype));
-        }
-    }
-
-    GpR zero_extend_small_int_for_unsigned_cmp(const GpR &value, ScalarDataType dtype) {
-        SIMJIT_ASSERT(dtype == ScalarDataType::I8 || dtype == ScalarDataType::I16);
-        GpR result = cc.new_gp32();
-        if (dtype == ScalarDataType::I8) {
-            cc.uxtb(result, value.w());
-        } else {
-            cc.uxth(result, value.w());
-        }
-        return result;
-    }
-
-    // Needed to be called after signed arithmetic operations
-    void maybe_sext_small_int(const GpR &x, ScalarDataType sdtype) {
-        if (sdtype == ScalarDataType::I16) {
-            cc.sxth(x, x);
-        } else if (sdtype == ScalarDataType::I8) {
-            cc.sxtb(x, x);
-        }
     }
 
     void emit_scalar_const_div(const ConstDivData &data, ScalarDataType sdtype, const GpR &result, const GpR &numer) {
@@ -839,19 +852,6 @@ struct CompileState {
             GpR divisor = int_subexpr(data.divisor);
             cc.msub(result, quotient, divisor, numer);
         }
-    }
-
-    VecR create_mask_reg(MaskDataType dtype) {
-        VecR reg = cc.new_vec128();
-        switch (dtype) {
-        case MaskDataType::M2: return reg.d2();
-        case MaskDataType::M4: return reg.s4();
-        case MaskDataType::M8: return reg.h8();
-        case MaskDataType::M16: return reg.b16();
-        case MaskDataType::M32:
-        case MaskDataType::M64: messed_up("Invalid mask type %s", show_mask_dtype(dtype));
-        }
-        SIMJIT_UNREACHABLE();
     }
 
     VecR emit_vector_gather_direct(const GatherData &data, VecDataType vdtype, VecDataType idx_dtype) {
@@ -1103,46 +1103,22 @@ struct CompileState {
         return emit_vector_scatter_indirect(data, value, vdtype, idx_dtype);
     }
 
-    VecR emit_vec_narrow_combine(VecDataType vdtype, const VecR &low, const VecR &high) {
-        VecR result = create_vec_reg(cc, vdtype);
-        switch (vdtype.elem) {
-        case VecElemType::I8: cc.uzp1(result.b16(), low.b16(), high.b16()); break;
-        case VecElemType::I16: cc.uzp1(result.h8(), low.h8(), high.h8()); break;
-        case VecElemType::I32: cc.uzp1(result.s4(), low.s4(), high.s4()); break;
-        case VecElemType::I64:
-        case VecElemType::F32:
-        case VecElemType::F64:
-            messed_up("invalid vector narrow-combine target element %s", show_vec_elem_type(vdtype.elem));
-        }
-        return result;
-    }
-
-    VecR emit_vec_float_narrow_combine(VecDataType vdtype, const VecR &low, const VecR &high) {
-        if (vdtype.elem != VecElemType::F32 || vdtype.size != VecSize::X4) {
-            messed_up("invalid vector float narrow-combine target %s", show_vec_dtype(vdtype));
-        }
-        VecR result = create_vec_reg(cc, vdtype);
-        cc.fcvtn(result.s2(), low.d2());
-        cc.fcvtn2(result.s4(), high.d2());
-        return result;
-    }
-
     AnyR scalar_const(const Step *step, SuggestedReg *) {
         auto &data = step->step_data<StepKind::Const>();
         ScalarDataType sdtype = step->dtype.as_scalar();
         if (sdtype == ScalarDataType::F32) {
             VecR result = cc.new_vec_s();
-            init_f32_const(result, data.as_f32());
+            init_f32_const(cc, result, data.as_f32());
             return result;
         }
         if (sdtype == ScalarDataType::F64) {
             VecR result = cc.new_vec_d();
-            init_f64_const(result, data.as_f64());
+            init_f64_const(cc, result, data.as_f64());
             return result;
         }
 
         GpR result = create_int_reg(cc, sdtype);
-        init_int_const(result, data, sdtype);
+        init_int_const(cc, result, data, sdtype);
         return result;
     }
 
@@ -1310,11 +1286,11 @@ struct CompileState {
                 switch (data.op) {
                 case ArithBinaryOp::Add:
                     cc.add(result, left, imm);
-                    maybe_sext_small_int(result, sdtype);
+                    maybe_sext_small_int(cc, result, sdtype);
                     break;
                 case ArithBinaryOp::Sub:
                     cc.sub(result, left, imm);
-                    maybe_sext_small_int(result, sdtype);
+                    maybe_sext_small_int(cc, result, sdtype);
                     break;
                 default: SIMJIT_UNREACHABLE();
                 }
@@ -1363,11 +1339,11 @@ struct CompileState {
                         left = result;
                     }
                     cc.lsr(result, left, imm);
-                    maybe_sext_small_int(result, sdtype);
+                    maybe_sext_small_int(cc, result, sdtype);
                     break;
                 case ArithBinaryOp::ShiftLeftLogical:
                     cc.lsl(result, left, imm);
-                    maybe_sext_small_int(result, sdtype);
+                    maybe_sext_small_int(cc, result, sdtype);
                     break;
                 case ArithBinaryOp::RotateLeft: cc.ror(result, left, scalar_dtype_bits(sdtype) - imm); break;
                 case ArithBinaryOp::RotateRight: cc.ror(result, left, imm); break;
@@ -1381,15 +1357,15 @@ struct CompileState {
         switch (data.op) {
         case ArithBinaryOp::Add:
             cc.add(result, left, right);
-            maybe_sext_small_int(result, sdtype);
+            maybe_sext_small_int(cc, result, sdtype);
             break;
         case ArithBinaryOp::Sub:
             cc.sub(result, left, right);
-            maybe_sext_small_int(result, sdtype);
+            maybe_sext_small_int(cc, result, sdtype);
             break;
         case ArithBinaryOp::Mul:
             cc.mul(result, left, right);
-            maybe_sext_small_int(result, sdtype);
+            maybe_sext_small_int(cc, result, sdtype);
             break;
         case ArithBinaryOp::Mul64SE: cc.smull(result, left.w(), right.w()); break;
         case ArithBinaryOp::Mul64ZE: cc.umull(result, left.w(), right.w()); break;
@@ -1414,8 +1390,8 @@ struct CompileState {
         case ArithBinaryOp::UMin:
         case ArithBinaryOp::UMax:
             if (sdtype == ScalarDataType::I8 || sdtype == ScalarDataType::I16) {
-                GpR cmp_left = zero_extend_small_int_for_unsigned_cmp(left, sdtype);
-                GpR cmp_right = zero_extend_small_int_for_unsigned_cmp(right, sdtype);
+                GpR cmp_left = zero_extend_small_int_for_unsigned_cmp(cc, left, sdtype);
+                GpR cmp_right = zero_extend_small_int_for_unsigned_cmp(cc, right, sdtype);
                 cc.cmp(cmp_left, cmp_right);
             } else {
                 cc.cmp(left, right);
@@ -1455,12 +1431,12 @@ struct CompileState {
                 }
             }
             cc.lsr(result, left, right);
-            maybe_sext_small_int(result, sdtype);
+            maybe_sext_small_int(cc, result, sdtype);
             break;
         case ArithBinaryOp::ShiftLeftLogical:
             right = mask_i8_i16_shift_right_into_result(result, right);
             cc.lsl(result, left, right);
-            maybe_sext_small_int(result, sdtype);
+            maybe_sext_small_int(cc, result, sdtype);
             break;
         case ArithBinaryOp::RotateLeft: {
             right = mask_i8_i16_shift_right_into_result(result, right);
@@ -1728,12 +1704,12 @@ struct CompileState {
         case ArithUnaryOp::Not: cc.mvn(result, arg); break;
         case ArithUnaryOp::Negate:
             cc.neg(result, arg);
-            maybe_sext_small_int(result, sdtype);
+            maybe_sext_small_int(cc, result, sdtype);
             break;
         case ArithUnaryOp::Abs:
             cc.cmp(arg, 0);
             cc.csneg(result, arg, arg, aja64::CondCode::kGE);
-            maybe_sext_small_int(result, sdtype);
+            maybe_sext_small_int(cc, result, sdtype);
             break;
         case ArithUnaryOp::Lzcnt:
             if (sdtype == ScalarDataType::I8) {
@@ -1929,22 +1905,22 @@ struct CompileState {
         }
         GpR cmp_left = left;
         if (data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-            cmp_left = zero_extend_small_int_for_unsigned_cmp(left, cmp_dtype);
+            cmp_left = zero_extend_small_int_for_unsigned_cmp(cc, left, cmp_dtype);
         }
         // Arm cmp is alias to subs and uses 12-bit immediate encoding.
         if (can_cmp_imm) {
             cc.cmp(cmp_left, cmp_imm);
         } else if (right_const != nullptr) {
             GpR right = create_int_reg(cc, cmp_dtype);
-            init_int_const(right, *right_const, cmp_dtype);
+            init_int_const(cc, right, *right_const, cmp_dtype);
             if (data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
+                right = zero_extend_small_int_for_unsigned_cmp(cc, right, cmp_dtype);
             }
             cc.cmp(cmp_left, right);
         } else {
             GpR right = int_subexpr(data.right);
             if (data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
+                right = zero_extend_small_int_for_unsigned_cmp(cc, right, cmp_dtype);
             }
             cc.cmp(cmp_left, right);
         }
@@ -2158,21 +2134,21 @@ struct CompileState {
         }
         GpR cmp_left = int_subexpr(cond_data.left);
         if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-            cmp_left = zero_extend_small_int_for_unsigned_cmp(cmp_left, cmp_dtype);
+            cmp_left = zero_extend_small_int_for_unsigned_cmp(cc, cmp_left, cmp_dtype);
         }
         if (can_cmp_imm) {
             cc.cmp(cmp_left, cmp_imm);
         } else if (right_const != nullptr) {
             GpR right = create_int_reg(cc, cmp_dtype);
-            init_int_const(right, *right_const, cmp_dtype);
+            init_int_const(cc, right, *right_const, cmp_dtype);
             if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
+                right = zero_extend_small_int_for_unsigned_cmp(cc, right, cmp_dtype);
             }
             cc.cmp(cmp_left, right);
         } else {
             GpR right = int_subexpr(cond_data.right);
             if (cond_data.is_unsigned && (cmp_dtype == ScalarDataType::I8 || cmp_dtype == ScalarDataType::I16)) {
-                right = zero_extend_small_int_for_unsigned_cmp(right, cmp_dtype);
+                right = zero_extend_small_int_for_unsigned_cmp(cc, right, cmp_dtype);
             }
             cc.cmp(cmp_left, right);
         }
@@ -2642,9 +2618,9 @@ struct CompileState {
         size_t cond_sz = vec_elem_size(cond);
         if (cond_sz != vdtype.element_size_bytes()) {
             if (cond_sz < vdtype.element_size_bytes()) {
-                cond = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
+                cond = expand_mask(cc, cond, cond_sz, vdtype.element_size_bytes());
             } else {
-                cond = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
+                cond = shrink_mask(cc, cond, cond_sz, vdtype.element_size_bytes());
             }
         }
         GpR base = args[data.dst].gp;
@@ -2664,7 +2640,7 @@ struct CompileState {
             cc.tbl(idx.b16(), arg.b16(), idx.b16());
             cc.add(addr, base, acc.x());
             cc.str(idx.d(), aja64::ptr(addr));
-            add_u8_popcount_to_acc(acc, tmpGp);
+            add_u8_popcount_to_acc(cc, acc, tmpGp);
 
             cc.addv(high_tmp.b(), high_tmp.b8());
             cc.umov(tmpGp.w(), high_tmp.b(0));
@@ -2674,7 +2650,7 @@ struct CompileState {
             cc.tbl(idx.b16(), high_arg.b16(), idx.b16());
             cc.add(addr, base, acc.x());
             cc.str(idx.d(), aja64::ptr(addr));
-            add_u8_popcount_to_acc(acc, tmpGp);
+            add_u8_popcount_to_acc(cc, acc, tmpGp);
             return {};
         }
         if (vdtype.elem == VecElemType::I16) {
@@ -2688,7 +2664,7 @@ struct CompileState {
             cc.tbl(idx.b16(), arg.b16(), idx.b16());
             cc.add(addr, base, acc.x(), aja64::lsl(1));
             cc.str(idx.q(), aja64::ptr(addr));
-            add_u8_popcount_to_acc(acc, tmpGp);
+            add_u8_popcount_to_acc(cc, acc, tmpGp);
             return {};
         }
 
@@ -2777,7 +2753,7 @@ struct CompileState {
                 break;
             }
             GpR tmp = cc.new_gp32();
-            init_int_const(tmp, data, ScalarDataType::I16);
+            init_int_const(cc, tmp, data, ScalarDataType::I16);
             cc.dup(reg, tmp);
             break;
         }
@@ -2787,7 +2763,7 @@ struct CompileState {
                 break;
             }
             GpR tmp = cc.new_gp32();
-            init_int_const(tmp, data, ScalarDataType::I32);
+            init_int_const(cc, tmp, data, ScalarDataType::I32);
             cc.dup(reg, tmp);
             break;
         }
@@ -2797,16 +2773,16 @@ struct CompileState {
                 break;
             }
             GpR tmp = cc.new_gp64();
-            init_int_const(tmp, data, ScalarDataType::I64);
+            init_int_const(cc, tmp, data, ScalarDataType::I64);
             cc.dup(reg, tmp);
             break;
         }
         case VecElemType::F32: {
-            init_f32_const(reg, data.as_f32(), true);
+            init_f32_const(cc, reg, data.as_f32(), true);
             break;
         }
         case VecElemType::F64: {
-            init_f64_const(reg, data.as_f64(), true);
+            init_f64_const(cc, reg, data.as_f64(), true);
             break;
         }
         }
@@ -2982,7 +2958,7 @@ struct CompileState {
 
             VecR arg = vec_subexpr(data.what);
             size_t sz = vec_elem_size(arg);
-            if (sz != 1) { arg = shrink_mask(arg, sz, 1); }
+            if (sz != 1) { arg = shrink_mask(cc, arg, sz, 1); }
 
             aja64::Mem mem = mask_mem(data.addr, mdtype);
             if (mdtype == MaskDataType::M8) {
@@ -3026,9 +3002,9 @@ struct CompileState {
             VecR cond = vec_subexpr(data.cond);
             size_t cond_sz = vec_elem_size(cond);
             if (cond_sz < vdtype.element_size_bytes()) {
-                cond = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
+                cond = expand_mask(cc, cond, cond_sz, vdtype.element_size_bytes());
             } else if (cond_sz > vdtype.element_size_bytes()) {
-                cond = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
+                cond = shrink_mask(cc, cond, cond_sz, vdtype.element_size_bytes());
             }
             VecR old_even = create_vec_reg(cc, vdtype);
             VecR old_odd = create_vec_reg(cc, vdtype);
@@ -3678,7 +3654,7 @@ struct CompileState {
         VecR arg = vec_subexpr(data.arg);
         VecR tmp_vec = cc.new_vec128();
         GpR gp = cc.new_gp32();
-        if (vec_elem_size(arg) != 1) { arg = shrink_mask(arg, vec_elem_size(arg), 1); }
+        if (vec_elem_size(arg) != 1) { arg = shrink_mask(cc, arg, vec_elem_size(arg), 1); }
         switch (data.op) {
         case PredicateBinaryOp::And:
             cc.addv(tmp_vec.b(), arg.b16());
@@ -3720,9 +3696,9 @@ struct CompileState {
             size_t acc_sz = vec_elem_size(acc_reg);
             size_t arg_sz = vec_elem_size(arg);
             if (acc_sz > arg_sz) {
-                arg = expand_mask(arg, arg_sz, acc_sz);
+                arg = expand_mask(cc, arg, arg_sz, acc_sz);
             } else if (acc_sz < arg_sz) {
-                arg = shrink_mask(arg, arg_sz, acc_sz);
+                arg = shrink_mask(cc, arg, arg_sz, acc_sz);
             }
             // Currently we shouldn't have any suggested regs for masks, although nothing will break if we do.
             SIMJIT_ASSERT(!suggest.acknowledge);
@@ -3781,7 +3757,17 @@ struct CompileState {
         VecDataType vdtype = step->dtype.as_vec();
         VecR low = vec_subexpr(data.low);
         VecR high = vec_subexpr(data.high);
-        return emit_vec_narrow_combine(vdtype, low, high);
+        VecR result = create_vec_reg(cc, vdtype);
+        switch (vdtype.elem) {
+        case VecElemType::I8: cc.uzp1(result.b16(), low.b16(), high.b16()); break;
+        case VecElemType::I16: cc.uzp1(result.h8(), low.h8(), high.h8()); break;
+        case VecElemType::I32: cc.uzp1(result.s4(), low.s4(), high.s4()); break;
+        case VecElemType::I64:
+        case VecElemType::F32:
+        case VecElemType::F64:
+            messed_up("invalid vector narrow-combine target element %s", show_vec_elem_type(vdtype.elem));
+        }
+        return result;
     }
 
     AnyR vec_float_narrow_combine(const Step *step, SuggestedReg *) {
@@ -3789,7 +3775,13 @@ struct CompileState {
         VecDataType vdtype = step->dtype.as_vec();
         VecR low = vec_subexpr(data.low);
         VecR high = vec_subexpr(data.high);
-        return emit_vec_float_narrow_combine(vdtype, low, high);
+        if (vdtype.elem != VecElemType::F32 || vdtype.size != VecSize::X4) {
+            messed_up("invalid vector float narrow-combine target %s", show_vec_dtype(vdtype));
+        }
+        VecR result = create_vec_reg(cc, vdtype);
+        cc.fcvtn(result.s2(), low.d2());
+        cc.fcvtn2(result.s4(), high.d2());
+        return result;
     }
 
     AnyR vec_mask_binary(const Step *step, SuggestedReg *) {
@@ -3798,7 +3790,7 @@ struct CompileState {
         VecR right = vec_subexpr(data.right);
         VecR result = cc.new_vec128();
 
-        auto adjusted = masks_to_same_size(left, right);
+        auto adjusted = masks_to_same_size(cc, left, right);
         left = adjusted.first;
         right = adjusted.second;
         SIMJIT_ASSERT(vec_elem_size(left) == vec_elem_size(right));
@@ -3876,7 +3868,7 @@ struct CompileState {
         VecR right = vec_subexpr(data.right);
         VecR result = cc.new_vec128();
 
-        auto adjusted = masks_to_same_size(left, right);
+        auto adjusted = masks_to_same_size(cc, left, right);
         left = adjusted.first;
         right = adjusted.second;
 
@@ -3965,7 +3957,7 @@ struct CompileState {
             // XXX: This can happen after load... I am not sure if it needs proper fix since this whole dynamic
             // mask size idea is not very nice..
             sz = 2;
-            arg = expand_mask(arg, 1, 2);
+            arg = expand_mask(cc, arg, 1, 2);
         }
         VecR result = cc.new_similar_reg(arg);
         cc.mvn(result.b16(), arg.b16());
@@ -4001,9 +3993,9 @@ struct CompileState {
             VecR result{};
             if (cond_sz != vdtype.element_size_bytes()) {
                 if (cond_sz < vdtype.element_size_bytes()) {
-                    result = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
+                    result = expand_mask(cc, cond, cond_sz, vdtype.element_size_bytes());
                 } else {
-                    result = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
+                    result = shrink_mask(cc, cond, cond_sz, vdtype.element_size_bytes());
                 }
             } else {
                 result = create_vec_reg(cc, vdtype);
@@ -4025,9 +4017,9 @@ struct CompileState {
         size_t cond_sz = vec_elem_size(cond);
         if (cond_sz != vdtype.element_size_bytes()) {
             if (cond_sz < vdtype.element_size_bytes()) {
-                result = expand_mask(cond, cond_sz, vdtype.element_size_bytes());
+                result = expand_mask(cc, cond, cond_sz, vdtype.element_size_bytes());
             } else {
-                result = shrink_mask(cond, cond_sz, vdtype.element_size_bytes());
+                result = shrink_mask(cc, cond, cond_sz, vdtype.element_size_bytes());
             }
         } else {
             result = create_vec_reg(cc, vdtype);
@@ -4745,7 +4737,7 @@ struct CompileState {
         if ((need_special_constants & (1ull << SpecialConstant::Bits)) != 0) {
             GpR gp = cc.new_gp64();
             VecR reg = cc.new_vec128();
-            init_int_const(gp, ConstData::u64(0x8040201008040201ull), ScalarDataType::I64);
+            init_int_const(cc, gp, ConstData::u64(0x8040201008040201ull), ScalarDataType::I64);
             cc.dup(reg.d2(), gp);
             special_constants[SpecialConstant::Bits] = reg;
         }
@@ -4966,7 +4958,7 @@ struct CompileState {
             }
             case DataTypeKind::Mask: {
                 MaskDataType dtype = step->dtype.as_mask();
-                accs[idx] = create_mask_reg(dtype);
+                accs[idx] = create_mask_reg(cc, dtype);
                 break;
             }
             }
