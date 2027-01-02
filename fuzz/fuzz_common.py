@@ -658,8 +658,7 @@ def run_native_stage(item: dict[str, Any], code_names: list[str]) -> None:
     if missing:
         raise RuntimeError("missing code bundle: " + ",".join(missing))
     command = [str(ensure_local_runner()), "--file", "-", "--workers", "1"]
-    for code_name in code_names:
-        command.extend(("--code", code_name))
+    command.extend(("--backends", ",".join(code_names)))
     completed = subprocess.run(
         command,
         cwd=ROOT,

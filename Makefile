@@ -274,6 +274,7 @@ static-analysis: reldebug py
 
 clang-format:
 	find "$(ROOT)/src" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
+	find "$(ROOT)/simjit-cli" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
 	find "$(ROOT)/tests" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
 	find "$(ROOT)/explorer" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;
 	find "$(ROOT)/python" \( -name \*.cpp -or -name \*.h \) -exec clang-format -i {} \;

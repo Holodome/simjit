@@ -2,7 +2,7 @@
 #
 # See LICENSE for license and copyright information
 # SPDX-License-Identifier: Zlib
-#
+
 # Runtime resolution of clang and objdump for the inspection tools
 # (bundle-view.py, objdump-asmjit-json.py).
 #

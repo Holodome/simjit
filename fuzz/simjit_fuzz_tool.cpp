@@ -54,6 +54,7 @@ struct Metadata {
 struct CodeBlob {
     std::string name;
     std::string code;
+    std::string symbols;
     bool comparison_unstable = false;
 };
 
@@ -61,6 +62,7 @@ struct EmitResult {
     bool ok = false;
     std::string code;
     std::string asm_code;
+    std::string symbols;
     std::string error;
     std::optional<ErrorInfo> error_info;
 };
@@ -921,6 +923,18 @@ static EmitResult emit_cpp_code(const mir::Function *mir) {
     return result;
 }
 
+static std::string make_symbols_json(const std::vector<RuntimeSymbolEntry> &symbols) {
+    if (symbols.empty()) { return {}; }
+    std::string result = "[";
+    for (size_t i = 0; i < symbols.size(); ++i) {
+        if (i != 0) { result += ", "; }
+        result += std::format("{{\"symbol\": \"{}\", \"offset\": {}}}", runtime_symbol_name(symbols[i].symbol),
+                              symbols[i].offset);
+    }
+    result += "]";
+    return result;
+}
+
 static EmitResult emit_asmjit_code(const mir::Function *mir) {
     EmitResult result;
 #ifdef SIMJIT_ASMJIT_BACKEND
@@ -930,6 +944,7 @@ static EmitResult emit_asmjit_code(const mir::Function *mir) {
         compile_asmjit(mir, opts, compile_result);
         result.code = make_base64(compile_result.machine_code);
         result.asm_code = compile_result.asm_code;
+        result.symbols = make_symbols_json(compile_result.runtime_symbols);
         result.ok = true;
     } catch (const std::exception &e) { result.error = exception_message(e, result.error_info); }
 #else
@@ -956,13 +971,13 @@ static bool has_float_to_int_cast(const hir::Function *fn) {
 
 static void maybe_add_code(std::vector<CodeBlob> &codes, std::string_view name, const EmitResult &emit,
                            bool comparison_unstable) {
-    if (emit.ok) { codes.push_back(CodeBlob{std::string(name), emit.code, comparison_unstable}); }
+    if (emit.ok) { codes.push_back(CodeBlob{std::string(name), emit.code, emit.symbols, comparison_unstable}); }
 }
 
 static void maybe_add_asm_code(std::vector<CodeBlob> &codes, std::string_view name, const EmitResult &emit,
                                bool comparison_unstable) {
     if (emit.ok && !emit.asm_code.empty()) {
-        codes.push_back(CodeBlob{std::string(name), emit.asm_code, comparison_unstable});
+        codes.push_back(CodeBlob{std::string(name), emit.asm_code, {}, comparison_unstable});
     }
 }
 
@@ -1029,6 +1044,7 @@ static std::string codes_json(const std::vector<CodeBlob> &codes) {
     for (size_t i = 0; i < codes.size(); ++i) {
         const auto &code = codes[i];
         result += std::format("{{\"name\": \"{}\", \"code\": \"{}\"", escape_json(code.name), escape_json(code.code));
+        if (!code.symbols.empty()) { result += std::format(",\"symbols\": {}", code.symbols); }
         if (code.comparison_unstable) { result += ",\"comparison_unstable\": true"; }
         result += '}';
         if (i + 1 != codes.size()) { result += ','; }

@@ -975,7 +975,10 @@ struct X86CppEmitter : CppEmitterBase {
                 switch (fma.kind) {
                 case FmaKind::FMS: x3 = "-" + x3; break;
                 case FmaKind::FNMA: x1 = "-" + x1; break;
-                case FmaKind::FNMS: x1 = "-" + x1; x3 = "-" + x3; break;
+                case FmaKind::FNMS:
+                    x1 = "-" + x1;
+                    x3 = "-" + x3;
+                    break;
                 case FmaKind::FMA: break;
                 }
                 return format("%s(%s, %s, %s)", arg->dtype.as_scalar() == ScalarDataType::F32 ? "fmaf" : "fma",

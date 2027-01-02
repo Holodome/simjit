@@ -3,7 +3,7 @@
 #
 # See LICENSE for license and copyright information
 # SPDX-License-Identifier: Zlib
-#
+
 # Diff and view Simjit JSONL bundles (--dump-json output).
 #
 #   scripts/bundle-view.py diff tests-base.jsonl tests-new.jsonl

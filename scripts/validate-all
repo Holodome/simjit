@@ -314,8 +314,9 @@ run_step "Explorer real benchmark smoke" "$repo_root/scripts/py" "$repo_root/scr
   --output-json "$artifact_dir/explorer-benchmark.json"
 run_step "Python benchmark smoke" run_python_benchmark_smoke
 run_step "Explorer demo benchmark smoke" run_demo_benchmark_smoke
-run_step "Arrow/Gandiva benchmark build" env NO_LTO=1 WORKERS="$workers" "$repo_root/scripts/dev" jit-bench
-run_step "Arrow/Gandiva benchmark smoke" run_arrow_benchmark_smoke
+# Gandiva requiers particular Arrow installation, but package managers don't usually bundle it. Too much hustle.
+# run_step "Arrow/Gandiva benchmark build" env NO_LTO=1 WORKERS="$workers" "$repo_root/scripts/dev" jit-bench
+# run_step "Arrow/Gandiva benchmark smoke" run_arrow_benchmark_smoke
 run_step "Runtime corpus benchmark smoke" run_runtime_corpus_benchmark_smoke
 run_step "DuckDB extension benchmark smoke" run_duckdb_benchmark_smoke
 

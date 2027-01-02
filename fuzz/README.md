@@ -21,6 +21,8 @@ make fuzz-tools
 raco pkg install xsmith
 ```
 
+> Word of caution: it is best to download racket from [pre-built binaries](https://download.racket-lang.org/releases/9.2/). Last tested version 9.2. 
+
 ## Artifact Kinds
 
 - `program`: one serialized `.simjit` function.

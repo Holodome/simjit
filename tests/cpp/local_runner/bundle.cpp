@@ -240,8 +240,8 @@ BundleCasePtr parse_bundle_line(std::string_view line, size_t line_number, size_
         if (arg.kind != BundleArgumentKind::PackedOutput) { continue; }
         if (*arg.dst_size_arg >= item->args.size() ||
             item->args[*arg.dst_size_arg].kind != BundleArgumentKind::PackCount) {
-            throw std::runtime_error(std::format(
-                "bundle line {} packed output {} does not reference a packcount argument", line_number, i));
+            throw std::runtime_error(
+                std::format("bundle line {} packed output {} does not reference a packcount argument", line_number, i));
         }
     }
 

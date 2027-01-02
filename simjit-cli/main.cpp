@@ -297,9 +297,13 @@ static std::string make_symbols_json(const std::vector<simjit::RuntimeSymbolEntr
 }
 #endif
 
-static bool backend_selected(std::string_view name) { return cli_opts.backends.contains(std::string{name}); }
+static bool backend_selected(std::string_view name) {
+    return cli_opts.backends.contains(std::string{name});
+}
 
-static bool wants_any_backend_output() { return !cli_opts.backends.empty(); }
+static bool wants_any_backend_output() {
+    return !cli_opts.backends.empty();
+}
 
 static bool should_dump_cpp_code() {
 #if SIMJIT_CPP_BACKEND
@@ -396,12 +400,16 @@ static std::string build_json_record(const simjit::hir::Function *hir, const sim
 
 static void write_json_records(std::string_view path, const std::vector<std::string> &records) {
     if (path == "-") {
-        for (const auto &record : records) { printf("%s\n", record.c_str()); }
+        for (const auto &record : records) {
+            printf("%s\n", record.c_str());
+        }
         return;
     }
     std::ofstream f{std::string(path)};
     if (!f) { throw std::runtime_error("failed to open JSON output file '" + std::string(path) + "'"); }
-    for (const auto &record : records) { f << record << '\n'; }
+    for (const auto &record : records) {
+        f << record << '\n';
+    }
     if (!f) { throw std::runtime_error("failed to write JSON output file '" + std::string(path) + "'"); }
 }
 
@@ -484,9 +492,7 @@ static void process(std::vector<std::string> &records) {
         sections.push_back({"AsmJit", result.asm_code});
 #endif
     }
-    if (cli_opts.dump_json) {
-        records.push_back(build_json_record(hir, mir, hir_str, mir_str, serialized_str));
-    }
+    if (cli_opts.dump_json) { records.push_back(build_json_record(hir, mir, hir_str, mir_str, serialized_str)); }
 
     if (cli_opts.arch_all && !sections.empty()) { std::printf("# %s\n", bundle_variant_name()); }
     print_sections(sections);
@@ -506,7 +512,8 @@ static std::vector<std::string_view> split_csv(std::string_view value) {
     size_t start = 0;
     while (start <= value.size()) {
         size_t comma = value.find(',', start);
-        std::string_view item = value.substr(start, comma == std::string_view::npos ? value.size() - start : comma - start);
+        std::string_view item =
+            value.substr(start, comma == std::string_view::npos ? value.size() - start : comma - start);
         if (item.empty()) { throw std::runtime_error("empty value in comma-separated list"); }
         items.push_back(item);
         if (comma == std::string_view::npos) { break; }
