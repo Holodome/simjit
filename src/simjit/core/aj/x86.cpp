@@ -3490,29 +3490,7 @@ struct CompileState {
         VecDataType vdtype = step->dtype.as_vec();
         VecR reg = create_vec_reg(cc, vdtype);
         maybe_apply_mask_pushdown(cc, mask_pushdown, reg);
-        switch (data.kind) {
-        case LoadStoreKind::Aligned:
-            switch (vdtype.elem) {
-                // NOTE: I8, I16 are unaligned
-            case VecElemType::I8: cc.vmovdqu8(reg, mem); break;
-            case VecElemType::I16: cc.vmovdqu16(reg, mem); break;
-            case VecElemType::I32: cc.vmovdqa32(reg, mem); break;
-            case VecElemType::I64: cc.vmovdqa64(reg, mem); break;
-            case VecElemType::F32: cc.vmovaps(reg, mem); break;
-            case VecElemType::F64: cc.vmovapd(reg, mem); break;
-            }
-            break;
-        case LoadStoreKind::Unaligned:
-            switch (vdtype.elem) {
-            case VecElemType::I8: cc.vmovdqu8(reg, mem); break;
-            case VecElemType::I16: cc.vmovdqu16(reg, mem); break;
-            case VecElemType::I32: cc.vmovdqu32(reg, mem); break;
-            case VecElemType::I64: cc.vmovdqu64(reg, mem); break;
-            case VecElemType::F32: cc.vmovups(reg, mem); break;
-            case VecElemType::F64: cc.vmovupd(reg, mem); break;
-            }
-            break;
-        }
+        emit_vec_mov(cc, reg, mem, data.kind, vdtype);
         return reg;
     }
 
@@ -3650,29 +3628,7 @@ struct CompileState {
         }
         VecDataType vdtype = step->dtype.as_vec();
         VecR arg = vec_subexpr(data.what);
-        switch (data.kind) {
-        case LoadStoreKind::Aligned:
-            switch (vdtype.elem) {
-                // NOTE: I8, I16 are unaligned
-            case VecElemType::I8: cc.vmovdqu8(mem, arg); break;
-            case VecElemType::I16: cc.vmovdqu16(mem, arg); break;
-            case VecElemType::I32: cc.vmovdqa32(mem, arg); break;
-            case VecElemType::I64: cc.vmovdqa64(mem, arg); break;
-            case VecElemType::F32: cc.vmovaps(mem, arg); break;
-            case VecElemType::F64: cc.vmovapd(mem, arg); break;
-            }
-            break;
-        case LoadStoreKind::Unaligned:
-            switch (vdtype.elem) {
-            case VecElemType::I8: cc.vmovdqu8(mem, arg); break;
-            case VecElemType::I16: cc.vmovdqu16(mem, arg); break;
-            case VecElemType::I32: cc.vmovdqu32(mem, arg); break;
-            case VecElemType::I64: cc.vmovdqu64(mem, arg); break;
-            case VecElemType::F32: cc.vmovups(mem, arg); break;
-            case VecElemType::F64: cc.vmovupd(mem, arg); break;
-            }
-            break;
-        }
+        emit_vec_mov(cc, mem, arg, data.kind, vdtype);
         return {};
     }
 
@@ -4472,14 +4428,8 @@ struct CompileState {
             }
             VecR result = create_zero_vec_reg(cc, vdtype);
             VecR truthy = vec_subexpr(truthy_step);
-            switch (vdtype.elem) {
-            case VecElemType::I8: cc.k(cond).z().vmovdqu8(result, truthy); break;
-            case VecElemType::I16: cc.k(cond).z().vmovdqu16(result, truthy); break;
-            case VecElemType::I32: cc.k(cond).z().vmovdqa32(result, truthy); break;
-            case VecElemType::I64: cc.k(cond).z().vmovdqa64(result, truthy); break;
-            case VecElemType::F32: cc.k(cond).z().vmovaps(result, truthy); break;
-            case VecElemType::F64: cc.k(cond).z().vmovapd(result, truthy); break;
-            }
+            cc.k(cond).z();
+            emit_vec_mov(cc, result, truthy, LoadStoreKind::Aligned, vdtype);
             return result;
         }
 
@@ -4712,25 +4662,8 @@ struct CompileState {
             }
         }
         VecR arg = vec_subexpr(data.arg);
-        if (data.kind == LoadStoreKind::Aligned) {
-            switch (vdtype.elem) {
-            case VecElemType::I8: cc.k(cond).vmovdqu8(mem, arg); break;
-            case VecElemType::I16: cc.k(cond).vmovdqu16(mem, arg); break;
-            case VecElemType::I32: cc.k(cond).vmovdqa32(mem, arg); break;
-            case VecElemType::I64: cc.k(cond).vmovdqa64(mem, arg); break;
-            case VecElemType::F32: cc.k(cond).vmovaps(mem, arg); break;
-            case VecElemType::F64: cc.k(cond).vmovapd(mem, arg); break;
-            }
-        } else {
-            switch (vdtype.elem) {
-            case VecElemType::I8: cc.k(cond).vmovdqu8(mem, arg); break;
-            case VecElemType::I16: cc.k(cond).vmovdqu16(mem, arg); break;
-            case VecElemType::I32: cc.k(cond).vmovdqu32(mem, arg); break;
-            case VecElemType::I64: cc.k(cond).vmovdqu64(mem, arg); break;
-            case VecElemType::F32: cc.k(cond).vmovups(mem, arg); break;
-            case VecElemType::F64: cc.k(cond).vmovupd(mem, arg); break;
-            }
-        }
+        cc.k(cond);
+        emit_vec_mov(cc, mem, arg, data.kind, vdtype);
         return {};
     }
 
