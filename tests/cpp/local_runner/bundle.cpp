@@ -30,15 +30,6 @@ std::string BundleCase::label() const {
     return std::format("Test {} {} {}", number, id.empty() ? "?" : id, location);
 }
 
-static int64_t parse_i64(std::string_view value, std::string_view option) {
-    int64_t result = 0;
-    auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (error != std::errc{} || end != value.data() + value.size()) {
-        throw std::runtime_error(std::format("invalid value for {}: {}", option, value));
-    }
-    return result;
-}
-
 static uint64_t parse_u64(std::string_view value, std::string_view option) {
     uint64_t result = 0;
     auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);

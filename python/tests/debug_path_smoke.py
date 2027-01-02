@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+
 import simjit as sj
 
 
@@ -34,13 +35,17 @@ def host_arch() -> str:
 
 def run_cmd(cmd: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
     print("$ " + " ".join(cmd))
-    completed = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True, check=False)
+    completed = subprocess.run(
+        cmd, cwd=cwd, text=True, capture_output=True, check=False
+    )
     if completed.stdout:
         print(completed.stdout, end="")
     if completed.stderr:
         print(completed.stderr, end="", file=sys.stderr)
     if completed.returncode != 0:
-        raise RuntimeError(f"command failed with exit code {completed.returncode}: {' '.join(cmd)}")
+        raise RuntimeError(
+            f"command failed with exit code {completed.returncode}: {' '.join(cmd)}"
+        )
     return completed
 
 
@@ -49,7 +54,9 @@ def sample_program():
 
 
 def inspect_serialized(program) -> str:
-    inspection = sj.inspect(program, {"x": sj.I32, "y": sj.I32}, policy="best_effort", arch="native")
+    inspection = sj.inspect(
+        program, {"x": sj.I32, "y": sj.I32}, policy="best_effort", arch="native"
+    )
     if not inspection.serialized:
         raise RuntimeError("inspect() did not produce serialized HIR")
     return inspection.serialized
@@ -65,11 +72,15 @@ def run_and_get_serialized(program) -> str:
     result = sj.run_program(program, {"x": x, "y": y}, session=session)
     expected = (x + 1) * y
     if result.result.tolist() != expected.tolist():
-        raise RuntimeError(f"unexpected run result: {result.result.tolist()} != {expected.tolist()}")
+        raise RuntimeError(
+            f"unexpected run result: {result.result.tolist()} != {expected.tolist()}"
+        )
 
     serialized = session.debug_snapshot.serialized
     if not serialized:
-        raise RuntimeError("run_program() debug snapshot did not produce serialized HIR")
+        raise RuntimeError(
+            "run_program() debug snapshot did not produce serialized HIR"
+        )
     return serialized
 
 
@@ -95,7 +106,9 @@ def smoke_debug_path(args: argparse.Namespace) -> None:
     if not args.skip_run:
         serialized_from_run = run_and_get_serialized(program)
         if serialized_from_run != serialized_from_inspect:
-            raise RuntimeError("serialized HIR differs between inspect() and run_program() debug snapshot")
+            raise RuntimeError(
+                "serialized HIR differs between inspect() and run_program() debug snapshot"
+            )
         serialized = serialized_from_run
 
     temp_ctx = tempfile.TemporaryDirectory(prefix="simjit-debug-path-smoke-")
@@ -112,14 +125,23 @@ def smoke_debug_path(args: argparse.Namespace) -> None:
                 str(case_path),
                 "--arch",
                 args.arch,
-                "--asmjit",
-                "--print-hir",
-                "--print-mir",
+                "--backends",
+                "asmjit",
+                "--show-hir",
+                "--show-mir",
             ],
             cwd=root,
         )
         run_cmd(
-            [str(simjit_cli), "--serialized-file", str(case_path), "--arch", args.arch, "--asmjit"],
+            [
+                str(simjit_cli),
+                "--serialized-file",
+                str(case_path),
+                "--arch",
+                args.arch,
+                "--backends",
+                "asmjit",
+            ],
             cwd=root,
         )
         run_cmd(
@@ -160,10 +182,19 @@ def smoke_debug_path(args: argparse.Namespace) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Smoke-test the serialized bug-report debug path.")
+    parser = argparse.ArgumentParser(
+        description="Smoke-test the serialized bug-report debug path."
+    )
     parser.add_argument("--arch", choices=("x86", "arm"), default=host_arch())
-    parser.add_argument("--skip-run", action="store_true", help="Get serialized HIR only through inspect().")
-    parser.add_argument("--keep-temp", help="Copy generated .simjit and .jsonl artifacts to this directory.")
+    parser.add_argument(
+        "--skip-run",
+        action="store_true",
+        help="Get serialized HIR only through inspect().",
+    )
+    parser.add_argument(
+        "--keep-temp",
+        help="Copy generated .simjit and .jsonl artifacts to this directory.",
+    )
     return parser.parse_args()
 
 
